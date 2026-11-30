@@ -14,8 +14,9 @@
 
 version: 2
 updates:
-  # requirements-dev.txt (lint/type toolchain) and requirements-test.txt
-  # (coverage). There is no runtime entry: the distributed package is
+  # requirements-dev.txt (lint/type toolchain), requirements-test.txt
+  # (coverage) and requirements-pip-audit.txt (the pip-audit audit.yml
+  # installs). There is no runtime entry: the distributed package is
   # stdlib-only on purpose, so these tool pins are the entire pip surface.
   - package-ecosystem: pip
     directory: "/"

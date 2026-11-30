@@ -35,6 +35,7 @@
 !/pyproject.toml
 !/pyrightconfig.json
 !/requirements-dev.txt
+!/requirements-pip-audit.txt
 !/requirements-test.txt
 !/run_tests.py
 !/setup.cfg
