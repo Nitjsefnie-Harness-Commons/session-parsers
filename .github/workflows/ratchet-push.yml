@@ -100,7 +100,7 @@ jobs:
           mkdir -p ~/.ssh
           # From https://api.github.com/meta
           echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' >> ~/.ssh/known_hosts
-          # Hybrid post-quantum only; OpenSSH 9.6 on the runner lacks mlkem768x25519.
+          # Hybrid PQ kex every runner image accepts; ssh refuses an unknown name.
           export GIT_SSH_COMMAND='ssh -o StrictHostKeyChecking=yes -o KexAlgorithms=sntrup761x25519-sha512@openssh.com'
           repo="$RUNNER_TEMP/ratchet-repo"
           git init --bare -q "$repo"
