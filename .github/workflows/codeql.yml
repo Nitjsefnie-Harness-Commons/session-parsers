@@ -12,9 +12,9 @@ name: codeql
 # the tree that was analysed.
 #
 # The weekly cron is not a repeat of ci gate: CodeQL's query packs are
-# updated continuously, and a new query only ever runs against code that
-# has changed since it shipped. Without the cron, a rule published today
-# would never be applied to a file last touched last year.
+# updated continuously, and ci gate analyses only when a commit lands.
+# Without the cron, a rule published today would not run on main until
+# the next push.
 
 on:
   workflow_call:
