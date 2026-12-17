@@ -67,7 +67,7 @@ never lower it to turn a build green.
 | `tests` | `run_tests.py` across 3 OSes × Python 3.14 and 3.15, plus a single-run coverage job — the matrix would otherwise report the same coverage number six times. |
 | `lint` / `types` | pylint + pycodestyle, and pyright. |
 | `codeql` | Security analysis of Python and of the workflow files (`python` and `actions`), called by `ci gate`. Findings go to the Security tab, never the build. Weekly cron on top of that, because a query published today would otherwise only ever run against files touched after it shipped. |
-| `audit` | `Nitjsefnie-Actions/dependency-audit`: pip-audit over both requirements files, each resolved to its full transitive tree. Runs when `ci gate` calls it and on a **daily** cron: the cron answers "is a version we froze months ago still safe", and that answer changes with no commit here to hang it on. |
+| `audit` | `Nitjsefnie-Actions/dependency-audit`: pip-audit over every `requirements*.txt`, each manifest audited alone and resolved to its full transitive tree, retrying only transport and service failures. Runs when `ci gate` calls it and on a **daily** cron: the cron answers "is a version we froze months ago still safe", and that answer changes with no commit here to hang it on. |
 | `actionlint` | `actionlint` (the `Nitjsefnie-OSC` 1.7.12-queue.3 build) + `zizmor` over the workflow YAML. A broken workflow does not go red, it silently stops running. |
 | `secrets` | `Nitjsefnie-Actions/secret-scan`: gitleaks over the working tree and the whole git history. Called by `ci gate` on every pull request and push to `main`, and daily at 05:26 UTC. |
 | `comment share` | `Nitjsefnie-Actions/comment-ratchet`: gates the comment share of each tracked source file against a 15% target; records in `.github/comment-share.json` only tighten, and a push to `main` commits them. |
@@ -75,6 +75,7 @@ never lower it to turn a build green.
 | `pr gate` | `Nitjsefnie-Actions/pr-gate`: checks a pull request's description against `.github/PULL_REQUEST_TEMPLATE.md` and its assigned issues, and its commits for Conventional Commits subjects and author attribution. |
 | `pin test screen` | `Nitjsefnie-Actions/pin-guard`: screens a pull request's test files for assertions that pin a dependency and reports them as review comments. |
 | `claim` | `Nitjsefnie-Actions/claim`: a `/claim` comment takes an issue, `/unclaim` or `/release` drops it; claims are capped per repository role and expire after 7 days idle. |
+| `scorecard` | OpenSSF Scorecard on the default branch, weekly (Saturday 02:23 UTC) and on demand, with the result published to code scanning. A trend signal, not a gate. |
 | `tag` | Watches `session_parsers/__init__.py`. When `__version__` changes on `main`, it waits for every other check on that commit and then pushes `v<version>`. |
 | `release` | Fires on that tag: runs every suite, builds the wheel, and publishes `SHA256SUMS` beside it. |
 
