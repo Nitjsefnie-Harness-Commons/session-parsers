@@ -151,7 +151,6 @@ jobs:
       - name: Self-test the perf gate
         run: python3 .github/scripts/perf_gate.py --self-test
 
-      # Inline: a self-tested fold script would grow the budgeted tests/ tree.
       - name: Fold every leg's result
         env:
           SESSION_PARSERS_NEEDS: ${{ toJSON(needs) }}
