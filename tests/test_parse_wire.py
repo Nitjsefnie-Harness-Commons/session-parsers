@@ -1,16 +1,10 @@
 """Suite for parse_wire.py — the Kimi wire.jsonl parser.
 
-Fixtures are synthetic records in the real schema rather than real
-transcripts: wire.jsonl carries per-record usage counters whose failure mode
-is a plausible-looking wrong number, so the arithmetic here is hand-computed
-and exact.
+A wrong count looks plausible, so the arithmetic on these synthetic records is
+hand-computed and exact.
 """
 
-# The module's leading-underscore helpers are the units under test here:
-# rate selection, format detection, torn-line salvage and result rendering are
-# reachable from the CLI only through a whole parse, which is exactly the
-# indirection that let a wrong number look plausible. Naming them directly is
-# the point of this suite, not an encapsulation slip.
+# The leading-underscore helpers ARE the units here: naming them is the point.
 # pylint: disable=protected-access
 import json
 import lzma
@@ -20,9 +14,7 @@ import _util
 
 _PW = _util.load(_util.script("parse_wire.py"))
 
-# A fixed instant well past every rate cutoff, in milliseconds, which is the
-# unit kimi-code stamps its records with. Tests that care about a cutoff state
-# their own timestamp instead.
+# A fixed instant past every rate cutoff, in kimi-code's milliseconds.
 T0_MS = 1_784_300_000_000
 
 
@@ -82,12 +74,7 @@ def _category_cost(report, label):
 
 # ------------------------------------------------- kimi-code tool results
 def test_missing_result_renders_empty_not_the_word_none(tmp):
-    """A tool.result with no `result` key is an absence, not the text None.
-
-    `_kc_result_detail(None)` used to stringify to 'None', which in parser
-    output is indistinguishable from a tool whose output genuinely was that
-    word.
-    """
+    """A tool.result with no `result` key is an absence, not the text None."""
     assert _PW._kc_result_detail(None) == ""
 
 
@@ -100,8 +87,7 @@ def test_result_output_string_and_list_shapes(tmp):
     assert _PW._kc_result_detail({"output": "txt"}) == "txt"
     assert _PW._kc_result_detail(
         {"output": [{"text": "a"}, {"text": "b"}]}) == "a\nb"
-    # A non-dict element is shown rather than dropped: the shape is unexpected
-    # and hiding it would lose the only evidence of that.
+    # A non-dict element is shown rather than dropped.
     assert _PW._kc_result_detail({"output": ["a", 7]}) == "a\n7"
 
 
@@ -113,12 +99,7 @@ def test_unexpected_non_dict_result_is_still_shown(tmp):
 
 # ------------------------------------------------------ format detection
 def test_metadata_alone_separates_the_two_formats(tmp):
-    """`created_at` is the only field that tells the two metadata lines apart.
-
-    Everything downstream forks on this verdict, and both formats put a
-    `metadata` record first, so a wrong answer here mis-parses the whole file
-    rather than one record.
-    """
+    """`created_at` is the only field that tells the two metadata lines apart."""
     assert _PW._detect_format([json.dumps(_kc_meta()) + "\n"]) == "kimi-code"
     assert _PW._detect_format(
         [json.dumps({"type": "metadata", "session_id": "s"}) + "\n"]) == "legacy"
@@ -166,8 +147,7 @@ def test_kimi_code_extracts_every_event_type_it_recognises(tmp):
     assert events[4]["tool_input"] == {"command": "ls"}
     assert events[5]["detail"] == "a.txt"
     assert events[5]["is_error"] is False
-    # Milliseconds in, seconds out: a factor-1000 slip here would push every
-    # event to 1970 or to the year 58,000, which no other assertion notices.
+    # Milliseconds in, seconds out.
     assert events[0]["ts"] == (T0_MS + 1000) / 1000.0
     assert all(e["src"] == path for e in events)
     assert _types(meta) == ["metadata", "turn_begin", "step_begin",
@@ -219,8 +199,7 @@ def test_media_parts_and_unknown_loop_events_are_kept(tmp):
 
     assert _types(events) == ["media"]
     assert "https://x/y.png" in events[0]["detail"]
-    # An unrecognised record is filed, never dropped: the catch-alls are what
-    # keep a new kimi-code event type visible before anyone writes a branch.
+    # An unrecognised record is filed, never dropped.
     assert _types(meta) == ["metadata", "loop_goal.update", "goal.set"]
 
 
@@ -237,13 +216,7 @@ def test_tool_call_arguments_survive_every_shape_they_arrive_in(tmp):
 
 # --------------------------------------------------------- turn accounting
 def test_a_new_turn_id_closes_the_previous_turn(tmp):
-    """Turn boundaries are inferred from step.begin, not announced.
-
-    kimi-code emits no turn-end record, so the parser closes the open turn
-    when a step arrives carrying a different turnId, and again at EOF. A
-    missed close merges two turns into one and takes their step and token
-    counts with it.
-    """
+    """A turn closes on a step with a new turnId, and at EOF: none is announced."""
     path = _write(tmp, [
         _kc_meta(),
         _loop(T0_MS, {"type": "step.begin", "turnId": "t1", "step": 1}),
@@ -258,8 +231,7 @@ def test_a_new_turn_id_closes_the_previous_turn(tmp):
                             "turn_begin", "step_begin", "turn_end"]
     report = _PW.compute_turns([], meta)
     assert "Total: 2 turns" in report
-    # Rows are the right-aligned numbered ones; the header's index column is
-    # "#", so it never matches.
+    # Rows are the numbered ones; the header's index column is "#".
     body = [ln for ln in report.splitlines() if ln[:6].strip().isdigit()]
     assert len(body) == 2
     assert body[0].split()[-2:] == ["10", "5"]     # turn 1 saw the usage record
@@ -278,11 +250,7 @@ def test_the_last_turn_is_closed_at_end_of_file(tmp):
 
 # ------------------------------------------------------- llm.error records
 def test_llm_error_keeps_the_fields_the_status_plugin_reads(tmp):
-    """The Kimi Discord status plugin classifies on `kind`.
-
-    It never sees the wire file, only these events, so dropping or renaming a
-    field here surfaces as a wrong bot presence rather than a parser error.
-    """
+    """The Kimi Discord status plugin classifies on these events' fields."""
     path = _write(tmp, [
         _kc_meta(),
         {"type": "llm.error", "time": T0_MS, "kind": "rate_limit",
@@ -321,8 +289,7 @@ def test_usage_record_maps_camel_case_counters_onto_the_shared_shape(tmp):
         "input_other": 11, "output": 22,
         "input_cache_read": 33, "input_cache_creation": 44}
     assert updates[0]["model"] == "k3"
-    # A record with no usage counters is zeros, not missing keys: compute_cache
-    # adds these unconditionally.
+    # No usage counters means zeros, not missing keys.
     assert updates[1]["token_usage"] == {
         "input_other": 0, "output": 0,
         "input_cache_read": 0, "input_cache_creation": 0}
@@ -349,12 +316,7 @@ def test_wire_model_string_prices_the_record(tmp):
 
 
 def test_a_mid_session_model_switch_reconciles_with_the_total(tmp):
-    """Per-record rates, not one session-wide rate applied to summed tokens.
-
-    A session that switches model mid-flight is observed in the wild, and
-    re-deriving the category breakdown from the totals silently drifts from
-    the per-record sum — the breakdown and the TOTAL would disagree.
-    """
+    """Per-record rates, not one session-wide rate applied to summed tokens."""
     path = _write(tmp, [
         _kc_meta(),
         _usage_record(T0_MS, "kimi-for-coding",
@@ -375,11 +337,7 @@ def test_a_mid_session_model_switch_reconciles_with_the_total(tmp):
 
 
 def test_an_unrecognised_model_is_never_promoted_to_k3_by_date(tmp):
-    """The date rung applies only to records with NO model string at all.
-
-    k3 is ~3x the k2 rates, so a wrong promotion overcounts by 3x. A wrong
-    undercount is the deliberate choice.
-    """
+    """The date rung applies only to records with NO model string at all."""
     assert _PW._rates_for_model("k3") is _PW.K3_RATES
     assert _PW._rates_for_model("kimi-code/k3") is _PW.K3_RATES
     assert _PW._rates_for_model("moonshot/kimi-k3-preview") is _PW.K3_RATES
@@ -493,11 +451,7 @@ def test_legacy_tool_arguments_that_are_not_json_are_preserved(tmp):
 
 # ------------------------------------------- damaged and compressed files
 def test_a_torn_record_is_salvaged_rather_than_dropped(tmp):
-    """Concurrent writers leave two objects on one line, the first truncated.
-
-    Dropping the line loses every event in it; the salvage marks what it
-    recovered so a consumer can tell a partial record from a whole one.
-    """
+    """Two objects on one line, the first truncated, are salvaged and marked."""
     good = json.dumps({"type": "usage.record", "time": T0_MS,
                        "model": "k3", "usage": {"output": 5}})
     torn = '{"type": "llm.error", "time": %d, "kind": "timeo' % T0_MS
@@ -547,8 +501,7 @@ def test_calls_pair_with_results_and_unpaired_calls_are_orphans(tmp):
 
     calls = [e for e in events if e["type"] == "tool_call"]
     assert calls[0]["paired_result"]["detail"] == "a.txt"
-    # c1 and c2 are half a second apart -- one dispatch; c3 is nine seconds
-    # later and is its own.
+    # c1 and c2 are 0.5s apart, one dispatch; c3 is 9s later.
     assert [c.get("batch_size", 1) for c in calls] == [2, 2, 1]
 
     orphans = _PW.compute_tool_orphans(events)

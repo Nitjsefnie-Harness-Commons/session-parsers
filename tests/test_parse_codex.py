@@ -1,15 +1,7 @@
 """Suite for parse_codex.py — the Codex rollout parser.
 
-Everything here exists because of one class of bug: a plausible-looking token
-sum that is wrong. Codex's `total_token_usage` is a cumulative counter that a
-forked thread inherits from its parent, duplicate `token_count` events repeat
-the previous reading verbatim, `cached_input_tokens` is a SUBSET of
-`input_tokens`, and `token_count` carries no model of its own. Each of those
-produces a number that looks fine and is off by anywhere from 20% to 40x, so
-each gets a regression test with hand-computed expected values.
-
-The fixtures are synthetic rollout records in the real schema rather than real
-transcripts: a real corpus would drift, and these need exact arithmetic.
+Each trap that yields a plausible but wrong token sum gets a regression test
+with hand-computed values, on synthetic records in the real schema.
 """
 import json
 import os
@@ -71,11 +63,7 @@ def _events(path):
 
 # ---------------------------------------------------------------- pricing
 def test_cached_tokens_are_subtracted_not_added():
-    """cached_input_tokens is a subset of input_tokens.
-
-    Treating it as an addend is the single largest error available here: at the
-    97% cache rates these sessions run, it inflates the fresh-input bill ~40x.
-    """
+    """cached_input_tokens is a subset of input_tokens, not an addend."""
     # 100k prompt, 90k of it a cache hit, 1k output, on Sol.
     cost, fresh, long_ctx = _PC.price_request(_usage(100_000, 90_000, 1_000),
                                               _PC.SOL_RATES)
@@ -102,8 +90,7 @@ def test_long_context_multiplier_applies_to_whole_request():
     cost_below, _, flag_below = _PC.price_request(below, _PC.SOL_RATES)
     cost_above, _, flag_above = _PC.price_request(above, _PC.SOL_RATES)
     assert flag_below is False and flag_above is True
-    # Input doubles and output takes 1.5x — for the ENTIRE request, not the
-    # overflow portion. One extra input token more than doubles the bill.
+    # The multiplier applies to the ENTIRE request, not the overflow portion.
     assert cost_above > cost_below * 1.9, (cost_below, cost_above)
     return 0
 
@@ -139,11 +126,7 @@ def test_verbose_is_a_real_alias_for_full():
 
 # ------------------------------------------------- cumulative counter math
 def test_duplicate_token_counts_are_not_double_counted():
-    """A repeated token_count must contribute nothing.
-
-    Real rollouts repeat the previous reading verbatim (47 consecutive times in
-    one observed file). Summing last_token_usage counts those requests twice.
-    """
+    """A repeated token_count must contribute nothing."""
     with tempfile.TemporaryDirectory() as tmp:
         first = _usage(1000, 0, 10)
         second = _usage(3000, 500, 30)
@@ -164,11 +147,7 @@ def test_duplicate_token_counts_are_not_double_counted():
 
 
 def test_forked_baseline_is_excluded_from_this_sessions_cost():
-    """A fork inherits the parent's cumulative total; it is not our spend.
-
-    Charging the inherited baseline is what makes a naive per-file sum overstate
-    a real corpus by ~20%.
-    """
+    """A fork inherits the parent's cumulative total; it is not our spend."""
     with tempfile.TemporaryDirectory() as tmp:
         # Thread opens already at 5,000,000 input tokens carried from a parent,
         # and its own first request added 2,000 of that.
@@ -181,9 +160,7 @@ def test_forked_baseline_is_excluded_from_this_sessions_cost():
             _model_line("2026-08-05T10:00:01.000Z", "gpt-5.6-sol"),
             _token_line("2026-08-05T10:00:02.000Z", first_total, first_last),
             _token_line("2026-08-05T10:00:03.000Z", second_total, second_last),
-            # A repeat of the same reading, as real rollouts emit. Without it
-            # this fixture would pass under a naive last_token_usage sum too,
-            # and pin only half the trap.
+            # A repeat of the same reading, so a naive last_token_usage sum fails.
             _token_line("2026-08-05T10:00:04.000Z", second_total, second_last),
         ])
         evs = _events(path)
@@ -240,12 +217,7 @@ def test_model_comes_from_the_preceding_turn_context():
 
 
 def test_backfill_only_when_the_file_declares_one_model():
-    """A fork replays parent history before declaring its own turn_context.
-
-    One declared model -> the leading requests can only be that model. Two ->
-    guessing which side of the switch they fall on would be fabrication, so
-    they stay unattributed.
-    """
+    """A fork's replayed prefix takes the file's one model; with two, none."""
     with tempfile.TemporaryDirectory() as tmp:
         single = _write(tmp, "rollout-single.jsonl", [
             _meta_line("2026-08-05T10:00:00.000Z", "sess-e", forked_from="sess-a"),
@@ -421,8 +393,7 @@ def test_forks_mode_reports_shared_ids_and_inherited_baselines():
                         _usage(1000, 0, 10)),
         ])
         _write(tmp, "rollout-child.jsonl", [
-            # A fork keeps the PARENT's session_id — this is why "per session"
-            # is ambiguous and why counting files overcounts sessions.
+            # A fork keeps the PARENT's session_id.
             _meta_line("2026-08-05T11:00:00.000Z", "shared-id",
                        forked_from="shared-id"),
             _model_line("2026-08-05T11:00:01.000Z", "gpt-5.6-sol"),
@@ -436,9 +407,7 @@ def test_forks_mode_reports_shared_ids_and_inherited_baselines():
     assert "shared-id" in text
     assert "in 2 files" in text, text
     assert "inherited from parent" in text, text
-    # The reported baseline is on total_tokens (input + output): the child's
-    # first cumulative snapshot is 4,000,500, of which 505 was its own first
-    # request, leaving 3,999,995 carried in from the parent.
+    # total_tokens 4,000,500 at the first snapshot, less its own 505.
     assert "3,999,995" in text, text
     return 0
 
@@ -471,8 +440,7 @@ def main():
             print("  FAIL  %s: %s" % (fn.__name__, rc))
             failed += 1
         else:
-            # Say so on success too: a silent suite and a suite that collected
-            # nothing look identical in a CI log, and only one of them is fine.
+            # Say so on success too: silence looks like an empty collection.
             print("  PASS  %s" % fn.__name__)
         ran += 1
     print("\n%d/%d passed" % (ran - failed, ran))

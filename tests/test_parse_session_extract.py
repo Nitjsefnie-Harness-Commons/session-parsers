@@ -1,24 +1,11 @@
 """Suite for parse_session.py's ingest and formatting layer.
 
-Every report this parser produces reads events built by this layer: a raw
-JSONL line becomes one or more records, a record becomes events, and an event
-becomes a printed line. None of it was tested. Its failure modes are silent
-rather than loud -- a usage max merged the wrong way misprices a whole
-session, a torn line dropped instead of salvaged loses a record with no
-diagnostic, and a batch split on the wrong side of the 2s boundary reports two
-parallel batches where the reader saw one.
-
-So the assertions below are on produced VALUES: the merged token counts, the
-salvaged record, the batch index, the exact formatted line. Fixtures are
-synthetic JSONL written into the temp dir each test is handed and read back
-through the real file path, which keeps the suite off any machine's own
-transcripts -- CI runners have none.
+Its failures are silent (a mispriced session, a lost torn line, a split
+batch), so assertions are on produced VALUES. Fixtures are synthetic JSONL
+written into each test's temp dir.
 """
 
-# The leading-underscore helpers ARE the units here: record dispatch, torn-line
-# salvage, usage merging and event formatting are otherwise reachable only
-# through a whole parse plus a report, which is the indirection that let this
-# layer go untested. Naming them directly is the point of the suite.
+# The leading-underscore helpers ARE the units here: naming them is the point.
 # pylint: disable=protected-access
 import json
 import lzma
@@ -83,8 +70,7 @@ def test_open_text_reads_a_plain_utf8_file(tmp):
     with _PS._open_text(path) as fh:
         body = fh.read()
 
-    # Decoded as UTF-8 regardless of the platform's preferred encoding: on a
-    # Windows runner the default is cp1252 and these characters would mojibake.
+    # UTF-8 regardless of the platform's preferred encoding (cp1252 on Windows).
     assert json.loads(body)["k"] == "café — 日", body
 
 
@@ -107,8 +93,7 @@ def test_parse_timestamp_reads_the_z_suffix_as_utc(tmp):
 
     assert (dt.year, dt.month, dt.day) == (2026, 7, 30)
     assert (dt.hour, dt.minute, dt.second) == (12, 34, 56)
-    # `Z` must survive as a real offset: a naive datetime here would raise
-    # when subtracted from an aware one during latency arithmetic.
+    # `Z` must survive as a real offset, or latency arithmetic raises.
     assert dt.utcoffset().total_seconds() == 0, dt.tzinfo
 
 
@@ -154,8 +139,7 @@ def test_meta_system_captures_subtype_and_keeps_the_raw_record(tmp):
 
     assert meta["subtype"] == "local_command"
     assert meta["content"] == "/stats"
-    # `raw` is what compute_hooks and friends re-read for fields the handler
-    # did not lift, so it must be the record itself, not a copy of the lift.
+    # Reports re-read `raw` for fields the handler did not lift.
     assert meta["raw"] is obj
 
 
@@ -166,8 +150,7 @@ def test_meta_attachment_tolerates_a_null_attachment(tmp):
     explicit_null = _PS._meta_attachment({"attachment": None}, 3, TS.format(1))
 
     assert present["attachment_type"] == "hook_event"
-    # `"attachment": null` is a real shape in transcripts; the `or {}` is what
-    # keeps it from becoming an AttributeError on None.get.
+    # `"attachment": null` is a real shape in transcripts.
     assert missing["attachment_type"] == ""
     assert explicit_null["attachment_type"] == ""
 
@@ -197,8 +180,7 @@ def test_meta_handlers_dispatch_by_record_type(tmp):
 
     _PS._process_record_objs(records, 5, [], meta_events, {}, None)
 
-    # Every dispatch-table entry must emit a meta event whose `type` is the
-    # record type it was keyed on -- a mismatch makes a whole mode see nothing.
+    # Each dispatch entry emits a meta event typed as the record it was keyed on.
     assert _types(meta_events) == [
         "queue-operation", "system", "attachment", "permission-mode",
         "last-prompt"]
@@ -218,8 +200,7 @@ def test_build_tool_call_event_carries_name_input_and_id(tmp):
     assert event["tool_use_id"] == "tu9"
     assert event["tool_input"] == {"command": "ls -la"}
     assert event["line"] == 4
-    # Detail is deliberately left blank and rendered lazily; a non-empty value
-    # here would defeat the json.dumps deferral that meta-only modes rely on.
+    # Detail is rendered lazily, deferring json.dumps for meta-only modes.
     assert event["detail"] == ""
 
 
@@ -264,8 +245,7 @@ def test_tool_call_detail_renders_then_caches_the_render(tmp):
 
     assert first == 'Read({"file_path": "a.py"})', first
     assert event["detail"] == first, "the render was not memoised onto the event"
-    # Memoised, not recomputed: a later mutation of tool_input must not change
-    # a detail some earlier report line already printed.
+    # Memoised: a later mutation of tool_input must not change it.
     event["tool_input"]["file_path"] = "b.py"
     assert _PS._tool_call_detail(event) == first
 
@@ -399,8 +379,7 @@ def test_assistant_content_tags_every_event_with_the_responding_model(tmp):
     ], 2, TS.format(1), model="claude-opus-x")
 
     assert _types(out) == ["assistant_text", "thinking", "tool_call"]
-    # --reply-latency-words attributes a reply to a model off this tag; an
-    # untagged event would be attributed to whatever ran last.
+    # --reply-latency-words attributes a reply to a model off this tag.
     assert {e["model"] for e in out} == {"claude-opus-x"}
 
 
@@ -418,8 +397,7 @@ def test_assistant_content_routes_a_server_tool_use_through_the_call_path(tmp):
         "input": {"query": "q"},
     }], 1, TS.format(1))
 
-    # A provider-executed call must land as a normal tool_call so --tools,
-    # --stats and --latency see it at all.
+    # A provider-executed call lands as a normal tool_call.
     assert _types(out) == ["tool_call"]
     assert out[0]["tool_name"] == "web_search"
     assert out[0]["tool_use_id"] == "srv1"
@@ -453,8 +431,7 @@ def test_merge_usage_keeps_the_larger_counter_in_each_direction(tmp):
 
     merged = _PS._merge_usage_max(a, b)
 
-    # Streaming records report a lagging output_tokens; the aggregate wins
-    # regardless of which side it arrived on.
+    # Streaming records lag on output_tokens; the aggregate wins either way.
     assert merged["output_tokens"] == 42
     assert merged["cache_read_input_tokens"] == 900
     assert merged["input_tokens"] == 100
@@ -500,8 +477,7 @@ def test_merge_usage_keeps_unknown_keys_and_copies_new_ones(tmp):
         {"service_tier": "standard"},
         {"service_tier": "batch", "future_field": [1, 2]})
 
-    # Forward-compat: an unrecognised key is preserved from `a` when present,
-    # so a new API field is never silently dropped.
+    # Forward-compat: an unrecognised key is preserved from `a`.
     assert merged["service_tier"] == "standard"
     assert merged["future_field"] == [1, 2]
 
@@ -509,8 +485,7 @@ def test_merge_usage_keeps_unknown_keys_and_copies_new_ones(tmp):
 def test_merge_usage_refuses_a_bool_in_a_token_counter(tmp):
     merged = _PS._merge_usage_max({"output_tokens": 5}, {"output_tokens": True})
 
-    # isinstance(True, int) is True, so a naive `>` would let a JSON `true`
-    # replace a real count. The explicit type() check is what prevents it.
+    # isinstance(True, int) is True: a JSON `true` must not replace a count.
     assert merged["output_tokens"] == 5
 
 
@@ -526,8 +501,7 @@ def test_flatten_usage_sums_the_iterations_array(tmp):
 
     out = _PS._flatten_usage(usage)
 
-    # The top-level fields are a partial snapshot of the last iteration only;
-    # billing needs the sum across all of them.
+    # Top-level fields snapshot the last iteration; billing needs the sum.
     assert out["input_tokens"] == 40
     assert out["output_tokens"] == 8
     assert out["cache_read_input_tokens"] == 10
@@ -584,8 +558,7 @@ def test_close_torn_prefix_closes_a_string_cut_mid_value(tmp):
 def test_close_torn_prefix_ignores_brackets_inside_a_string(tmp):
     obj = _PS._close_torn_prefix('{"cmd": "echo {[ ok')
 
-    # A brace inside a quoted value is data, not nesting: counting it would
-    # append a spurious `}` and break the round-trip.
+    # A brace inside a quoted value is data, not nesting.
     assert obj == {"cmd": "echo {[ ok", "_torn_truncated": True}
 
 
@@ -593,8 +566,7 @@ def test_close_torn_prefix_closes_only_what_is_still_open(tmp):
     nested = _PS._close_torn_prefix('{"a": {"b": 1}, "c": "cut')
     array = _PS._close_torn_prefix('{"a": [1, 2], "c": "cut')
 
-    # Containers that already closed inside the prefix must not collect a
-    # second closer -- one spurious `}` invalidates the whole salvage.
+    # Containers closed inside the prefix get no second closer.
     assert nested == {"a": {"b": 1}, "c": "cut", "_torn_truncated": True}
     assert array == {"a": [1, 2], "c": "cut", "_torn_truncated": True}
 
@@ -602,15 +574,12 @@ def test_close_torn_prefix_closes_only_what_is_still_open(tmp):
 def test_close_torn_prefix_does_not_end_a_string_on_an_escaped_quote(tmp):
     obj = _PS._close_torn_prefix('{"a": "he said \\"hi\\" then')
 
-    # Treating the escaped quote as the end of the string would leave the
-    # tracker outside a string it is still inside, and every brace in the
-    # remaining text would then be counted as nesting.
+    # An escaped quote does not end the string.
     assert obj == {"a": 'he said "hi" then', "_torn_truncated": True}
 
 
 def test_close_torn_prefix_gives_up_on_an_unsalvageable_cut(tmp):
-    # Cut mid-key, mid-number and mid-escape: closing braces cannot repair any
-    # of these, and a wrong guess would invent a record that never existed.
+    # Closing braces cannot repair a cut mid-key, mid-number or mid-escape.
     assert _PS._close_torn_prefix('{"a": {"b') is None
     assert _PS._close_torn_prefix('{"a": 12, "b":') is None
     assert _PS._close_torn_prefix('{"a": "x\\') is None
@@ -640,8 +609,7 @@ def test_iter_json_objects_salvages_a_torn_record_then_resyncs(tmp):
 
     objs = list(_PS._iter_json_objects(line))
 
-    # The salvaged header keeps the fields that made it to disk, and the
-    # complete record that got appended is still returned in full.
+    # The salvaged header and the complete appended record both come back.
     assert len(objs) == 2, objs
     assert objs[0] == {"type": "system", "content": "cut off",
                        "_torn_truncated": True}
@@ -731,8 +699,7 @@ def test_extract_events_parses_a_written_transcript(tmp):
 
     assert _types(events) == ["user_message", "assistant_text", "thinking",
                               "tool_call", "tool_result"]
-    # Line numbers are 1-based over the raw file and are how every report
-    # points a reader back at the transcript.
+    # Line numbers are 1-based over the raw file.
     assert [e["line"] for e in events] == [1, 2, 2, 2, 3]
     assert _of_type(events, "tool_call")[0]["tool_name"] == "Bash"
     assert _of_type(events, "tool_result")[0]["detail"] == "a b c"
@@ -762,8 +729,7 @@ def test_extract_events_records_a_bad_line_and_keeps_reading(tmp):
 
     events, _meta = _PS.extract_events(path)
 
-    # A truncated record must not end the parse: the records after it are the
-    # whole reason the file was opened.
+    # A truncated record does not end the parse.
     assert _types(events) == ["user_message", "parse_error", "parse_error",
                               "user_message"]
     assert [e["line"] for e in events] == [1, 2, 3, 4]
@@ -806,8 +772,7 @@ def test_extract_events_handles_an_empty_file_and_empty_lines(tmp):
 
     assert _PS.extract_events(empty) == ([], [])
     events, _meta = _PS.extract_events(blanks)
-    # An empty line is skipped outright -- no parse_error row -- and the
-    # records after it keep their true line numbers.
+    # An empty line is skipped without a parse_error row or renumbering.
     assert _types(events) == ["user_message"]
     assert events[0]["line"] == 3
 
@@ -827,9 +792,7 @@ def test_extract_events_merges_usage_across_records_of_one_request(tmp):
     _events, meta = _PS.extract_events(path)
 
     usage_events = [m for m in meta if m["type"] == "assistant_usage"]
-    # One API call split across two JSONL records is ONE priced turn, and the
-    # aggregate output count is the later one -- counting both would double
-    # the input tokens and undercount the output.
+    # One API call split across two records is ONE turn with the later output.
     assert len(usage_events) == 1, usage_events
     assert usage_events[0]["usage"]["output_tokens"] == 137
     assert usage_events[0]["usage"]["input_tokens"] == 500
@@ -877,8 +840,7 @@ def test_extract_events_line_filter_accepts_a_regex_and_a_compiled_pattern(tmp):
     as_regex, _ = _PS.extract_events(path, line_filter='"Bash"|"Write"')
     compiled, _ = _PS.extract_events(path, line_filter=re.compile(r'"name": "Bash"'))
 
-    # A pattern with metacharacters takes the regex branch; an already-compiled
-    # pattern is used as given.
+    # Metacharacters take the regex branch; a compiled pattern is used as given.
     assert [e["tool_name"] for e in as_regex] == ["Bash", "Write"]
     assert [e["tool_name"] for e in compiled] == ["Bash"]
 
@@ -894,8 +856,7 @@ def test_extract_events_dedupes_the_same_uuid_across_two_files(tmp):
     first, _ = _PS.extract_events(main, seen_uuids=seen)
     second, _ = _PS.extract_events(side, seen_uuids=seen)
 
-    # A subagent file re-records the parent's rows under a different wrapper;
-    # the inner uuid is what makes them the same event.
+    # A subagent file re-records the parent's rows; the inner uuid matches.
     assert [e["detail"] for e in first] == ["shared record", "main only"]
     assert [e["detail"] for e in second] == ["side only"]
 
@@ -942,8 +903,7 @@ def test_annotate_parallel_ignores_non_tool_events_between_calls(tmp):
 
     _PS.annotate_parallel(events)
 
-    # Batching is over tool calls only; an interleaved message must not split
-    # a batch that the timestamps say was dispatched at once.
+    # Batching is over tool calls only: a message between them does not split it.
     assert events[0]["batch_size"] == 2
     assert events[2]["batch_index"] == 2
     assert "batch_size" not in events[1]
@@ -964,8 +924,7 @@ def test_annotate_parallel_starts_a_new_batch_on_an_unusable_timestamp(tmp):
 
     _PS.annotate_parallel(events)
 
-    # An unparseable stamp proves nothing about proximity, so the safe answer
-    # is a separate batch rather than a claimed one.
+    # An unparseable stamp proves nothing about proximity: separate batches.
     assert [e["batch_size"] for e in events] == [1, 1]
 
 
@@ -1003,8 +962,7 @@ def test_link_pairs_leaves_an_unmatched_result_and_call_unlinked(tmp):
 
     _PS.link_pairs([call, orphan])
 
-    # --tool-orphans reads exactly this absence; inventing an empty dict here
-    # would make every dropped call look answered.
+    # --tool-orphans reads exactly this absence.
     assert "paired_call" not in orphan
     assert "paired_result" not in call
 
@@ -1044,8 +1002,7 @@ def test_format_event_pads_the_line_number_to_a_fixed_column(tmp):
     narrow = _PS.format_event(_event("user_message", "hi", line=7))
     wide = _PS.format_event(_event("user_message", "hi", line=12345))
 
-    # Left-aligned in width 4 so short line numbers still line up; a longer
-    # number overflows rather than being truncated.
+    # Left-aligned in width 4; a longer number overflows, never truncated.
     assert narrow.startswith("L7    ["), narrow
     assert wide.startswith("L12345 ["), wide
 
@@ -1081,8 +1038,7 @@ def test_format_event_marks_an_errored_result(tmp):
 def test_format_event_renders_a_parse_error_without_a_timestamp(tmp):
     out = _PS.format_event(_event("parse_error", "Invalid JSON at line 4", ts=""))
 
-    # A torn line has no usable timestamp, so the slot carries the marker
-    # instead of a row of question marks.
+    # A torn line has no timestamp, so the slot carries the marker.
     assert out == "L7    [ERROR] Invalid JSON at line 4", out
 
 
@@ -1097,8 +1053,7 @@ def test_format_event_with_source_strips_the_transcript_suffix(tmp):
     archived = _event("user_message", "hi",
                       src=os.path.join("d", "abc123.jsonl.xz"))
 
-    # Both spellings of the same session must produce the SAME tag, or folder
-    # mode reports one session under two names.
+    # Both spellings of one session produce the SAME tag.
     assert "<abc123> " in _PS.format_event(plain, with_source=True)
     assert "<abc123> " in _PS.format_event(archived, with_source=True)
     # The tag sits after L<n> so block detection on ^L keeps working.
@@ -1214,8 +1169,7 @@ def test_event_side_label_reaches_through_a_result_to_its_call(tmp):
 
     assert _PS._event_side_label(linked) == "RESULT Edit"
     assert _PS._event_side_label(failed) == "RESULT Edit [ERR]"
-    # An unpaired result still labels, because the gap report prints it either
-    # way and a KeyError there would kill the whole mode.
+    # An unpaired result still labels: the gap report prints it either way.
     assert _PS._event_side_label(orphan) == "RESULT ?"
     assert _PS._event_side_label(agent_result) == "RESULT scout"
 
@@ -1236,9 +1190,7 @@ def test_format_and_label_agree_on_a_transcript_parsed_end_to_end(tmp):
     _PS.link_pairs(events)
     calls = _of_type(events, "tool_call")
 
-    # The full ingest path, then the formatting the reports print: the two
-    # tool_uses in one record share a timestamp, so they are one batch of 2,
-    # and only the second one was answered.
+    # Two tool_uses in one record are one batch of 2; only the second is answered.
     assert [c["batch_index"] for c in calls] == [1, 2]
     assert "[parallel 1/2]" in _PS.format_event(calls[0], with_source=True)
     assert "<e2e> " in _PS.format_event(calls[0], with_source=True)
@@ -1258,9 +1210,7 @@ def _blob_rec(role, content, usage=None):
 
 
 def test_api_request_blob_records_add_no_events_and_change_none(tmp):
-    # A blob is a snapshot of an API request: it replays blocks the transcript
-    # already holds, carries no timestamp and no uuid, and is not itself a
-    # transcript event.
+    # A blob replays an API request's blocks the transcript already holds.
     use = {"type": "tool_use", "id": "t1", "name": "Bash",
            "input": {"command": "echo alpha"}}
     think = {"type": "thinking", "thinking": "plan"}

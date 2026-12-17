@@ -1,16 +1,8 @@
 """Suite for --bg-tasks shell reads whose command exited nonzero.
 
-The harness records a shell call whose final exit status is nonzero with
-``is_error: true`` and content ``Exit code N\\n<the command's output>``. A chain
-such as ``O=<dir>; tail -3 $O/<id>.output; false`` therefore returned the
-output file's contents and must count as a read. Errored results that never ran
-the command (hook block, tool_use_error block, user rejection) and a command
-that ran but found no output file must not.
-
-Each fixture is one launch -> notification -> errored shell call -> later
-clean literal-path read; the report's ``read=L<n>`` shows which call credited
-the task. The suite runs through the real pipeline (``extract_events`` ->
-``annotate_parallel`` -> ``link_pairs`` -> ``compute_bg_tasks``).
+An ``Exit code N`` shell result ran and is a read; a result that never ran
+(hook block, tool_use_error, rejection) or found no output file is not. The
+report's ``read=L<n>`` names the crediting call: L4 errored, L6 a clean read.
 """
 import json
 import os
@@ -41,10 +33,7 @@ def _tool_result(n, tuid, content, is_error=False):
 
 
 def _records(tmp, errored_content, errored_command=None, **errored_call):
-    """Lines 1-3: launch + notification; 4/5: errored call; 6/7: clean read.
-
-    `errored_call` (name=, tool_input=) swaps the errored call's tool.
-    """
+    """Launch + notification, errored call (`errored_call` swaps its tool), read."""
     out = os.path.join(tmp, f"{TID}.output")
     with open(out, "w", encoding="utf-8") as f:
         f.write("3 failed, 10 passed in 1.0s\n")
@@ -86,8 +75,7 @@ def test_exit_code_result_with_contents_counts_as_read(tmp):
 
 
 def test_bare_exit_code_result_counts_as_read(tmp):
-    # An empty file or a no-match grep yields a bare `Exit code 1`: the
-    # command ran against the file, so the agent did look.
+    # A bare `Exit code 1` (empty file, no-match grep) still ran against the file.
     report = _report(tmp, "Exit code 1")
     assert "read=L4 [" in report, report
 
@@ -132,8 +120,7 @@ def test_unrelated_missing_file_does_not_hide_a_read(tmp):
 
 
 def test_errored_read_of_the_output_file_is_not_a_read(tmp):
-    # Only a shell call's `Exit code N` result ran and returned output; an
-    # errored Read whose message happens to start that way did not.
+    # Only a shell call's `Exit code N` result ran.
     out = os.path.join(tmp, f"{TID}.output")
     report = _report(tmp, "Exit code 1\n3 failed, 10 passed in 1.0s",
                      name="Read", tool_input={"file_path": out})

@@ -1,18 +1,7 @@
 """Suite for parse_session.py's report passes.
 
-parse_session.py sat at 13.2% line coverage — 2552 uncovered lines, 64% of
-everything uncovered in this repo. The gap was almost entirely the
-`compute_*` family: each one takes a list of parsed events and returns a
-report string, each is independently callable, and none of them had a test.
-
-These are what a person reads when they ask what a session did. A pass that
-silently miscounts is worse than one that crashes, because the number still
-looks like a number — so the assertions below are on the reported VALUES,
-not merely that a report was produced.
-
-Synthetic events throughout: the shapes are the ones the parser emits, and
-building them by hand keeps the suite off any machine's real transcripts,
-which CI runners do not have.
+A miscount still looks like a number, so assertions are on the reported
+VALUES. Synthetic events in the shapes the parser emits.
 """
 import _util
 
@@ -91,11 +80,7 @@ def test_stats_reports_the_error_result_count(tmp):
 
 
 def test_stats_counts_a_parallel_batch_once(tmp):
-    """batch_index == 1 marks the head of a parallel batch.
-
-    Counting every member as a batch would report three batches where a
-    reader sees one.
-    """
+    """batch_index == 1 marks the head of a parallel batch."""
     events = [
         _tool_call("Read", line=1, second=1, batch_size=3, batch_index=1),
         _tool_call("Read", line=2, second=1, batch_size=3, batch_index=2),
@@ -144,11 +129,7 @@ def test_edits_totals_added_and_removed_lines(tmp):
 
 
 def test_edits_separates_accepted_from_user_modified(tmp):
-    """A user-modified edit is not what the model wrote.
-
-    Counting them together would report the model's edits as landing
-    verbatim when a human rewrote them.
-    """
+    """A user-modified edit is not what the model wrote."""
     report = _PS.compute_edits([
         _edit("a.py", added=1, removed=0, line=1),
         _edit("a.py", added=1, removed=0, line=2, user_modified=True),
@@ -311,13 +292,7 @@ def test_format_event_verbose_is_not_shorter(tmp):
 # --- compute_hooks ----------------------------------------------------------
 
 def _hook(hook_event, line=1, att_type="hook_success", **att):
-    """A hook attachment in the shape compute_hooks actually reads.
-
-    The payload lives at raw.attachment, not at the top level — an event
-    built the obvious way matches nothing, and the pass then reports "no
-    matching hook events" while a test asserting only that a header exists
-    passes anyway. Which is what the first draft of this file did.
-    """
+    """A hook attachment in the shape compute_hooks reads: at raw.attachment."""
     attachment = {"hookEvent": hook_event, "type": att_type}
     attachment.update(att)
     return {"type": "attachment", "ts": TS.format(line), "line": line,
@@ -344,8 +319,7 @@ def test_hooks_filter_selects_by_event_name(tmp):
     only_stop = _PS.compute_hooks(meta, event_filter="Stop")
 
     assert "Stop" in only_stop, only_stop
-    # The header echoes the filter verbatim, so PreToolUse must be absent
-    # from the ROWS rather than from the whole report.
+    # The header echoes the filter, so check the ROWS.
     assert not any("PreToolUse" in row for row in _hook_rows(only_stop)), only_stop
 
 
@@ -355,8 +329,7 @@ def test_hooks_filter_is_case_insensitive(tmp):
     lower = _hook_rows(_PS.compute_hooks(meta, event_filter="pretooluse"))
     exact = _hook_rows(_PS.compute_hooks(meta, event_filter="PreToolUse"))
 
-    # Not byte-equality of the reports: the header quotes the filter as
-    # given, so those differ by design. The ROWS selected must not.
+    # The header quotes the filter as given; the ROWS must match.
     assert lower == exact, f"{lower!r} != {exact!r}"
     assert lower, "the case-insensitive filter selected nothing"
 

@@ -1,14 +1,8 @@
 """Suite for human messages typed while the agent is mid-turn.
 
-Claude Code records such a message as an ``attachment`` record whose
-``attachment.type`` is ``queued_command`` with ``origin.kind: human`` and
-``commandMode: prompt``; the text is ``attachment.prompt``. It is the user's
-words, so --user, --conversation and --timeline show it as a USER message at
-its own line and timestamp. Other queued_command attachments (a peer's message,
-a task notification, a record with no origin) are not the user's words and stay
-out, and the modes that count or time user messages keep their output.
-
-Fixtures are synthetic JSONL written into the temp dir each test is handed.
+Such a message is a ``queued_command`` attachment with ``origin.kind: human``
+and ``commandMode: prompt``; --user, --conversation and --timeline show it as
+a USER row. Other queued commands stay out, and counting modes are unchanged.
 """
 import contextlib
 import io
@@ -200,8 +194,7 @@ def test_folder_mode_orders_the_queued_row_by_timestamp(tmp):
     os.makedirs(folder)
     _write(folder, [_user_rec("u1", "first", 0), _user_rec("u2", "third", 9)],
            "a.jsonl")
-    # b's queued row is line 3 at :05 while a's "third" is line 2 at :09, so a
-    # line-ordered merge would put "third" first.
+    # b's queued row is L3 at :05, a's "third" L2 at :09: order is by time.
     _write(folder, [_asst_rec("s1", "one", 1), _asst_rec("s2", "two", 2),
                     _human("a1", 5, "second")], "b.jsonl")
     out = _run(tmp, [folder, "--user", "--with-source"])
@@ -213,8 +206,7 @@ def test_folder_mode_orders_the_queued_row_by_timestamp(tmp):
 def test_one_file_folder_keeps_the_timestamp_order_of_its_rows(tmp):
     folder = os.path.join(tmp, "corpus")
     os.makedirs(folder)
-    # The folder loader sorts by timestamp, so these lines are out of line
-    # order; a queued message must not switch the rows to line order.
+    # The folder loader time-sorts these lines; a queued row keeps that order.
     _write(folder, [_user_rec("u1", "later", 9), _user_rec("u2", "earlier", 1),
                     _human("a1", 5, "second")], "only.jsonl")
     out = _run(tmp, [folder, "--user"])

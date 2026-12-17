@@ -1,32 +1,12 @@
 """Suite for parse_session.py's outermost layer: filters, rulecheck, branch
 analysis and the command line itself.
 
-Every other suite reaches a report by calling its `compute_*` directly. Nothing
-covered the path a person actually takes: an argv list, split on `--and`,
-parsed into segments, each one narrowing the event stream through
-`--range`/`--after`/`--path`/`--tool` before a mode is dispatched, then printed.
-Nor the two passes that read raw records rather than events -- `--rulecheck`,
-which compares what an assistant CLAIMED about a shell call against the call it
-made, and `--branches`, which rebuilds the conversation tree from parentUuid to
-find abandoned rewinds.
-
-These fail quietly. A filter that drops one event too many produces a shorter
-report, not an error; a rulecheck that silently matches nothing reports a clean
-session; a fork detector that mistakes a tool-thread join for a rewind reports
-work that was never abandoned. So the assertions below are on the values the
-layer produces -- which lines survive a filter, which mismatch is named, how
-many forks are found, the exit code and the printed text.
-
-Fixtures are synthetic events and synthetic JSONL written into the temp dir
-each test is handed: CI runners have no transcripts of their own, and `main()`
-resolves a bare session ID against ~/.claude, so the home directory is
-redirected into the temp dir for the duration of every `main()` call.
+These fail quietly (a shorter report, a clean rulecheck), so assertions are on
+the values produced. Fixtures are synthetic; `main()` runs with HOME redirected
+into the test's temp dir, since it resolves a bare session ID against ~/.claude.
 """
 
-# The leading-underscore helpers ARE the units here: the argv split, the
-# segment label, the rulecheck slot checks and the branch-tree primitives are
-# otherwise reachable only through a whole main() run, which is the indirection
-# that left this layer untested. Naming them directly is the point of the suite.
+# The leading-underscore helpers ARE the units here: naming them is the point.
 # pylint: disable=protected-access
 import argparse
 import contextlib
@@ -82,11 +62,7 @@ def _lines(events):
 # --- namespace builder ------------------------------------------------------
 
 def _ns(**over):
-    """An args namespace with every attribute _run_segment reads defaulted off.
-
-    Built from the parser's own flag tuples so a new mode flag cannot leave
-    this helper silently short of an attribute.
-    """
+    """An args namespace, built from the parser's own flag tuples, all off."""
     fields = dict.fromkeys(_PS._MODE_FLAG_NAMES, False)
     fields.update(dict.fromkeys(_PS._TYPE_FILTER_NAMES, False))
     fields.update(dict.fromkeys(
@@ -102,12 +78,9 @@ def _ns(**over):
 # --- JSONL record builders --------------------------------------------------
 
 def _write_jsonl(tmp, name, records):
-    """Write `records` (dicts, or raw strings taken verbatim) as one JSONL.
+    """Write `records` (dicts, or raw strings verbatim) as one compact JSONL.
 
-    Compact separators, because a real transcript has none and the
-    find_linegrep candidate probes match on the exact bytes `"type":"user"` --
-    a fixture written with json.dumps' default `": "` spacing would make those
-    probes silently find nothing.
+    Compact, as find_linegrep's probes match the exact bytes `"type":"user"`.
     """
     path = os.path.join(tmp, name)
     with open(path, "w", encoding="utf-8", newline="\n") as fh:
@@ -164,16 +137,9 @@ def _simple_session(tmp, name="session.jsonl"):
 # --- main() driver ----------------------------------------------------------
 
 def _run_main(tmp, argv):
-    """Call main() with an explicit argv; return (exit_code, stdout, stderr).
+    """Call main() with argv and HOME/USERPROFILE in tmp, restoring both after.
 
-    exit_code is None when main() returned without calling sys.exit.
-
-    sys.argv, HOME and USERPROFILE are all restored in a finally block: this
-    suite runs in one process alongside every other test in the file, so a
-    leaked patch would corrupt whatever runs next. HOME/USERPROFILE are
-    redirected because main() resolves an unknown path as a session ID against
-    ~/.claude/projects, and a test must not depend on -- or read -- the real
-    home. (Path.home() consults HOME on POSIX and USERPROFILE on Windows.)
+    Returns (exit_code, stdout, stderr); exit_code is None without sys.exit.
     """
     home_keys = ("HOME", "USERPROFILE")
     saved_argv = sys.argv
@@ -231,10 +197,7 @@ def test_filter_by_path_reads_the_path_field_when_file_path_is_absent(tmp):
 
 
 def test_filter_by_path_keeps_a_result_paired_to_a_matching_call(tmp):
-    """A result carries no path of its own -- only its call does.
-
-    Dropping it would show a matching call whose output vanished.
-    """
+    """A result carries no path of its own -- only its call does."""
     match = _res(line=2, paired_call={"tool_input": {"file_path": "/r/hit.py"}})
     other = _res(line=3, paired_call={"tool_input": {"file_path": "/r/miss.py"}})
     bare = _res(line=4)
@@ -245,11 +208,7 @@ def test_filter_by_path_keeps_a_result_paired_to_a_matching_call(tmp):
 
 
 def test_filter_by_path_passes_conversation_events_through(tmp):
-    """User/assistant/thinking events are context, not candidates.
-
-    They survive a path filter that matches nothing, which is what makes a
-    filtered report readable rather than a bare list of calls.
-    """
+    """User/assistant/thinking events are context, not candidates."""
     events = [_call("Read", line=1, file_path="/repo/a.py"),
               _user("why", line=2),
               _text("because", line=3),
@@ -347,10 +306,7 @@ def test_filter_time_relative_lookback_drops_older_events(tmp):
 
 
 def test_filter_time_drops_events_with_an_unparseable_timestamp(tmp):
-    """Documented behaviour, and the reason it matters: an event whose ts
-    cannot be read has no place in a time-sliced report, so it goes rather
-    than being silently treated as in-range.
-    """
+    """An event whose ts cannot be read has no place in a time-sliced report."""
     events = [_at("2026-07-30T12:00:00Z", 1), _at("not-a-timestamp", 2)]
 
     kept = _PS.filter_time(events, "00:00:00", None)
@@ -359,9 +315,7 @@ def test_filter_time_drops_events_with_an_unparseable_timestamp(tmp):
 
 
 def test_filter_time_treats_a_naive_timestamp_as_utc(tmp):
-    """Some records carry no zone suffix. Comparing a naive datetime against
-    an aware bound raises, so the filter has to attach UTC -- and the event
-    must land where a UTC reading puts it."""
+    """A naive timestamp against an aware bound would raise: it reads as UTC."""
     events = [_at("2026-07-30T09:00:00", 1), _at("2026-07-30T15:00:00", 2)]
 
     kept = _PS.filter_time(events, "2026-07-30T12:00:00", None)
@@ -370,12 +324,7 @@ def test_filter_time_treats_a_naive_timestamp_as_utc(tmp):
 
 
 def test_filter_time_rejects_an_unparseable_argument(tmp):
-    """`30m` is not a supported unit (only d/h/w) and is not a clock time;
-    `2026-99-99` looks like a date but is not one.
-
-    Both raise rather than passing everything through -- a silent no-op filter
-    would report the whole session as if the window had been applied.
-    """
+    """`30m` (units are d/h/w) and `2026-99-99` raise, never a silent no-op."""
     for bad in ("30m", "2026-99-99"):
         try:
             _PS.filter_time([_at(TS.format(1))], bad, None)
@@ -393,11 +342,7 @@ def test_hr0_extract_backticked_reads_a_single_line_literal(tmp):
 
 
 def test_hr0_extract_backticked_spans_a_multiline_literal(tmp):
-    """A heredoc commit body is one backticked block across several lines.
-
-    Reading only the line above the marker would compare the claim against the
-    closing quote instead of the command.
-    """
+    """A heredoc commit body is one backticked block across several lines."""
     lines = ["`git commit -m '", "body line", "'`", "Rulecheck Bash: ..."]
 
     assert _PS._hr0_extract_backticked(lines, 3) == "git commit -m '\nbody line\n'"
@@ -410,8 +355,7 @@ def test_hr0_extract_backticked_returns_none_without_a_block(tmp):
 
 
 def test_hr0_extract_backticked_rejects_a_malformed_span(tmp):
-    """A stray backtick means the block is not one well-formed literal, and
-    guessing which half is the command would invent a mismatch."""
+    """A stray backtick means no well-formed literal; guessing would invent one."""
     # Closing line whose head carries a backtick of its own.
     assert _PS._hr0_extract_backticked(["a`b`", "Rulecheck Bash: ..."], 1) is None
     # Candidate opening line with more than one backtick on it.
@@ -435,8 +379,7 @@ def test_hr0_strip_quotes_blanks_quoted_spans(tmp):
 
 def test_hr0_count_pipes_ignores_or_and_quoted_pipes(tmp):
     assert _PS._hr0_count_pipes("a | b | c") == 2
-    # `||` is boolean OR, not two pipes -- counting it would flag every
-    # truthful `cmd || echo` claim as a mismatch.
+    # `||` is boolean OR, not two pipes.
     assert _PS._hr0_count_pipes("a || b") == 0
     assert _PS._hr0_count_pipes("echo 'a | b'") == 0
 
@@ -450,8 +393,7 @@ def test_hr0_redirect_form_classifies_each_shape(tmp):
 
 
 def test_hr0_redirect_form_ignores_stdin_redirects(tmp):
-    """`<`, `<<` and `<<<` feed input; classing them as output redirects would
-    contradict a claim of `redirect=none`."""
+    """`<`, `<<` and `<<<` feed input: they are not output redirects."""
     assert _PS._hr0_redirect_form("cat < in.txt") == "none"
     assert _PS._hr0_redirect_form("cat <<< word") == "none"
     assert _PS._hr0_redirect_form("cat <<EOF") == "none"
@@ -476,18 +418,14 @@ def test_hr0_check_pair_reports_no_pair_when_the_marker_is_missing(tmp):
 
 
 def test_hr0_check_pair_reports_no_pair_when_the_literal_does_not_match(tmp):
-    """The marker is present but describes a different command.
-
-    Accepting it would let one truthful pair vouch for every later call.
-    """
+    """A marker describing another command must not vouch for this one."""
     miss = _PS._hr0_check_pair("rm -rf /", False, None, _TRUE_CLAIM)
 
     assert miss == "no-pair", miss
 
 
 def test_hr0_check_pair_accepts_an_unbackticked_command_line(tmp):
-    """The literal above the marker is the claim whether or not it is fenced;
-    requiring backticks would flag a correct pair written plainly."""
+    """The literal above the marker is the claim whether or not it is fenced."""
     claim = ("ls -la\nRulecheck Bash: |=0, timeout=120000, redirect=none, "
              "read-first=N/A")
 
@@ -495,9 +433,7 @@ def test_hr0_check_pair_accepts_an_unbackticked_command_line(tmp):
 
 
 def test_hr0_check_pair_ignores_a_marker_on_the_first_line(tmp):
-    """A marker with nothing above it names no command, so it cannot vouch
-    for this call -- and reading pre_lines[-1] would silently pair it with
-    the LAST line of the message instead."""
+    """A marker with nothing above it names no command (not the message's last line)."""
     claim = ("Rulecheck Bash: |=0, timeout=120000, redirect=none, "
              "read-first=N/A\n`ls -la`")
 
@@ -505,8 +441,7 @@ def test_hr0_check_pair_ignores_a_marker_on_the_first_line(tmp):
 
 
 def test_hr0_check_pair_rejects_a_bg_claim_for_a_foreground_call(tmp):
-    """`timeout=bg` is not a number: the claim says the call was backgrounded
-    when it ran in the foreground."""
+    """`timeout=bg` claims a background run for a foreground call."""
     claim = ("`sleep 1`\nRulecheck Bash: |=0, timeout=bg, redirect=none, "
              "read-first=N/A")
 
@@ -526,9 +461,7 @@ def test_hr0_check_pair_flags_a_tool_mismatch(tmp):
 
 
 def test_hr0_check_pair_defaults_the_timeout_to_the_harness_default(tmp):
-    """A call with no explicit timeout runs at 120000ms, so that is what a
-    truthful claim states -- and 120000 with an explicit timeout set elsewhere
-    is a mismatch."""
+    """A call with no explicit timeout runs at 120000ms; an explicit one must match."""
     assert _PS._hr0_check_pair("ls -la", False, None, _TRUE_CLAIM) is None
 
     miss = _PS._hr0_check_pair("ls -la", False, 5000, _TRUE_CLAIM)
@@ -549,8 +482,7 @@ def test_hr0_check_pair_requires_bg_for_a_backgrounded_call(tmp):
 
 
 def test_hr0_check_pair_matches_only_the_first_line_of_a_multiline_command(tmp):
-    """A shell call whose body is many lines is claimed by its first line OR
-    its whole text; both spellings must be accepted."""
+    """A many-line shell call is claimed by its first line or its whole text."""
     claim = ("`for f in *; do`\nRulecheck Bash: |=0, timeout=120000, "
              "redirect=none, read-first=N/A")
 
@@ -617,10 +549,7 @@ def test_rulecheck_reports_exactly_one_finding_per_offending_call(tmp):
 
 
 def test_rulecheck_stops_collecting_text_at_the_turn_boundary(tmp):
-    """A claim made in a previous turn does not vouch for this turn's call.
-
-    The walk back stops at the user message, so the earlier pair is invisible.
-    """
+    """A claim made in a previous turn does not vouch for this turn's call."""
     events = [_text(_TRUE_CLAIM, line=1),
               _user("do it again", line=2),
               _call("Bash", line=3, command="ls -la")]
@@ -631,8 +560,7 @@ def test_rulecheck_stops_collecting_text_at_the_turn_boundary(tmp):
 
 
 def test_rulecheck_joins_assistant_text_across_intra_turn_records(tmp):
-    """One API response is split across JSONL records and sequenced through
-    tool_results, so the pair for a later call can sit in an earlier record."""
+    """One response split across records can hold a later call's pair earlier."""
     events = [_text("`ls -la`", line=1),
               _res(line=2),
               _text("Rulecheck Bash: |=0, timeout=120000, redirect=none, "
@@ -643,8 +571,7 @@ def test_rulecheck_joins_assistant_text_across_intra_turn_records(tmp):
 
 
 def test_rulecheck_ignores_non_shell_tools(tmp):
-    """Only Bash and PowerShell carry the HR0 obligation; a Read with no
-    Rulecheck line is not a violation."""
+    """Only Bash and PowerShell carry the HR0 obligation."""
     events = [_call("Read", line=1, file_path="/repo/a.py")]
 
     assert _PS.compute_rulecheck(events) == ""
@@ -666,8 +593,7 @@ def test_rulecheck_truncates_a_long_command_in_the_finding(tmp):
 def test_branch_msg_id_tolerates_a_missing_or_non_dict_message(tmp):
     assert _PS._branch_msg_id({"message": {"id": "m1"}}) == "m1"
     assert _PS._branch_msg_id({}) is None
-    # Real records carry `"message": null` on meta rows; a crash here would
-    # take down the whole --branches pass.
+    # Real records carry `"message": null` on meta rows.
     assert _PS._branch_msg_id({"message": None}) is None
 
 
@@ -711,8 +637,7 @@ def test_branch_read_records_skips_junk_and_dedupes_by_uuid(tmp):
 
     per_file = _PS._branch_read_records([path, path, os.path.join(tmp, "gone.jsonl")])
 
-    # Same file twice: the second pass is deduped to nothing. The missing file
-    # is dropped entirely rather than raising.
+    # Same file twice: the second pass dedupes to nothing; a missing file drops.
     assert [len(recs) for _p, recs in per_file] == [1, 0], per_file
     kept = per_file[0][1][0]
     assert kept["uuid"] == "z0", kept
@@ -732,8 +657,7 @@ def test_branch_stats_counts_messages_tools_tokens_and_subagents(tmp):
 
     msgs, tools, out_tok, subagents = _PS._branch_stats(recs)
 
-    # The system record contributes nothing: only user/assistant rows count,
-    # so its 999 tokens must not reach the total.
+    # Only user/assistant rows count: the system record's 999 tokens do not.
     assert (msgs, tools, out_tok, subagents) == (2, 2, 40, 1)
 
 
@@ -763,8 +687,7 @@ def test_branches_finds_a_genuine_fork_and_splits_live_from_abandoned(tmp):
     report = _PS.compute_branches([_forked_session(tmp)])
 
     assert "1 genuine rewind ·" in report, report
-    # The later child is the file's HEAD, so it is the live branch and the
-    # earlier one is the abandoned work only this mode can show.
+    # The later child is the file's HEAD, so it is the live branch.
     assert "○ ABANDONED L2" in report, report
     assert "● LIVE      L3" in report, report
     assert "abandoned: 1 msgs / 1 tools / 40 output tok" in report, report
@@ -775,9 +698,7 @@ def test_branches_finds_a_genuine_fork_and_splits_live_from_abandoned(tmp):
 
 
 def test_branches_walks_the_whole_abandoned_subtree(tmp):
-    """An abandoned branch is usually several records deep. Counting only the
-    fork's immediate child would under-report the work that was thrown away.
-    """
+    """An abandoned branch is counted to its full depth, not just the first child."""
     path = _write_jsonl(tmp, "deep.jsonl", [
         _user_rec("u0", None, "do the thing", 1),
         _asst_rec("a1", "u0", "msg_1",
@@ -795,16 +716,14 @@ def test_branches_walks_the_whole_abandoned_subtree(tmp):
     report = _PS.compute_branches([path])
 
     assert "1 genuine rewind ·" in report, report
-    # 3 abandoned message records (a1, r1, a2) -- the system record is in the
-    # subtree but is not a message, so it counts nowhere and prints nowhere.
+    # a1, r1, a2; the system record is in the subtree but is not a message.
     assert "abandoned: 3 msgs / 1 tools / 15 output tok" in report, report
     assert "gave up" in report, report
     assert "meta" not in report, report
 
 
 def test_branches_terminates_on_a_self_parented_record(tmp):
-    """A malformed record pointing at itself must not spin the live-branch
-    walk forever."""
+    """A record pointing at itself must not spin the live-branch walk forever."""
     path = _write_jsonl(tmp, "cycle.jsonl", [
         _user_rec("u0", None, "go", 1),
         _asst_rec("a1", "a1", "m1", [{"type": "text", "text": "loop"}], 2)])
@@ -820,8 +739,7 @@ def test_branches_skips_a_file_with_no_usable_records(tmp):
 
     report = _PS.compute_branches([empty, real])
 
-    # The empty file contributes no section at all, so the surviving section
-    # is not tagged as one of several files.
+    # No section for the empty file, so the survivor is not tagged as one of several.
     assert "empty.jsonl" not in report, report
     assert "1 genuine rewind ·" in report, report
 
@@ -839,10 +757,7 @@ def test_branches_reports_none_for_a_linear_file(tmp):
 
 
 def test_branches_ignores_a_tool_thread_join(tmp):
-    """A tool_use record has two children -- the tool_result and the assistant
-    continuation carrying the SAME message id. That is streaming/tool
-    threading, not a rewind, and reporting it as one would mark live work
-    abandoned."""
+    """A tool_result and a same-message-id continuation under one tool_use: no rewind."""
     path = _write_jsonl(tmp, "join.jsonl", [
         _user_rec("u0", None, "go", 1),
         _asst_rec("a1", "u0", "m1",
@@ -863,9 +778,7 @@ def test_branches_handles_no_source_files(tmp):
 
 
 def test_branches_tags_each_file_when_several_sessions_are_joined(tmp):
-    """Folder mode joins distinct sessions. uuids are unique per session, so
-    the trees must stay separate -- and each section must say which file it
-    describes."""
+    """Folder mode keeps each session's tree separate and says which file it is."""
     one = _forked_session(tmp, "s1.jsonl")
     two = _write_jsonl(tmp, "s2.jsonl", [
         _user_rec("y0", None, "b", 1),
@@ -917,8 +830,7 @@ def test_split_argv_on_and_returns_one_chunk_without_the_token(tmp):
 
 
 def test_split_argv_on_and_preserves_empty_segments(tmp):
-    """`--and --and` must survive the split so main() can reject it; silently
-    collapsing it would run a chain the user did not write."""
+    """`--and --and` must survive the split so main() can reject it."""
     chunks = _PS._split_argv_on_and(["a", "--and", "b", "--and", "--and", "c"])
 
     assert chunks == [["a"], ["b"], [], ["c"]], chunks
@@ -930,8 +842,7 @@ def test_active_mode_flags_lists_every_active_mode(tmp):
 
 
 def test_active_mode_flags_counts_hook_event_as_the_hooks_mode(tmp):
-    """--hook-event routes to compute_hooks on its own, so it is one mode --
-    and paired with --hooks it must not count as two."""
+    """--hook-event is the hooks mode, alone or with --hooks."""
     assert _PS._active_mode_flags(_ns(hook_event="Stop")) == ["hooks"]
     assert _PS._active_mode_flags(_ns(hooks=True, hook_event="Stop")) == ["hooks"]
 
@@ -974,8 +885,7 @@ def test_run_segment_short_circuits_version_without_touching_events(tmp):
 
 
 def test_run_segment_short_circuits_the_cheat_sheet(tmp):
-    """Per-segment, so `--cheat-sheet` inside an --and chain prints the table
-    instead of running the previous segment's mode again."""
+    """Per-segment, so `--cheat-sheet` inside an --and chain prints the table."""
     output = _PS._run_segment(_ns(cheat_sheet=True), _segment_events(), [])
 
     assert output == _PS._LINE_GREP_CHEAT_SHEET
@@ -1004,8 +914,7 @@ def test_run_segment_type_filters_admit_their_own_event_kind(tmp):
 
 
 def test_run_segment_errors_filter_keeps_only_failing_results(tmp):
-    """--errors alone narrows results to the ones that actually failed;
-    without that narrowing it would be a synonym for --results."""
+    """--errors alone narrows results to the ones that actually failed."""
     events = [_res(line=1, second=1, detail="all good"),
               _res(line=2, second=2, detail="Traceback (most recent call last)"),
               _call("Bash", line=3, second=3, command="ls")]
@@ -1038,8 +947,7 @@ def test_run_segment_applies_the_path_filter(tmp):
     hit = _PS._run_segment(_ns(commands=True, path="alpha"), events, [])
     miss = _PS._run_segment(_ns(commands=True, path="beta"), events, [])
 
-    # `beta` matches the Read, not the Bash command, so the shell-command
-    # report comes back with a header and nothing under it.
+    # `beta` matches the Read, not the Bash command.
     assert "$ echo alpha" in hit, hit
     assert "$ echo alpha" not in miss, miss
 
@@ -1066,10 +974,7 @@ def test_run_segment_grep_keeps_only_matching_blocks(tmp):
 
 
 def test_run_segment_grep_keeps_a_whole_block_not_just_the_matching_line(tmp):
-    """--grep is block-level: a hit on the call line must bring its result
-    lines with it, including a wrapped continuation line that matches nothing
-    on its own. Line-level filtering would strip the answer off the question.
-    """
+    """--grep is block-level: a hit on the call line brings its result lines."""
     events = _segment_events()
     events[0]["paired_result"] = {
         "type": "tool_result", "ts": TS.format(2), "line": 9,
@@ -1083,8 +988,7 @@ def test_run_segment_grep_keeps_a_whole_block_not_just_the_matching_line(tmp):
 
 
 def test_run_segment_grep_drops_a_report_header_that_does_not_match(tmp):
-    """The banner of a compute_* report is its own block. --grep is applied
-    after the mode, so a non-matching header goes with everything else."""
+    """A report's banner is its own block, filtered like any other."""
     output = _PS._run_segment(_ns(commands=True, grep="alpha"), _segment_events(), [])
 
     assert "SHELL COMMANDS" not in output, output
@@ -1092,8 +996,7 @@ def test_run_segment_grep_drops_a_report_header_that_does_not_match(tmp):
 
 
 def test_run_segment_grep_matches_a_block_by_its_result_text(tmp):
-    """The match need not be on the L-line: a block is kept when any of its
-    lines matches, which is what makes --grep useful on tool output."""
+    """A block is kept when any of its lines matches, not only the L-line."""
     events = _segment_events()
     events[0]["paired_result"] = {
         "type": "tool_result", "ts": TS.format(2), "line": 9,
@@ -1114,8 +1017,7 @@ def test_run_segment_full_implies_verbose(tmp):
 
 
 def test_run_segment_does_not_consume_the_shared_event_list(tmp):
-    """Every segment of an --and chain runs against the same loaded lists, so
-    a filter that mutated them in place would starve the next segment."""
+    """Every --and segment runs against the same loaded lists."""
     events = _segment_events()
     before = list(events)
 
@@ -1136,11 +1038,7 @@ def test_main_version_prints_and_exits_zero(tmp):
 
 
 def test_main_forces_utf8_on_a_non_utf8_stdout(tmp):
-    """Session content carries characters cp1250/cp932 cannot encode, so
-    main() reconfigures stdout before printing anything. Without it the first
-    such report dies with a UnicodeEncodeError on a Czech or Japanese
-    Windows console.
-    """
+    """Session content carries characters a cp1250/cp932 console cannot encode."""
     raw = io.BytesIO()
     stream = io.TextIOWrapper(raw, encoding="cp1252", newline="")
     saved_argv = sys.argv
@@ -1199,9 +1097,7 @@ def test_main_commands_mode_prints_the_command(tmp):
 
 
 def test_main_branches_mode_reads_the_raw_records(tmp):
-    """--branches re-reads the source file rather than the event stream, so
-    this is the only mode whose output depends on the resolved source path
-    surviving the filters."""
+    """--branches re-reads the source file rather than the event stream."""
     path = _forked_session(tmp)
 
     _code, out, _err = _run_main(tmp, [path, "--branches"])
@@ -1211,19 +1107,14 @@ def test_main_branches_mode_reads_the_raw_records(tmp):
 
 
 def _projects_dir(tmp, slug):
-    """A fake ~/.claude/projects/<slug>/ inside the test's temp dir.
-
-    _run_main points HOME/USERPROFILE here, so main()'s session-ID probe walks
-    this tree instead of the machine's real one.
-    """
+    """A fake ~/.claude/projects/<slug>/ under the HOME _run_main sets."""
     path = os.path.join(tmp, ".claude", "projects", slug)
     os.makedirs(path, exist_ok=True)
     return path
 
 
 def test_main_resolves_a_bare_session_id(tmp):
-    """A session ID is not a path: main() probes ~/.claude/projects for it,
-    which is the form every operator actually types."""
+    """A session ID is not a path: main() probes ~/.claude/projects for it."""
     project = _projects_dir(tmp, "-repo-one")
     _simple_session(project, "abc123.jsonl")
 
@@ -1235,8 +1126,7 @@ def test_main_resolves_a_bare_session_id(tmp):
 
 
 def test_main_rejects_an_ambiguous_session_id(tmp):
-    """The same ID under two projects cannot be resolved silently -- picking
-    one would analyse the wrong session and say nothing about it."""
+    """The same ID under two projects is never resolved silently."""
     for slug in ("-repo-one", "-repo-two"):
         _simple_session(_projects_dir(tmp, slug), "dup.jsonl")
 
@@ -1323,8 +1213,7 @@ def test_main_rejects_a_jsonl_path_in_a_later_segment(tmp):
 
 
 def test_main_rejects_line_grep_in_a_later_segment(tmp):
-    """--line-grep filters at load time, which happens once for the chain, so
-    naming it in a later segment could not do what it says."""
+    """--line-grep filters the one load of the chain, so a later segment cannot."""
     path = _simple_session(tmp)
 
     code, _out, err = _run_main(
@@ -1347,8 +1236,7 @@ def test_main_writes_to_the_output_file(tmp):
 
 
 def test_main_reports_a_failing_segment_and_exits_one(tmp):
-    """A segment that raises must not abort the chain -- the load was the
-    expensive part -- but the run still ends non-zero."""
+    """A segment that raises does not abort the chain, but the run exits 1."""
     path = _simple_session(tmp)
 
     code, out, err = _run_main(
@@ -1397,15 +1285,13 @@ def test_cache_parse_keeps_the_line_number_and_skips_blanks(tmp):
 
     cached = _PS._cache_parse(path)
 
-    # The blank line is dropped but does not shift the numbering: a finding
-    # reported as L3 has to point at line 3 of the file on disk.
+    # The blank line is dropped but does not shift the numbering.
     assert [line_num for line_num, _raw, _objs in cached] == [1, 3]
     assert cached[0][2][0]["uuid"] == "u0"
 
 
 def test_cache_parse_salvages_a_torn_line_holding_two_records(tmp):
-    """Interleaved writes concatenate two records onto one physical line.
-    json.loads fails on it, and dropping the line would lose both records."""
+    """Interleaved writes concatenate two records onto one physical line."""
     one = json.dumps(_user_rec("u0", None, "hi", 1), separators=(",", ":"))
     two = json.dumps(_user_rec("u1", None, "again", 2), separators=(",", ":"))
     path = _write_jsonl(tmp, "torn.jsonl", [one + two])
@@ -1417,9 +1303,7 @@ def test_cache_parse_salvages_a_torn_line_holding_two_records(tmp):
 
 
 def test_build_from_cache_matches_extract_events(tmp):
-    """The whole point of the cache path is byte-identical results from a
-    reused parse; a divergence here would make find_linegrep recommend a
-    filter that changes the report."""
+    """The cache path must give byte-identical results from a reused parse."""
     path = _simple_session(tmp)
 
     direct_ev, direct_meta = _PS.extract_events(path)
@@ -1454,8 +1338,7 @@ def test_build_from_cache_accepts_a_regex_line_filter(tmp):
 
 
 def test_build_from_cache_accepts_a_precompiled_pattern(tmp):
-    """find_linegrep hands the filter down as an object as well as a string;
-    both spellings must select the same lines."""
+    """A compiled filter selects the same lines as its string spelling."""
     path = _simple_session(tmp)
     cached = _PS._cache_parse(path)
 
@@ -1500,8 +1383,7 @@ def test_scan_linegrep_candidates_counts_admitting_lines(tmp):
 
 
 def test_scan_linegrep_candidates_ignores_blank_lines(tmp):
-    """`total` is the denominator of every reported percentage, so a blank
-    line counted as a record would understate how selective a filter is."""
+    """`total` is every percentage's denominator: blank lines are not records."""
     path = _write_jsonl(tmp, "gappy.jsonl", [
         _user_rec("u0", None, "hi", 1), "", _user_rec("u1", None, "again", 2)])
 
@@ -1544,10 +1426,8 @@ def test_find_linegrep_recommends_a_result_preserving_filter(tmp):
 
     assert "mode: --commands" in report, report
     assert "files: 1" in report and "total lines: 3" in report, report
-    # A recommendation is made, and the pattern it names was verified SAFE in
-    # the table above it. (Which of several equally cheap patterns wins is not
-    # asserted: the candidate pool is built through a set, so ties between
-    # equal-admitting patterns are not ordered deterministically.)
+    # The recommended pattern was verified SAFE; which of equal ties wins is
+    # not asserted, as the candidate pool is a set.
     recommend = [ln for ln in report.splitlines() if ln.startswith("RECOMMEND")]
     assert len(recommend) == 1, report
     pattern = recommend[0].split("--line-grep '", 1)[1].rsplit("'", 1)[0]
@@ -1555,8 +1435,7 @@ def test_find_linegrep_recommends_a_result_preserving_filter(tmp):
 
 
 def test_find_linegrep_refuses_to_recommend_for_a_mode_that_matched_nothing(tmp):
-    """The --thinking-with-no-thinking trap: with empty output, every filter
-    reproduces the baseline and any recommendation would be meaningless."""
+    """With empty output every filter reproduces the baseline: no recommendation."""
     path = _simple_session(tmp)
 
     report = _PS.find_linegrep(path, _ns(thinking=True, jsonl=path))
@@ -1566,9 +1445,7 @@ def test_find_linegrep_refuses_to_recommend_for_a_mode_that_matched_nothing(tmp)
 
 
 def test_find_linegrep_falls_back_to_a_two_way_union(tmp):
-    """--conversation needs two disjoint record kinds here (a user prompt with
-    no shared discriminator and an assistant reply), so no single substring is
-    safe and the bounded OR search is what produces an answer."""
+    """Two disjoint record kinds leave no safe single substring: the OR search answers."""
     path = _write_jsonl(tmp, "split.jsonl", [
         _user_rec("u0", None, "list the files", 1, userType="external"),
         _asst_rec("a1", "u0", "m1", [{"type": "text", "text": "ok"}], 2),
@@ -1579,8 +1456,7 @@ def test_find_linegrep_falls_back_to_a_two_way_union(tmp):
 
     assert "RECOMMEND (OR" in report, report
     assert "admits 2/3" in report, report
-    # `"userType":` is the only key unique to the user prompt's line, so any
-    # 2-of-3-line union that keeps the prompt has to include it.
+    # `"userType":` is the only key unique to the user prompt's line.
     assert '"userType":' in report.rsplit("RECOMMEND", 1)[1], report
 
 

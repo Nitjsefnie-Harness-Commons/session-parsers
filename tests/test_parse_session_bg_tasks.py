@@ -1,15 +1,7 @@
 """Suite for parse_session.py --bg-tasks: which background tasks count as read.
 
-Path normalization (Windows only): a task's output read via git-bash `/c/...`
-or `/cygdrive/c/...` must count as a read, the same as `C:\\...` / `C:/...`.
-The detector skips never-read classification when the output file doesn't
-exist on disk, so those tests need a real file at a drive-letter path and
-return early elsewhere.
-
-Cross-platform: shell reads that build the path indirectly (a variable, a
-loop over task ids, an interpreter opening the literal path) and line printers
-such as `cut` count as reads, an unread task is still flagged, and an
-api-request-blob record that replays a launch must not hide the real task.
+The drive-spelling tests need a real file at a drive-letter path (a missing
+output file is never flagged), so they run on Windows only.
 """
 import json
 import os
@@ -103,8 +95,7 @@ def test_shell_gitbash_read_counts(tmp):
 
 
 def test_indirect_shell_reads_count(tmp):
-    # #169: a variable-built path, a loop over task ids, and an interpreter
-    # opening the literal path are all reads.
+    # A variable-built path, a loop over ids and an interpreter are all reads.
     out = os.path.join(tmp, "abc123.output")
     for cmd in (f"T={tmp}; tail -c 900 $T/abc123.output",
                 f"for f in abc123 x; do tail -20 {tmp}/$f.output; done",
@@ -119,17 +110,14 @@ def test_indirect_shell_reads_count(tmp):
 
 
 def test_unread_task_still_flagged(tmp):
-    # Control: with no read event at all the task must still be reported as
-    # notified-never-read (i.e. the tests above aren't passing vacuously).
+    # Control: with no read the task is notified-never-read.
     report = _report(tmp, None)
     assert "NOTIFIED BUT NEVER READ:" in report
     assert "1 notified-never-read" in report
 
 
 def test_request_snapshot_copy_of_a_launch_does_not_hide_the_task(tmp):
-    # api-request-blob records replay earlier tool_use blocks with no
-    # timestamp. Taken as events they replaced the real launch in link_pairs
-    # and the task fell out of every bucket.
+    # An api-request-blob replay of the launch must not replace the real one.
     out = os.path.join(tmp, "b1.output")
     use = {"type": "tool_use", "id": "tu1", "name": "Bash",
            "input": {"command": "sleep 1", "run_in_background": True}}

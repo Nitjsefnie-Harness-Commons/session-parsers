@@ -1,38 +1,10 @@
-"""Suite for the harness-delivered background-task reads (issue #383 facet).
+"""Suite for the harness-delivered background-task reads.
 
-A background command's completion can carry its output INLINE, and the session
-reads it there:
-
-  1. An explicit model-issued ``GetTask`` call whose result carries
-     ``status: completed`` with non-empty ``result.content`` — keyed by its
-     ``taskId``, same as ``TaskOutput`` already was.
-  2. A harness-delivered completion — ``taskDelivery`` with ``status:
-     completed`` and non-empty ``result.content`` — which appears on two
-     record shapes: top-level on a task-notification ``user`` record
-     (``origin.kind: task-notification``), and nested under ``attachment`` on
-     a ``type: attachment`` / ``attachment.type: queued_command`` record
-     (mid-turn delivery).
-
-Both count as reads regardless of ``result.isError``: for a background
-COMMAND that flag means the command exited nonzero, not that the delivery
-failed — and a failed task's output is the one that most needs reading.
-Negative cases: ``status: working`` (no ``result`` yet) and empty content are
-NOT reads.
-
-Fixture shapes are copied from real transcript records:
-  - GetTask result user record: ``toolUseResult`` is the structured
-    ``{taskId, status, statusMessage, result{isError, content[]}}`` and the
-    tool_result content is its JSON text.
-  - taskDelivery user record: ``origin.kind: task-notification``,
-    ``turnOrigin: task_notification``, string content holding the
-    ``<task-notification>`` text.
-  - attachment record: ``{"type": "attachment", "attachment": {"type":
-    "queued_command", "taskDelivery": {...}}}``.
-
-The suites run each fixture through the real pipeline — ``extract_events`` →
-``annotate_parallel`` → ``link_pairs`` → ``compute_bg_tasks`` — so an ingest
-drop (taskDelivery never reaching the events) fails these tests, not just a
-Pass-3 miss.
+A completion carrying its output INLINE is a read: a ``GetTask`` result, or a
+``taskDelivery`` on a task-notification ``user`` record or a ``queued_command``
+attachment, with ``status: completed`` and non-empty ``result.content``,
+whatever ``result.isError`` says. Fixtures run through the real pipeline, so
+an ingest drop fails here too.
 """
 import json
 import os
@@ -94,12 +66,7 @@ def _task_delivery(tid, status="completed", text="success deadbeef",
 
 def _gettask_call_pair(tid, status="completed", text="success deadbeef",
                        is_error=False, include_result=True, tuid="tu-gettask"):
-    """Explicit model-issued GetTask tool_use + its result record.
-
-    Shaped like the real records: the user record carries the structured
-    completion in ``toolUseResult`` and its JSON text as the tool_result
-    content.
-    """
+    """GetTask tool_use + its result: ``toolUseResult`` and its JSON as content."""
     tur = _task_delivery(tid, status=status, text=text, is_error=is_error,
                          include_result=include_result)
     return [
@@ -152,8 +119,7 @@ def _report(tmp, records):
 
 
 def _scenario(tmp, read_record_builder=None):
-    """A full lifecycle: launch -> enqueue -> (optional) read, on real shapes.
-    Returns the --bg-tasks report."""
+    """The --bg-tasks report of launch -> enqueue -> (optional) read."""
     tid = "bt383aa1"
     out = os.path.join(tmp, f"{tid}.output")
     with open(out, "w", encoding="utf-8") as f:
@@ -179,8 +145,7 @@ def test_explicit_gettask_completed_counts_as_read(tmp):
 
 
 def test_explicit_gettask_nonzero_exit_still_counts(tmp):
-    # result.isError=true means the background command exited nonzero, not
-    # that the delivery failed — the content was still delivered and read.
+    # result.isError=true means a nonzero exit; the content was still read.
     report = _scenario(
         tmp, lambda tid, out: _gettask_call_pair(tid, is_error=True))
     assert "NOTIFIED BUT NEVER READ:" not in report, report
@@ -189,8 +154,7 @@ def test_explicit_gettask_nonzero_exit_still_counts(tmp):
 
 
 def test_gettask_working_status_is_not_a_read(tmp):
-    # status=working results carry no `result` at all (observed shape:
-    # "Still running. ... Do not call GetTask again") — nothing read yet.
+    # status=working results carry no `result` at all: nothing read yet.
     report = _scenario(
         tmp, lambda tid, out: _gettask_call_pair(tid, status="working",
                                                  include_result=False))
@@ -267,9 +231,7 @@ def test_unread_task_still_flagged(tmp):
 
 
 def test_delivery_cited_over_later_redundant_file_read(tmp):
-    # A taskDelivery followed by a plain file Read of the .output file (the
-    # redundant reread a false "never read" block used to force): the
-    # delivery is the FIRST consumption, so it keeps the read citation.
+    # A delivery before a file Read is the FIRST consumption: it keeps the citation.
     tid = "bt383aa5"
     out = os.path.join(tmp, f"{tid}.output")
     with open(out, "w", encoding="utf-8") as f:
@@ -294,9 +256,7 @@ def test_delivery_cited_over_later_redundant_file_read(tmp):
 
 
 def test_user_record_taskdelivery_survives_ingest(tmp):
-    # The ingest layer must carry taskDelivery from the user record onto the
-    # emitted user_message event — otherwise Pass 3.5 cannot see it even
-    # once it exists.
+    # Ingest carries taskDelivery from the user record onto the user_message.
     tid = "bt383aa2"
     out = os.path.join(tmp, f"{tid}.output")
     with open(out, "w", encoding="utf-8") as f:
@@ -313,9 +273,7 @@ def test_user_record_taskdelivery_survives_ingest(tmp):
 
 
 def test_gettask_branch_ignores_nested_is_error_only(tmp):
-    # A hook-BLOCKED GetTask call (is_error on the tool_result itself) must
-    # not count even when its detail text embeds a completed payload; but a
-    # genuine result whose nested result.isError is true must.
+    # A hook-BLOCKED GetTask never counts; a nested result.isError still does.
     tid = "bt383aa3"
     out = os.path.join(tmp, f"{tid}.output")
     with open(out, "w", encoding="utf-8") as f:

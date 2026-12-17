@@ -1,10 +1,7 @@
-"""Suite for the wheel's own contract: the three parsers stay reachable.
+"""Suite for the wheel's own contract: the parsers stay reachable once installed.
 
-Nothing else here checks packaging, and packaging is exactly what the move into
-a wheel put at risk. A renamed module, a typo in a `[project.scripts]` target,
-or a `main` that stopped existing all produce a distribution that installs
-cleanly and cannot run -- and the parser suites, which load their target by
-path, would not notice any of it.
+The parser suites load their target by path, so only this suite notices a
+distribution that installs cleanly and cannot run.
 """
 import os
 import re
@@ -21,12 +18,7 @@ MODULES = ("parse_session", "parse_wire", "parse_codex", "parse_pi")
 
 
 def _run(args):
-    """Run the package as a subprocess, from a cwd that is not the checkout.
-
-    Run from the repo root, `session_parsers/` is importable because the cwd is
-    on sys.path -- which is exactly the accident that would hide a packaging
-    error. PYTHONPATH names the root explicitly instead.
-    """
+    """Run the package from a cwd that is not the checkout, root on PYTHONPATH."""
     env = dict(os.environ)
     env["PYTHONPATH"] = str(ROOT)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -113,11 +105,7 @@ def _requires_python_floor():
 def _pep701_uses(path):
     """PEP 701 f-string constructs in `path`, as (line, what) pairs.
 
-    Two of them arrived in 3.12 and are a hard SyntaxError before it: a
-    newline inside the replacement field of a singly-quoted f-string, and
-    reusing the f-string's own quote character inside it. `ast.parse`'s
-    `feature_version` gates NEITHER -- both are decided in the tokenizer,
-    which is why this reads tokens rather than parsing.
+    Reads tokens: `ast.parse`'s `feature_version` gates neither construct.
     """
     found = []
     if not hasattr(tokenize, "FSTRING_START"):
@@ -137,8 +125,7 @@ def _pep701_uses(path):
             if depth == 0:
                 opened_at = quote = None
             continue
-        # A triple-quoted delimiter is 3 characters; a singly-quoted one is
-        # 1, and only the latter is forbidden from spanning lines pre-3.12.
+        # Only a singly-quoted f-string may not span lines before 3.12.
         if depth and quote and len(quote) < 3:
             if tok.start[0] != opened_at and tok.type != tokenize.NL:
                 found.append((opened_at, "newline inside the replacement field"))
@@ -148,13 +135,7 @@ def _pep701_uses(path):
 
 
 def test_no_module_uses_syntax_the_oldest_supported_python_cannot_parse(tmp):
-    """`requires-python` is a promise the SYNTAX has to keep, not just the API.
-
-    A module carrying a PEP 701 f-string is not degraded on the floor
-    version, it cannot be imported there at all. parse_wire.py carried one:
-    every suite that did not import it passed everywhere, and the 3.11 lane
-    went red only once something finally did.
-    """
+    """`requires-python` is a promise the SYNTAX has to keep, not just the API."""
     floor = _requires_python_floor()
     if floor >= (3, 12):
         _util.skip(f"requires-python is already {floor[0]}.{floor[1]}")
@@ -168,14 +149,7 @@ def test_no_module_uses_syntax_the_oldest_supported_python_cannot_parse(tmp):
 
 
 def test_every_repository_document_a_source_names_exists(tmp):
-    """Text that sends the reader to `docs/...` must send them somewhere.
-
-    parse_session.py's version comment named docs/update_protocol.md for
-    releases while the repository had no docs/ directory at all. Comments and
-    docstrings are both read, and `./` or `../` before the path is allowed. A
-    path inside a URL is somebody else's and is skipped by the lookbehind.
-    Only `docs/` paths are checked: no source names any other repository path.
-    """
+    """Text that sends the reader to `docs/...` must send them somewhere (URLs skipped)."""
     named = re.compile(r"(?<![\w/.:-])(?:\.{1,2}/)?(docs/[\w./-]*\w)")
     missing = []
     for path in sorted(Path(_util.SCRIPTS).glob("*.py")):

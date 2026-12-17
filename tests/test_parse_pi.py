@@ -1,11 +1,7 @@
 """Suite for parse_pi.py — the Pi coding-agent session parser.
 
-The fixtures are synthetic entries in the real schema, because every number
-here is hand-computed against the three traps the module's docstring names:
-`usage.reasoning` lives outside both `output` and `totalTokens`; usage is per
-request, not per turn; tool results are top-level `toolResult` messages paired
-by `toolCallId`. Each trap gets a test whose expected value would differ under
-the naive reading.
+Each trap the module's docstring names gets a hand-computed test that the
+naive reading would fail, on synthetic entries in the real schema.
 """
 import contextlib
 import io
@@ -23,8 +19,7 @@ T1 = "2026-08-29T10:00:05.000Z"
 T2 = "2026-08-29T10:00:12.000Z"
 T3 = "2026-08-29T10:02:00.000Z"
 
-# The live example from the module docstring: 132 + 88 + 2048 = 2268 exactly,
-# so totalTokens has dropped the 69 reasoning tokens.
+# 132 + 88 + 2048 = 2268: totalTokens drops the 69 reasoning tokens.
 USAGE = {"input": 132, "output": 88, "cacheRead": 2048, "cacheWrite": 0,
          "reasoning": 69, "totalTokens": 2268, "cost": {"total": 0.0123}}
 
@@ -203,8 +198,7 @@ def test_every_entry_type_becomes_its_own_event_kind(tmp):
     assert kinds.count("tool_result") == 2
     assert kinds.count("custom") == 1
     assert kinds.count("compact") == 1
-    # unknown type, unknown role, and the unparseable line; the JSON array
-    # line is a non-dict and is dropped without an event.
+    # Unknown type, role and unparseable line; the JSON array line is dropped.
     assert kinds.count("other") == 3
 
 

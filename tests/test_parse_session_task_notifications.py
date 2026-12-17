@@ -1,20 +1,8 @@
 """Suite for where --bg-tasks and --agent-tasks find a task's notification.
 
-A lead transcript records a task notification as a ``queue-operation``
-enqueue. A subagent transcript has no queue-operation records at all: its
-notification is an ``attachment`` record (``attachment.type:
-queued_command``, ``commandMode: task-notification``) whose ``prompt`` holds
-the ``<task-notification>`` text. Both reports must find it there, and an
-attachment notification is delivery too: the attachment is the notification
-entering the conversation.
-
-A lead transcript also carries such attachments (mid-turn delivery) for tasks
-its queue-operation records already notify; there the queue-operation record
-stays the notification of record and the report is unchanged.
-
-The fixtures run through the real pipeline (``extract_events`` →
-``annotate_parallel`` → ``link_pairs`` → ``compute_*``) on JSONL written to the
-test's temp dir, so an ingest drop fails here too. Ids and paths are fake.
+A lead records one as a ``queue-operation`` enqueue; a subagent as a
+``task-notification`` ``queued_command`` attachment, which is delivery too. A
+lead's own such attachments leave its reports unchanged.
 """
 import json
 import os
@@ -25,7 +13,6 @@ _PS = _util.load(_util.script("parse_session.py"))
 
 
 def _ts(n):
-    # Deterministic ascending timestamps: 10:00:00, 10:00:01, ...
     minute, sec = divmod(n, 60)
     return f"2026-11-02T10:{minute:02d}:{sec:02d}Z"
 
@@ -227,8 +214,7 @@ def test_agent_notified_by_attachment_without_result_is_never_read(tmp):
 
 
 def _lead_records(tmp, closing_op, attachment):
-    """Launches of one bg command and one bg agent, each enqueued at once, a
-    mid-turn attachment per task at the next line, then `closing_op`."""
+    """A bg command and agent, each enqueued, an optional attachment each, `closing_op`."""
     out = _output_file(tmp, "bxyz12345.output")
     agent_out = os.path.join(tmp, "a0f1e2d3.output")
     bash_text = _notification("bxyz12345", out)

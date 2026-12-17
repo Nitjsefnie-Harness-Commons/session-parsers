@@ -1,21 +1,8 @@
 """Suite for parse_session.py's per-artifact and diagnostic report passes.
 
-The `compute_*` family splits in two. One half answers "what did this session
-touch" — the file roll-up, the shell-command list, the writes, the agent
-launches, the hook timeline, the orphaned calls. The other half is heuristic:
-it FLAGS things (tmp-script churn, redirect-then-read, pointless
-backgrounding, cache outliers), and a heuristic that never fires is
-indistinguishable from a clean session unless a test pins both directions.
-
-So every heuristic here is asserted twice — once on input that must be
-flagged, once on input that must not — and the threshold cases sit exactly on
-their boundary, because `>=` and `>` produce identical reports on every input
-except that one.
-
-Synthetic events throughout, in the shapes `_build_tool_call_event`,
-`_meta_system`, `_meta_queue_operation` and the assistant-usage record
-actually emit. Nothing here touches the filesystem or any real transcript:
-CI runners have neither.
+A heuristic that never fires looks like a clean session, so each is asserted
+both ways, with threshold cases exactly on their boundary. Synthetic events in
+the shapes the parser emits; nothing touches the filesystem.
 """
 import datetime
 
@@ -23,10 +10,8 @@ import _util
 
 _PS = _util.load(_util.script("parse_session.py"))
 
-# The private helpers this suite covers, bound once. Looked up through
-# `vars()` rather than by attribute: they are module-level functions of a
-# single-file tool, and pylint reads the attribute form as reaching past a
-# class's encapsulation, which is not what is happening here.
+# The private helpers under test, via `vars()` so pylint does not read them as
+# reaching past a class's encapsulation.
 _tool_call_excerpt = vars(_PS)["_tool_call_excerpt"]
 _hook_preview = vars(_PS)["_hook_preview"]
 _render_hook_success = vars(_PS)["_render_hook_success"]
@@ -38,11 +23,7 @@ _EPOCH = datetime.datetime(2026, 7, 30, 12, 0, 0)
 
 
 def _ts(second=0):
-    """ISO timestamp `second` seconds past the suite's fixed epoch.
-
-    Fixed, not `utcnow()`: a duration assertion against a wall clock is a
-    test that fails on a slow CI runner and nowhere else.
-    """
+    """ISO timestamp `second` seconds past a fixed epoch, never the wall clock."""
     stamp = _EPOCH + datetime.timedelta(seconds=second)
     return stamp.strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -131,12 +112,7 @@ def _has(report, needle):
 
 
 def _section(report, header_prefix):
-    """Lines after the line starting with `header_prefix`, up to a blank one.
-
-    The anomaly and churn reports emit several independently-flagging
-    sections; asserting a token is "in the report" would let a hit in one
-    section satisfy an assertion about another.
-    """
+    """Lines after the line starting with `header_prefix`, up to a blank one."""
     lines = report.splitlines()
     for i, line in enumerate(lines):
         if line.startswith(header_prefix):
@@ -185,11 +161,7 @@ def test_files_labels_a_pathless_grep_as_cwd(tmp):
 
 
 def test_files_keys_a_glob_by_path_and_pattern(tmp):
-    """Two globs over one directory with different patterns are two searches.
-
-    Keying on the directory alone would merge them into one row and lose
-    which pattern was actually run.
-    """
+    """Two globs over one directory with different patterns are two searches."""
     report = _PS.compute_files([
         _tool_call("Glob", line=1, tool_input={"path": "src", "pattern": "*.py"}),
         _tool_call("Glob", line=2, tool_input={"path": "src", "pattern": "*.md"}),
@@ -403,10 +375,7 @@ def test_agent_tasks_falls_back_to_the_task_id(tmp):
 
 
 def test_agent_tasks_treats_a_foreground_result_as_the_completion(tmp):
-    """A foreground agent has no notification — its tool_result IS the finish.
-
-    Without that leg every FG launch reads as never having completed.
-    """
+    """A foreground agent has no notification — its tool_result IS the finish."""
     spawn = _agent(line=1, second=0, agent_bg=False,
                    paired_result={"detail": "agentId: ag1", "ts": _ts(3),
                                   "line": 2})
@@ -516,10 +485,7 @@ def test_hook_success_verbose_emits_the_whole_stdout(tmp):
 
 
 def test_hook_success_falls_back_to_inline_content(tmp):
-    """Some hook records carry `content` instead of `stdout`.
-
-    Rendering only stdout would show a 0B hook that actually said something.
-    """
+    """Some hook records carry `content` instead of `stdout`."""
     with_content = _render_hook_success(
         {"exitCode": 0, "durationMs": 1, "content": "ctx"}, False)
     with_stdout = _render_hook_success(
@@ -911,9 +877,7 @@ def test_timeline_reports_an_empty_session(tmp):
 
 
 # --- compute_script_churn ---------------------------------------------------
-# The paths below are string literals inside synthetic events, matched against
-# the parser's own `^/tmp/...` regex. Nothing is created on disk, so these stay
-# valid on a Windows runner that has no /tmp.
+# The /tmp paths below are only strings: nothing is created, so Windows is fine.
 
 def _write(path, line=1):
     return _tool_call("Write", line=line,
@@ -1273,9 +1237,7 @@ def test_cache_anomalies_flags_every_turn_of_an_exact_25_percent_tie(tmp):
     report = _PS.compute_cache_anomalies([
         _usage(line=n, request_id=f"r{n}", create=100) for n in (1, 2, 3, 4)])
 
-    # 25% of 400 = 100 and the compare is `>=`, so all four sit exactly on
-    # the boundary and are reported. The pass flags the tie rather than
-    # hiding it, which is the behaviour a reader has to be able to rely on.
+    # 25% of 400 = 100 and the compare is `>=`: all four sit on the boundary.
     assert len(_section(report, "CACHE_CREATE OUTLIERS")) == 4, report
 
 
@@ -1300,10 +1262,7 @@ def test_cache_anomalies_flags_output_at_the_boundary(tmp):
 
 
 def test_cache_anomalies_skips_synthetic_records(tmp):
-    """<synthetic> stubs are harness-injected and carry no real API usage.
-
-    Counting them would both inflate the totals and move the 25% bar.
-    """
+    """<synthetic> stubs carry no real API usage."""
     report = _PS.compute_cache_anomalies([
         _usage(line=1, request_id="r1", create=100),
         _usage(line=2, model="<synthetic>", request_id="r2", create=999_999),

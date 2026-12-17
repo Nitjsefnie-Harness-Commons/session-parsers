@@ -1,21 +1,9 @@
 """Suite for parse_session.py's timing passes: tool latency, reply latency,
 turn tables and context growth.
 
-These passes are arithmetic — bucket edges, means, medians, p95, per-word
-effect sizes, per-turn deltas — and a wrong number still renders as a number,
-so nothing here asserts merely that a report came back. Every assertion is on
-a value the report states: the count in a histogram bucket, the mean on a
-summary line, the delta in a growth row, the order of the rows.
-
-The classifiers feeding reply latency get the most attention. A hook-injected
-system reminder, a `[Request interrupted by user]` marker and a replayed
-re-dispatch prompt must all be kept out of "how long did the model take to
-answer a human", and each exclusion is pinned differentially: the same events
-with the exclusion defeated produce a visibly different number.
-
-Synthetic input throughout — event dicts in the shapes the parser emits, and,
-where a pass reads source files itself, real JSONL written into the test's own
-tmp dir. CI runners have no transcripts to borrow.
+A wrong number still renders as a number, so every assertion is on a value the
+report states. Each reply-latency exclusion (hook reminder, interrupt marker,
+replayed prompt) is pinned differentially. Input is synthetic.
 """
 # pylint: disable=protected-access
 import datetime as dt
@@ -78,12 +66,7 @@ def test_bucket_label_returns_none_outside_every_bucket(tmp):
 
 
 def test_bucket_label_edges_match_exactly_one_bucket(tmp):
-    """Any value may match at most one bucket, edges included.
-
-    Overlapping intervals would double-count a duration in the histogram
-    while the total count stayed right, so the table would not visibly
-    disagree with itself.
-    """
+    """Any value may match at most one bucket, edges included."""
     spec = [("a", 0.0, 0.1), ("b", 0.1, 1.0), ("c", 1.0, float("inf"))]
     for value in (0.0, 0.05, 0.1, 0.5, 1.0, 1e9):
         matches = [lbl for lbl, lo, hi in spec if lo <= value < hi]
@@ -111,12 +94,7 @@ _LAT_BUCKETS = ["[0, 100ms)", "[100ms, 1s)", "[1s, 5s)",
 
 
 def _tool_row(report, tool):
-    """(n, avg, max, [6 bucket counts]) from the PER-TOOL HISTOGRAM row.
-
-    The row is `name n avg max b0..b5`; only the histogram rows start with a
-    bare tool name (slowest-call rows start with a date, the header with
-    'tool'), so first-token matching is unambiguous.
-    """
+    """(n, avg, max, [6 bucket counts]) from the row starting with `tool`."""
     for ln in report.splitlines():
         parts = ln.split()
         if len(parts) == 10 and parts[0] == tool:
@@ -125,19 +103,13 @@ def _tool_row(report, tool):
 
 
 def test_latency_bucket_edges_land_in_the_opening_bucket(tmp):
-    """A duration exactly on an edge counts once, in the upper bucket.
-
-    Every bucket lower bound is used as a duration, so the [0, 100ms) bucket
-    must come back empty and every other bucket must hold exactly one call.
-    """
+    """A duration exactly on an edge counts once, in the upper bucket."""
     events = [_call("Bash", 0, edge, line=i)
               for i, edge in enumerate([0.1, 1.0, 5.0, 30.0, 120.0], start=1)]
 
     report = _PS.compute_latency(events)
 
-    # The column order is positional in the row, so pin the header labels
-    # first — otherwise the counts below would be read against the wrong
-    # columns if a bucket were ever renamed or reordered.
+    # Columns are positional, so pin the header labels first.
     header = _line(report, "tool")
     assert [lbl for lbl in _LAT_BUCKETS if lbl in header] == _LAT_BUCKETS, header
     assert [header.index(lbl) for lbl in _LAT_BUCKETS] == \
@@ -177,8 +149,7 @@ def test_latency_averages_only_over_the_tools_own_calls(tmp):
 
 
 def test_latency_orders_tools_by_total_time_spent(tmp):
-    """Ranking by total, not by call count: Read is slower in aggregate even
-    though Bash was called more often."""
+    """Ranking by total, not by call count."""
     events = [_call("Bash", 0, 1, line=1), _call("Bash", 0, 1, line=2),
               _call("Bash", 0, 1, line=3), _call("Read", 0, 10, line=4)]
 
@@ -189,8 +160,7 @@ def test_latency_orders_tools_by_total_time_spent(tmp):
 
 
 def test_latency_clamps_a_negative_duration_to_zero(tmp):
-    """A result timestamped before its call (clock skew / compaction) must not
-    produce a negative latency or vanish from the counts."""
+    """A result timestamped before its call counts, at zero."""
     n, avg, mx, buckets = _tool_row(
         _PS.compute_latency([_call("Bash", 5, 1, line=1)]), "Bash")
 
@@ -325,8 +295,7 @@ def test_replayed_lines_flags_a_duplicate_uuid_at_a_later_line(tmp):
 
 
 def test_replayed_lines_ignores_a_duplicate_uuid_on_the_same_line(tmp):
-    """One record with several text blocks emits several events at one line —
-    that is not a re-dispatch replay."""
+    """Several text blocks of one record share a line: not a replay."""
     events = [_u("block one", 0, 1, uuid="A"), _u("block two", 0, 1, uuid="A")]
 
     assert _PS._replayed_user_message_lines(events) == set()
@@ -345,8 +314,7 @@ def test_replayed_lines_ignores_non_user_events(tmp):
 
 
 def test_replayed_lines_separates_sources(tmp):
-    """Two session files may legitimately carry the same uuid — the dedup key
-    is (src, uuid), so that is not a replay within either file."""
+    """The dedup key is (src, uuid): two files may share a uuid."""
     events = [_u("prompt", 0, 1, uuid="A", src="a.jsonl"),
               _u("prompt", 0, 7, uuid="A", src="b.jsonl")]
 
@@ -356,11 +324,7 @@ def test_replayed_lines_separates_sources(tmp):
 # --- compute_reply_latency --------------------------------------------------
 
 def _convo(specs, gap=100):
-    """Alternating human prompt / assistant reply events.
-
-    `specs` is (prompt, latency_seconds, model); turns are spaced by `gap` so
-    each anchor's terminator is its own reply and not the next prompt.
-    """
+    """Alternating prompt/reply events from (prompt, latency, model), `gap` apart."""
     events = []
     at = 0.0
     line = 1
@@ -413,8 +377,7 @@ def test_reply_latency_median_of_an_even_count_averages_the_middle_pair(tmp):
 
 
 def test_reply_latency_histogram_edges_land_in_the_opening_bucket(tmp):
-    """Each bucket's lower bound is used as a latency, so [0, 0.5s) stays
-    empty and every other bucket holds exactly one reply."""
+    """Each bucket's lower bound lands in that bucket."""
     edges = [0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 120.0]
     events = _convo([(f"prompt {i}", edge, "m1")
                      for i, edge in enumerate(edges)], gap=300)
@@ -427,9 +390,7 @@ def test_reply_latency_histogram_edges_land_in_the_opening_bucket(tmp):
 
 
 def test_reply_latency_instrumentation_never_anchors(tmp):
-    """`<bash-input>` and friends arrive in bursts of three sharing a
-    timestamp and are flagged 'DO NOT respond'; anchoring on them would
-    triple-count every local shell command."""
+    """`<bash-input>` bursts are flagged 'DO NOT respond': never an anchor."""
     events = [_u("<bash-input>ls", 0, 1, uuid="u1"),
               _u("<bash-stdout>a b c", 0, 2, uuid="u2"),
               _u("<bash-stderr>", 0, 3, uuid="u3"),
@@ -441,8 +402,7 @@ def test_reply_latency_instrumentation_never_anchors(tmp):
 
 
 def test_reply_latency_instrumentation_does_not_break_the_walk(tmp):
-    """Instrumentation between a prompt and its reply is stepped over, not
-    treated as a superseding user message."""
+    """Instrumentation between a prompt and its reply is stepped over."""
     events = [_u("please run it", 0, 1, uuid="u1"),
               _u("<bash-input>ls", 1, 2, uuid="u2"),
               _a("ok", 4, 3)]
@@ -452,8 +412,7 @@ def test_reply_latency_instrumentation_does_not_break_the_walk(tmp):
 
 
 def test_reply_latency_interrupt_terminates_but_does_not_anchor(tmp):
-    """The interrupt stops the clock at 7s on the prompt before it; it must
-    not then start a new 13s measurement of its own."""
+    """The interrupt stops the prompt's clock and starts none of its own."""
     events = [_u("do the thing", 0, 1, uuid="u1"),
               _u("[Request interrupted by user]", 7, 2, uuid="u2"),
               _a("late reply", 20, 3)]
@@ -465,10 +424,7 @@ def test_reply_latency_interrupt_terminates_but_does_not_anchor(tmp):
 
 
 def test_reply_latency_replayed_prompt_is_invisible(tmp):
-    """A re-dispatch appends the original user record again, with the same
-    uuid and its ORIGINAL timestamp, at a later line. Anchoring on it invents
-    a latency as long as everything that happened in between.
-    """
+    """A re-dispatch replays the user record (same uuid, ORIGINAL ts) later on."""
     def build(second_uuid):
         return [_u("original prompt", 0, 1, uuid="u1"),
                 _a("reply", 2, 2),
@@ -486,8 +442,7 @@ def test_reply_latency_replayed_prompt_is_invisible(tmp):
 
 
 def test_reply_latency_a_later_prompt_supersedes_an_unanswered_one(tmp):
-    """The user typed again before any reply arrived; only the second prompt
-    was actually answered, so only it may be measured."""
+    """Only the prompt that was actually answered is measured."""
     events = [_u("first attempt", 0, 1, uuid="u1"),
               _u("second attempt", 3, 2, uuid="u2"),
               _a("reply", 10, 3)]
@@ -500,8 +455,7 @@ def test_reply_latency_a_later_prompt_supersedes_an_unanswered_one(tmp):
 
 
 def test_reply_latency_drops_a_negative_duration(tmp):
-    """A reply timestamped before its prompt is a compaction artifact; the
-    pass drops it rather than clamping it to zero."""
+    """A reply timestamped before its prompt is dropped, not clamped."""
     events = [_u("prompt", 10, 1, uuid="u1"), _a("reply", 5, 2)]
 
     assert "(no user messages with following assistant events)" in \
@@ -518,8 +472,7 @@ def test_reply_latency_skips_a_prompt_with_no_terminator(tmp):
 
 
 def test_reply_latency_walks_past_tool_results(tmp):
-    """A tool_result is neither terminator nor superseder — the walk continues
-    to the assistant event behind it."""
+    """A tool_result is neither terminator nor superseder."""
     events = [_u("prompt", 0, 1, uuid="u1"),
               {"type": "tool_result", "ts": _ts(1), "line": 2,
                "detail": "ok", "src": "a.jsonl"},
@@ -529,8 +482,7 @@ def test_reply_latency_walks_past_tool_results(tmp):
 
 
 def test_reply_latency_thinking_counts_as_the_first_response(tmp):
-    """Latency is time-to-first-token, and a thinking block is the model
-    starting to answer."""
+    """Latency is time-to-first-token, thinking included."""
     events = [_u("prompt", 0, 1, uuid="u1"),
               {"type": "thinking", "ts": _ts(2), "line": 2,
                "detail": "...", "src": "a.jsonl"},
@@ -575,9 +527,7 @@ def test_reply_latency_skips_a_terminator_with_an_unparseable_timestamp(tmp):
 
 
 def test_reply_latency_walk_ignores_events_from_another_source_file(tmp):
-    """Even walking a merged list, the terminator search stays inside the
-    anchor's own file — otherwise a neighbouring session's first event closes
-    the window and reports a latency that never happened."""
+    """In a merged list the terminator search stays inside the anchor's file."""
     events = [_u("prompt", 0, 1, uuid="u1", src="a.jsonl"),
               _a("someone else's reply", 5, 1, src="b.jsonl"),
               _a("the real reply", 30, 2, src="a.jsonl")]
@@ -586,8 +536,7 @@ def test_reply_latency_walk_ignores_events_from_another_source_file(tmp):
 
 
 def test_reply_latency_walk_steps_over_a_replayed_prompt(tmp):
-    """A replay sitting between a prompt and its reply must not supersede the
-    prompt — that would silently discard a genuine measurement."""
+    """A replay between a prompt and its reply does not supersede the prompt."""
     def build(fourth_uuid):
         return [_u("context prompt", 0, 1, uuid="B"),
                 _a("ok", 1, 2),
@@ -663,8 +612,7 @@ def test_word_effect_rows_drops_a_word_below_min_count(tmp):
 
 
 def test_word_effect_rows_drops_a_word_present_in_every_prompt(tmp):
-    """A word in all N prompts has no 'without' side to contrast against, so
-    its effect would be a division by zero."""
+    """A word in all N prompts has no 'without' side to contrast against."""
     pairs = _wpairs([("parser fast", 1.0), ("parser slow", 9.0)])
 
     words = {r[1] for r in _PS._word_effect_rows(pairs, min_count=1)[0]}
@@ -683,8 +631,7 @@ def test_word_effect_rows_ignores_stopwords_and_numeric_tokens(tmp):
 
 
 def test_word_effect_rows_strips_an_injected_system_reminder(tmp):
-    """A hook-injected reminder rides inside the user's prompt; its words are
-    the harness's, not the human's, and must not be attributed."""
+    """A hook-injected reminder's words are the harness's, not the human's."""
     pairs = _wpairs([
         ("refactor parser <system-reminder>zebra quokka</system-reminder>", 1.0),
         ("document parser", 9.0)])
@@ -696,8 +643,7 @@ def test_word_effect_rows_strips_an_injected_system_reminder(tmp):
 
 
 def test_word_effect_rows_counts_a_repeated_word_once_per_prompt(tmp):
-    """The tokenizer runs over a set(), so five mentions in one prompt are one
-    observation — otherwise a rambling prompt would dominate the ranking."""
+    """Five mentions in one prompt are one observation."""
     pairs = _wpairs([("parser parser parser parser alpha", 1.0),
                      ("module alpha", 9.0)])
 
@@ -762,8 +708,7 @@ def test_reply_latency_words_reports_effects_within_a_model(tmp):
 
 
 def test_reply_latency_words_omits_stopwords_from_the_ranking(tmp):
-    """'the' appears in exactly two of the four prompts — enough for
-    min_count — and is dropped only because it is a stopword."""
+    """'the' meets min_count and is dropped only as a stopword."""
     events = _model_convo(_WORD_SPECS, "alpha")
 
     report = _PS.compute_reply_latency_words(events, min_count=2)
@@ -787,8 +732,7 @@ def test_reply_latency_words_splits_by_model_and_skips_thin_ones(tmp):
 
 
 def test_reply_latency_words_excludes_synthetic_anchors(tmp):
-    """A task-notification is a real measured reply but not a human prompt:
-    --reply-latency counts five, the word ranking only four."""
+    """A task-notification is a measured reply but not a human prompt."""
     events = _model_convo(_WORD_SPECS, "alpha")
     events += _model_convo([("<task-notification>done</task-notification>", 3.0)],
                            "alpha", start_line=100, start_at=10000.0)
@@ -803,8 +747,7 @@ def test_reply_latency_words_top_n_truncates_each_direction(tmp):
 
     report = _PS.compute_reply_latency_words(events, top_n=1, min_count=2)
 
-    # The two sub-tables run together with no blank line between them, so
-    # they are split on their headers rather than on whitespace.
+    # The two sub-tables have no blank line between them: split on headers.
     lines = report.splitlines()
     start = next(i for i, ln in enumerate(lines)
                  if ln.strip() == "-> SLOWER (top 1):")
@@ -856,8 +799,7 @@ def test_reply_latency_word_reports_a_faster_word(tmp):
 
 
 def test_reply_latency_word_applies_no_stopword_filter(tmp):
-    """The aggregate ranking drops 'the'; an explicitly requested word is
-    matched anyway — that asymmetry is the documented contract."""
+    """The ranking drops 'the'; an explicitly requested word is matched anyway."""
     events = _model_convo(_WORD_SPECS, "alpha")
 
     assert "the" not in _word_rows(
@@ -937,8 +879,7 @@ def _pair_file(tmp, name, prompts):
 
 
 def test_reply_latency_reads_multiple_src_paths(tmp):
-    """Two source files means folder mode: pairs come from the files, and the
-    caller's `events` list is not consulted at all."""
+    """Two source files: pairs come from the files, not the caller's `events`."""
     file_a = _pair_file(tmp, "a.jsonl", [("first", 0, 2)])
     file_b = _pair_file(tmp, "b.jsonl", [("second", 3600, 3)])
 
@@ -950,10 +891,7 @@ def test_reply_latency_reads_multiple_src_paths(tmp):
 
 
 def test_reply_latency_never_bridges_across_session_files(tmp):
-    """File A ends on an unanswered prompt and file B opens with an assistant
-    event an hour later. Merging the two streams would report a 3600s reply;
-    per-file walking reports none.
-    """
+    """A's unanswered prompt never pairs with B's assistant event an hour later."""
     file_a = _jsonl(os.path.join(tmp, "a.jsonl"),
                     [_user_rec("dangling prompt", 0, "a-u0")])
     file_b = _jsonl(os.path.join(tmp, "b.jsonl"),
@@ -986,8 +924,7 @@ def test_reply_latency_after_and_before_scope_each_file(tmp):
 
 
 def test_reply_latency_skips_an_unreadable_src_path(tmp):
-    """A corpus can name a file that has since been removed; the pass must
-    keep going rather than raise out of the whole report."""
+    """A removed file in the corpus does not raise out of the report."""
     file_a = _pair_file(tmp, "a.jsonl", [("first", 0, 2)])
     missing = os.path.join(tmp, "gone.jsonl")
 
@@ -997,8 +934,7 @@ def test_reply_latency_skips_an_unreadable_src_path(tmp):
 
 
 def test_reply_latency_single_src_path_uses_the_event_list(tmp):
-    """One source file is not folder mode: `events` already carries the
-    range/path/tool filters applied upstream, so it wins over a re-read."""
+    """One source file: the already-filtered `events` win over a re-read."""
     file_a = _pair_file(tmp, "a.jsonl", [("from the file", 0, 99)])
     events = _convo([("from the list", 4, "m1")])
 
@@ -1078,8 +1014,7 @@ def test_top_turns_table_returns_nothing_for_no_rows(tmp):
 
 
 def test_top_turns_table_positive_guard_suppresses_an_all_zero_table(tmp):
-    """A table of zeros is noise; the guard is what keeps it out of a report
-    for a session that never used, say, 1h cache."""
+    """A table of zeros is noise, kept out of the report."""
     rows = [_turn_row(requestId="r", output=0)]
 
     assert _PS._top_turns_table("TOP", rows, "output", ["output"],
@@ -1178,8 +1113,7 @@ def test_turns_totals_compute_time_across_turns(tmp):
 
 
 def test_turns_survives_a_turn_with_no_matching_usage(tmp):
-    """The parent record can be missing (a truncated log); the turn still has
-    a duration worth reporting, with zeros for tokens."""
+    """A turn whose parent record is missing still reports its duration."""
     report = _PS.compute_turns([], [_turn_meta("nobody", 1, 0, 1500)])
 
     rows = _turn_rows(report)
@@ -1249,8 +1183,7 @@ def test_context_growth_sums_fresh_create_and_read_as_input(tmp):
 
 
 def test_context_growth_keeps_the_last_usage_before_a_boundary(tmp):
-    """A turn emits several API calls; the turn's context size is the last
-    one, not the first."""
+    """A turn's context size is its last API call, not the first."""
     events = [_u("one", 0, 1), _u("two", 4, 4)]
     meta = [_growth_usage(2, 1, read=1000), _growth_usage(3, 2, read=1500),
             _growth_usage(5, 4, read=2000)]
@@ -1263,8 +1196,7 @@ def test_context_growth_keeps_the_last_usage_before_a_boundary(tmp):
 
 
 def test_context_growth_skips_synthetic_usage_records(tmp):
-    """`<synthetic>` records carry all-zero usage and would otherwise become
-    the representative data point for the turn they end."""
+    """A zero-usage `<synthetic>` record never stands for its turn."""
     events = [_u("one", 0, 1)]
     real = _growth_usage(2, 1, read=5000)
     synthetic = _growth_usage(3, 2, model="<synthetic>")
@@ -1278,8 +1210,7 @@ def test_context_growth_skips_synthetic_usage_records(tmp):
 
 
 def test_context_growth_drops_zero_input_turns_without_corrupting_deltas(tmp):
-    """A refused/interrupted turn reports 0 input. Keeping it would reset
-    prev_input to 0 and report the next turn's ENTIRE context as its delta."""
+    """A 0-input turn would make the next turn's whole context its delta."""
     events = [_u("one", 0, 1), _u("two", 2, 3), _u("three", 4, 5)]
     meta = [_growth_usage(2, 1, read=1000), _growth_usage(4, 3),
             _growth_usage(6, 5, read=1500)]
@@ -1300,8 +1231,7 @@ def test_context_growth_reports_when_every_turn_had_zero_input(tmp):
 
 
 def test_context_growth_takes_the_peak_iteration_not_their_sum(tmp):
-    """With sub-calls, top-level cache_read is the billing rollup across
-    separate API requests. Context is the largest single request."""
+    """With sub-calls, context is the largest single request, not the rollup."""
     events = [_u("one", 0, 1)]
     iters = [{"cache_read_input_tokens": 1000},
              {"cache_read_input_tokens": 1000}]
@@ -1325,8 +1255,7 @@ def test_context_growth_ignores_a_single_iteration_block(tmp):
 
 
 def test_context_growth_instrumentation_is_not_a_turn_boundary(tmp):
-    """`<bash-input>` bursts fire mid-turn; treating one as a boundary splits
-    a single turn in two."""
+    """`<bash-input>` bursts fire mid-turn: not a turn boundary."""
     meta = [_growth_usage(2, 1, read=1000), _growth_usage(4, 3, read=2000)]
     real = [_u("one", 0, 1), _u("two", 2, 3)]
     instrumented = [_u("one", 0, 1), _u("<bash-input>ls", 2, 3)]
@@ -1347,8 +1276,7 @@ def test_context_growth_interrupt_marker_is_not_a_turn_boundary(tmp):
 
 
 def test_context_growth_ignores_meta_events_that_are_not_usage(tmp):
-    """The meta stream also carries hooks, system records and queue
-    operations; only assistant_usage has tokens to plot."""
+    """Only assistant_usage meta events have tokens to plot."""
     events = [_u("one", 0, 1)]
     meta = [{"type": "system", "subtype": "turn_duration", "line": 2,
              "ts": _ts(0), "raw": {}},
@@ -1369,8 +1297,7 @@ def test_context_growth_only_user_messages_are_turn_boundaries(tmp):
 
 
 def test_context_growth_orders_usage_records_by_timestamp(tmp):
-    """Meta events can arrive out of order after a merge; the table is
-    chronological regardless."""
+    """The table is chronological even when meta events arrive out of order."""
     events = [_u("one", 0, 1), _u("two", 2, 3)]
     meta = [_growth_usage(4, 3, read=2000), _growth_usage(2, 1, read=1000)]
 
