@@ -14,13 +14,20 @@ def tmp(tmp_path):
 def _suite_process(monkeypatch):
     # Each suite ran from the repository root with stdin=DEVNULL.
     monkeypatch.chdir(os.path.dirname(_util.SCRIPTS))
-    saved = os.dup(0)
+    try:
+        saved = os.dup(0)
+    except OSError:  # fd 0 closed: the null device below then takes slot 0
+        saved = None
     null = os.open(os.devnull, os.O_RDONLY)
-    os.dup2(null, 0)
-    os.close(null)
+    if null != 0:
+        os.dup2(null, 0)
+        os.close(null)
     yield
-    os.dup2(saved, 0)
-    os.close(saved)
+    if saved is None:
+        os.close(0)
+    else:
+        os.dup2(saved, 0)
+        os.close(saved)
 
 
 def _fail_foreign_skip(report, excinfo):
