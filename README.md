@@ -63,8 +63,9 @@ never lower it to turn a build green.
 
 | Workflow | What it does |
 | --- | --- |
-| `ci gate` | Runs on every pull request, push to `main` and manual run. A change limited to Markdown (`*.md`), the root `LICENSE` or the root `.gitignore` skips `lint`, `types`, `tests`, `audit`, `codeql` and `actionlint`. Other changes skip `actionlint` unless they touch a workflow or `.github/dependabot.yml`. The comparison uses the pull request base or the previous tip for default-branch pushes. All six checks run on a missing or empty diff or a manual run. The `aggregate` job fails on a failed, cancelled or unexpectedly skipped check, a committed merge-conflict marker, or a commit whose scope names a workflow without type `ci`. |
-| `tests` | `run_tests.py` across 3 OSes × Python 3.14 and 3.15, plus a single-run coverage job — the matrix would otherwise report the same coverage number six times. |
+| `ci gate` | Runs on every pull request, push to `main` and manual run. A change limited to Markdown (`*.md`), the root `LICENSE` or the root `.gitignore` skips `lint`, `types`, `tests`, `audit`, `codeql` and `actionlint`. Other changes skip `actionlint` unless they touch a workflow or `.github/dependabot.yml`. The comparison uses the pull request base or the previous tip for default-branch pushes. All six checks run on a missing or empty diff or a manual run. The `aggregate` job fails on a failed, cancelled or unexpectedly skipped check, a committed merge-conflict marker, a commit whose scope names a workflow without type `ci`, or a failing `--self-test` of the perf gate. |
+| `tests` | `run_tests.py` across 3 OSes × Python 3.14 and 3.15, plus a single-run coverage job — the matrix would otherwise report the same coverage number six times. The `perf` job, on `ubuntu-24.04` with valgrind, holds each perf workload's instruction count to `.github/perf-budget.json` (see below), uploads the counts as the `perf-counts` artifact once its measure step succeeds, and on a push to `main` that undercuts a budget by more than the tolerance stages the lowered document as the `ratchet-push-perf` artifact. |
+| `ratchet push` | Runs when a `ci gate` run on a push to `main` succeeds. When that run staged lowered perf budgets, it commits them onto freshly fetched `main` and pushes it with the `main-push` environment's deploy key; it checks out and runs no repository code. Everything the run staged is dropped, to return with the next push whose measurement clears the record's margin again, when the measured commit is not in `main`'s history, when `main` has since changed any file but the perf budget, `.github/comment-share.json` and `.github/size-baseline.json`, when the budget changed in a conflicting way, when the merged budget is not valid JSON, when `main` changed the budget's `python`, or when `main` moved before the push landed. A perf document that is not a pure lowering of `main`'s fails the run and pushes nothing. |
 | `lint` / `types` | pylint + pycodestyle, and pyright. |
 | `codeql` | Security analysis of Python and of the workflow files (`python` and `actions`), called by `ci gate`. Findings go to the Security tab, never the build. Weekly cron on top of that, because a query published today would otherwise only ever run against files touched after it shipped. |
 | `audit` | `Nitjsefnie-Actions/dependency-audit`: pip-audit over every `requirements*.txt`, each manifest audited alone and resolved to its full transitive tree, retrying only transport and service failures. Runs when `ci gate` calls it and on a **daily** cron: the cron answers "is a version we froze months ago still safe", and that answer changes with no commit here to hang it on. |
@@ -79,11 +80,32 @@ never lower it to turn a build green.
 | `tag` | Watches `session_parsers/__init__.py`. When `__version__` changes on `main` to a version whose tag `v<version>` does not exist yet, it waits for `ci gate`'s `aggregate` to be reported and for every check on that commit, `aggregate` included, to end `success`, `skipped` or `neutral`, then pushes `v<version>` and starts `release`. A push that leaves the version on an existing tag ends it green with nothing done when that tag has a release, and fails when it has none; a manual run against an existing tag fails. |
 | `release` | Fires on that tag. A read-only `build` job runs every suite with `run_tests.py`, builds the wheel reproducibly (pinned `setuptools`, `SOURCE_DATE_EPOCH` from the tagged commit, git's file modes on tracked files whatever the umask, and the `build/` and egg-info that the package install leaves removed first, so the build step's commands on a checkout of the tag with Python 3.15 give the published hash) and writes `SHA256SUMS`; a `publish` job, the only one holding write access, runs no repository code: it checks the wheel against `SHA256SUMS`, attests its build provenance, and publishes both. A release that already has assets is refused unless dispatched with `replace: true`, and a published immutable release is refused either way, since GitHub takes no asset on it; every refusal comes before the attestation. |
 
-**There is deliberately no speed gate here**, unlike the dashboard repos.
-pytest cannot run these suites — the tests are plain functions taking
-helper arguments, which pytest reads as fixture requests — and the
-comparator needs `--junitxml`, which only pytest emits. Rather than
-reshape the tests to suit a gate, the gate is omitted.
+**Speed is gated by instructions retired, never by time.** The `tests`
+leg's `perf` job runs each workload `.github/scripts/perf_workloads.py`
+lists (`parse-session`, `parse-wire`, `parse-codex` and `parse-pi` with
+`--stats`, each on a seeded synthetic transcript of at least 256 KiB in
+its own format) in a process of its own under valgrind's callgrind on
+the hosted `ubuntu-24.04` runner. A workload's count is its `Ir` at
+`--repeat 3` minus its `Ir` at `--repeat 0`, so start-up, imports and
+fixture generation never count. `.github/scripts/perf_gate.py` fails the
+job when a count is above its budget in `.github/perf-budget.json` times
+one plus the recorded tolerance, when a budgeted workload is missing or
+failed to measure, when a measured one has no budget, when the run's
+Python is not the one the budget records, or when a budget rose without
+a declaration. On a push to `main` it lowers each budget its count
+undercut by more than the tolerance, for `ratchet push` to commit, and it
+never raises one. Every value comes from the CI runner's measurement,
+never a local run: the check's step summary prints the budget
+re-recorded from the run's counts. A raise (a workload's value up, a
+workload added, `tolerance` up, `python` changed) passes only when, for
+each raised value, a commit in the judged range that changes
+`.github/perf-budget.json` and no other file carries exactly the line
+`Budget-Raise: .github/perf-budget.json <key> <from> -> <to>` (`<key>`
+is `workloads.<name>`, `tolerance` or `python`; `<from>` is `none` for
+an added workload), and the range also holds a `feat` commit (`feat:` or
+`feat(<scope>):`, either with `!`). A pull request is judged from its
+merge base to its own head, a push from the previous tip of `main`; a
+base with no budget skips the raise check.
 
 **Releasing = bumping `__version__`.** `tag` creates the tag, `release`
 publishes from it. Nothing bumps the version automatically: deciding
