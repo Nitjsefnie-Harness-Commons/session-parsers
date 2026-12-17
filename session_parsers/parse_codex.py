@@ -53,7 +53,7 @@ import time
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 
-__version__ = "1.0.2"
+__version__ = "1.1.0"
 
 DEFAULT_ROOT = os.path.expanduser("~/.codex/sessions")
 
