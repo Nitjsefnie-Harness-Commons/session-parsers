@@ -2355,17 +2355,14 @@ def _task_notifications(meta_events: list[dict]) -> list[tuple[dict, str]]:
     queue-operation notification names.
     """
     queued_ids: set[str] = set()
+    # (meta event, text, ids an attachment names; None for a queue-operation)
+    found: list[tuple[dict, str, set[str] | None]] = []
     for m in meta_events:
         if m["type"] == "queue-operation":
             content = m.get("content", "") or ""
             if "task-notification" in content:
                 queued_ids |= _notification_ids(content)
-    found: list[tuple[dict, str]] = []
-    for m in meta_events:
-        if m["type"] == "queue-operation":
-            content = m.get("content", "") or ""
-            if "task-notification" in content:
-                found.append((m, content))
+                found.append((m, content, None))
         elif m["type"] == "attachment":
             attach = (m.get("raw") or {}).get("attachment")
             if not isinstance(attach, dict):
@@ -2373,10 +2370,10 @@ def _task_notifications(meta_events: list[dict]) -> list[tuple[dict, str]]:
             prompt = attach.get("prompt")
             if (attach.get("type") == "queued_command"
                     and attach.get("commandMode") == "task-notification"
-                    and isinstance(prompt, str) and "task-notification" in prompt
-                    and not _notification_ids(prompt) & queued_ids):
-                found.append((m, prompt))
-    return found
+                    and isinstance(prompt, str) and "task-notification" in prompt):
+                found.append((m, prompt, _notification_ids(prompt)))
+    return [(m, text) for m, text, ids in found
+            if ids is None or not ids & queued_ids]
 
 
 def _new_task_record(

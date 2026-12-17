@@ -167,6 +167,20 @@ def test_bg_task_notified_by_attachment_then_read_is_full(tmp):
     assert "read=L5 [" in report, report
 
 
+def test_bg_typed_prompt_quoting_a_notification_is_not_a_notification(tmp):
+    """A human message queued mid-turn may paste a notification; it notifies nothing."""
+    out = _output_file(tmp, "bxyz12345.output")
+    typed = _notification_attachment(
+        "look at this:\n" + _notification("bxyz12345", out))
+    typed["attachment"].update(commandMode="prompt", origin={"kind": "human"})
+    records = [_sidechain_prompt()] + _bash_launch("bxyz12345", out) + [typed]
+
+    report, _ = _reports(tmp, records)
+
+    assert "1 launched-never-notified" in report, report
+    assert "notify=" not in report, report
+
+
 def test_bg_monitor_event_attachment_is_not_a_notification(tmp):
     out = _output_file(tmp, "bxyz12345.output")
     text = _notification("bxyz12345", out, summary="Monitor event: line 3")
