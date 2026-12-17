@@ -7,5 +7,10 @@
     "valgrind": "3.22.0",
     "runner": "ubuntu-24.04"
   },
-  "workloads": {}
+  "workloads": {
+    "codex-stats": 237452836,
+    "pi-stats": 160064407,
+    "session-stats": 174710819,
+    "wire-stats": 188375179
+  }
 }
