@@ -127,7 +127,7 @@ def _reports(tmp, records):
 # ------------------------------------------------- subagent: --bg-tasks
 
 
-def test_bg_task_notified_by_attachment_counts_as_notified_and_delivered(tmp):
+def test_bg_task_notified_by_attachment_counts_as_notified_delivered_and_read(tmp):
     out = _output_file(tmp, "bxyz12345.output")
     records = ([_sidechain_prompt()] + _bash_launch("bxyz12345", out)
                + [_notification_attachment(_notification("bxyz12345", out))])
@@ -141,15 +141,7 @@ def test_bg_task_notified_by_attachment_counts_as_notified_and_delivered(tmp):
     assert "1 notified-never-read" in report, report
     assert "0 notified-in-flight" in report, report
 
-
-def test_bg_task_notified_by_attachment_then_read_is_full(tmp):
-    out = _output_file(tmp, "bxyz12345.output")
-    records = ([_sidechain_prompt()] + _bash_launch("bxyz12345", out)
-               + [_notification_attachment(_notification("bxyz12345", out))]
-               + _read(out))
-
-    report, _ = _reports(tmp, records)
-
+    report, _ = _reports(tmp, records + _read(out))
     assert "1 full" in report, report
     assert "read=L5 [" in report, report
 
@@ -182,32 +174,24 @@ def test_bg_monitor_event_attachment_is_not_a_notification(tmp):
 # ---------------------------------------------- subagent: --agent-tasks
 
 
-def test_agent_notified_by_attachment_with_result_is_delivered(tmp):
+def test_agent_notified_by_attachment_is_delivered_by_its_result(tmp):
     out = os.path.join(tmp, "a0f1e2d3.output")
-    text = _notification("a0f1e2d3", out, summary="Agent \"survey\" completed",
-                         extra="<result>\n final answer \n</result>\n")
-    records = ([_sidechain_prompt()] + _agent_launch("a0f1e2d3", out)
-               + [_notification_attachment(text)])
+    for extra in ("<result>\n final answer \n</result>\n", ""):
+        text = _notification("a0f1e2d3", out, summary="Agent \"survey\" completed",
+                             extra=extra)
+        records = ([_sidechain_prompt()] + _agent_launch("a0f1e2d3", out)
+                   + [_notification_attachment(text)])
 
-    _, report = _reports(tmp, records)
+        _, report = _reports(tmp, records)
 
-    assert "notified L4 [" in report, report
-    assert "status=completed" in report, report
-    assert "result delivered in notification (12 chars)" in report, report
-    assert "never read" not in report, report
-    assert "(no completion notification found)" not in report, report
-
-
-def test_agent_notified_by_attachment_without_result_is_never_read(tmp):
-    out = os.path.join(tmp, "a0f1e2d3.output")
-    text = _notification("a0f1e2d3", out, summary="Agent \"survey\" completed")
-    records = ([_sidechain_prompt()] + _agent_launch("a0f1e2d3", out)
-               + [_notification_attachment(text)])
-
-    _, report = _reports(tmp, records)
-
-    assert "notified L4 [" in report, report
-    assert "(output file never read)" in report, report
+        assert "notified L4 [" in report, report
+        if not extra:
+            assert "(output file never read)" in report, report
+            continue
+        assert "status=completed" in report, report
+        assert "result delivered in notification (12 chars)" in report, report
+        assert "never read" not in report, report
+        assert "(no completion notification found)" not in report, report
 
 
 # ------------------------------------------------------------------ lead

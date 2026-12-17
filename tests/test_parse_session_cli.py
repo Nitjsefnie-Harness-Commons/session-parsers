@@ -167,33 +167,16 @@ def _run_main(tmp, argv):
 
 # --- filter_by_path ---------------------------------------------------------
 
-def test_filter_by_path_matches_file_path_case_insensitively(tmp):
-    events = [_call("Read", line=1, file_path="/repo/Alpha.py"),
-              _call("Read", line=2, file_path="/repo/gamma.py")]
-
-    kept = _PS.filter_by_path(events, "alpha")
-
-    # The pattern is lowercased and so is the candidate: a Read of Alpha.py
-    # must not be invisible to `--path alpha`.
-    assert _lines(kept) == [1], _lines(kept)
-
-
-def test_filter_by_path_matches_a_bash_command_substring(tmp):
-    events = [_call("Bash", line=1, command="grep beta /repo/x"),
-              _call("Bash", line=2, command="echo done")]
-
-    kept = _PS.filter_by_path(events, "beta")
-
-    assert _lines(kept) == [1], _lines(kept)
-
-
-def test_filter_by_path_reads_the_path_field_when_file_path_is_absent(tmp):
-    events = [_call("Glob", line=1, path="/repo/delta"),
-              _call("Glob", line=2, path="/repo/other")]
-
-    kept = _PS.filter_by_path(events, "delta")
-
-    assert _lines(kept) == [1], _lines(kept)
+def test_filter_by_path_matches_file_path_command_and_path_fields(tmp):
+    # Case-insensitive: a Read of Alpha.py must not be invisible to `--path alpha`.
+    for tool, field, value, other, pattern in (
+            ("Read", "file_path", "/repo/Alpha.py", "/repo/gamma.py", "alpha"),
+            ("Bash", "command", "grep beta /repo/x", "echo done", "beta"),
+            ("Glob", "path", "/repo/delta", "/repo/other", "delta")):
+        events = [_call(tool, line=1, **{field: value}),
+                  _call(tool, line=2, **{field: other})]
+        kept = _PS.filter_by_path(events, pattern)
+        assert _lines(kept) == [1], (tool, _lines(kept))
 
 
 def test_filter_by_path_keeps_a_result_paired_to_a_matching_call(tmp):
@@ -222,26 +205,13 @@ def test_filter_by_path_passes_conversation_events_through(tmp):
 
 # --- filter_line_range ------------------------------------------------------
 
-def test_filter_line_range_is_inclusive_at_both_ends(tmp):
-    events = [_at(TS.format(1), line=n) for n in (1, 2, 3, 4, 5)]
-
-    kept = _PS.filter_line_range(events, "2-4")
-
-    assert _lines(kept) == [2, 3, 4], _lines(kept)
-
-
-def test_filter_line_range_can_select_a_single_line(tmp):
-    events = [_at(TS.format(1), line=n) for n in (1, 2, 3)]
-
-    kept = _PS.filter_line_range(events, "2-2")
-
-    assert _lines(kept) == [2], _lines(kept)
-
-
-def test_filter_line_range_rejects_a_malformed_range(tmp):
+def test_filter_line_range_is_inclusive_and_rejects_a_malformed_range(tmp):
     """Fail loudly: a silently-empty result would read as "no such events"."""
+    events = [_at(TS.format(1), line=n) for n in (1, 2, 3, 4, 5)]
+    assert _lines(_PS.filter_line_range(events, "2-4")) == [2, 3, 4]
+    assert _lines(_PS.filter_line_range(events, "2-2")) == [2]
     try:
-        _PS.filter_line_range([_at(TS.format(1))], "notarange")
+        _PS.filter_line_range(events, "notarange")
     except ValueError:
         return
     raise AssertionError("a malformed --range was accepted")
@@ -249,50 +219,33 @@ def test_filter_line_range_rejects_a_malformed_range(tmp):
 
 # --- filter_time ------------------------------------------------------------
 
-def test_filter_time_without_bounds_returns_every_event(tmp):
-    events = [_at("2026-07-30T09:30:00Z", 1), _at("nonsense", 2)]
+def test_filter_time_applies_each_bound_form(tmp):
+    """The intra-day boundary is inclusive (>=); a date or datetime crosses days."""
+    def at(*stamps):
+        return [_at(s if "T" in s else "2026-07-30T" + s, n)
+                for n, s in enumerate(stamps, 1)]
 
-    kept = _PS.filter_time(events, None, None)
-
-    # No filter means no timestamp parsing at all -- even the bad one stays.
-    assert _lines(kept) == [1, 2], _lines(kept)
-
-
-def test_filter_time_intraday_boundary_is_inclusive(tmp):
-    events = [_at("2026-07-30T11:59:59Z", 1),
-              _at("2026-07-30T12:00:00Z", 2),
-              _at("2026-07-30T12:00:01Z", 3)]
-
-    # An event exactly on the boundary passes: the comparator is >=.
-    assert _lines(_PS.filter_time(events, "12:00:00", None)) == [2, 3]
-    assert _lines(_PS.filter_time(events, None, "12:00:00")) == [1, 2]
-
-
-def test_filter_time_accepts_bare_hour_and_hour_minute_forms(tmp):
-    events = [_at("2026-07-30T09:30:00Z", 1),
-              _at("2026-07-30T12:00:00Z", 2)]
-
-    assert _lines(_PS.filter_time(events, "10", None)) == [2]
-    assert _lines(_PS.filter_time(events, "09:30", None)) == [1, 2]
+    edge = at("11:59:59Z", "12:00:00Z", "12:00:01Z")
+    hours = at("09:30:00Z", "12:00:00Z")
+    for events, after, before, want in (
+            (edge, "12:00:00", None, [2, 3]),
+            (edge, None, "12:00:00", [1, 2]),
+            (hours, "10", None, [2]),
+            (hours, "09:30", None, [1, 2]),
+            (at("23:59:59Z", "2026-07-31T00:00:00Z"), "2026-07-31", None, [2]),
+            (at("09:00:00Z", "12:00:00Z", "2026-07-31T15:00:00Z"),
+             "2026-07-30T12:00:00", "2026-07-31T00:00:00", [2]),
+            # A naive timestamp against an aware bound would raise: it reads as UTC.
+            (at("09:00:00", "15:00:00"), "2026-07-30T12:00:00", None, [2])):
+        kept = _lines(_PS.filter_time(events, after, before))
+        assert kept == want, (after, before, kept)
 
 
-def test_filter_time_absolute_date_is_a_midnight_floor(tmp):
-    events = [_at("2026-07-30T23:59:59Z", 1), _at("2026-07-31T00:00:00Z", 2)]
-
-    kept = _PS.filter_time(events, "2026-07-31", None)
-
-    # A date crosses days, which the intra-day form cannot: the 30th is out.
-    assert _lines(kept) == [2], _lines(kept)
-
-
-def test_filter_time_absolute_datetime_bounds_a_window(tmp):
-    events = [_at("2026-07-30T09:00:00Z", 1),
-              _at("2026-07-30T12:00:00Z", 2),
-              _at("2026-07-31T15:00:00Z", 3)]
-
-    kept = _PS.filter_time(events, "2026-07-30T12:00:00", "2026-07-31T00:00:00")
-
-    assert _lines(kept) == [2], _lines(kept)
+def test_filter_time_drops_an_unparseable_timestamp_only_when_filtering(tmp):
+    """No filter parses nothing; a filter drops an event whose ts cannot be read."""
+    events = [_at("2026-07-30T12:00:00Z", 1), _at("not-a-timestamp", 2)]
+    assert _lines(_PS.filter_time(events, None, None)) == [1, 2]
+    assert _lines(_PS.filter_time(events, "00:00:00", None)) == [1]
 
 
 def test_filter_time_relative_lookback_drops_older_events(tmp):
@@ -303,24 +256,6 @@ def test_filter_time_relative_lookback_drops_older_events(tmp):
     # `2d`/`3h`/`1w` all measure back from now; only the recent event survives.
     for arg in ("2d", "3h", "1w"):
         assert _lines(_PS.filter_time(events, arg, None)) == [2], arg
-
-
-def test_filter_time_drops_events_with_an_unparseable_timestamp(tmp):
-    """An event whose ts cannot be read has no place in a time-sliced report."""
-    events = [_at("2026-07-30T12:00:00Z", 1), _at("not-a-timestamp", 2)]
-
-    kept = _PS.filter_time(events, "00:00:00", None)
-
-    assert _lines(kept) == [1], _lines(kept)
-
-
-def test_filter_time_treats_a_naive_timestamp_as_utc(tmp):
-    """A naive timestamp against an aware bound would raise: it reads as UTC."""
-    events = [_at("2026-07-30T09:00:00", 1), _at("2026-07-30T15:00:00", 2)]
-
-    kept = _PS.filter_time(events, "2026-07-30T12:00:00", None)
-
-    assert _lines(kept) == [2], _lines(kept)
 
 
 def test_filter_time_rejects_an_unparseable_argument(tmp):
@@ -335,38 +270,21 @@ def test_filter_time_rejects_an_unparseable_argument(tmp):
 
 # --- rulecheck primitives ---------------------------------------------------
 
-def test_hr0_extract_backticked_reads_a_single_line_literal(tmp):
-    lines = ["  `ls -la`  ", "Rulecheck Bash: ..."]
-
-    assert _PS._hr0_extract_backticked(lines, 1) == "ls -la"
-
-
-def test_hr0_extract_backticked_spans_a_multiline_literal(tmp):
-    """A heredoc commit body is one backticked block across several lines."""
-    lines = ["`git commit -m '", "body line", "'`", "Rulecheck Bash: ..."]
-
-    assert _PS._hr0_extract_backticked(lines, 3) == "git commit -m '\nbody line\n'"
-
-
-def test_hr0_extract_backticked_returns_none_without_a_block(tmp):
-    assert _PS._hr0_extract_backticked(["plain text"], 1) is None
-    # k == 0 means the marker was the first line: there is nothing above it.
-    assert _PS._hr0_extract_backticked(["`ls`"], 0) is None
-
-
-def test_hr0_extract_backticked_rejects_a_malformed_span(tmp):
+def test_hr0_extract_backticked_reads_one_well_formed_literal(tmp):
     """A stray backtick means no well-formed literal; guessing would invent one."""
-    # Closing line whose head carries a backtick of its own.
-    assert _PS._hr0_extract_backticked(["a`b`", "Rulecheck Bash: ..."], 1) is None
-    # Candidate opening line with more than one backtick on it.
-    assert _PS._hr0_extract_backticked(
-        ["`x` `y`", "tail`", "Rulecheck Bash: ..."], 2) is None
-    # One backtick, but mid-line: prose, not the start of a literal.
-    assert _PS._hr0_extract_backticked(
-        ["echo `x", "tail`", "Rulecheck Bash: ..."], 2) is None
-    # Nothing above ever opens a block.
-    assert _PS._hr0_extract_backticked(
-        ["plain prose", "tail`", "Rulecheck Bash: ..."], 2) is None
+    marker = "Rulecheck Bash: ..."
+    for lines, k, want in (
+            (["  `ls -la`  ", marker], 1, "ls -la"),
+            # A heredoc commit body is one backticked block across several lines.
+            (["`git commit -m '", "body line", "'`", marker], 3,
+             "git commit -m '\nbody line\n'"),
+            (["plain text"], 1, None),
+            (["`ls`"], 0, None),  # the marker is the first line
+            (["a`b`", marker], 1, None),  # closing head carries its own backtick
+            (["`x` `y`", "tail`", marker], 2, None),  # opener with two backticks
+            (["echo `x", "tail`", marker], 2, None),  # mid-line: prose
+            (["plain prose", "tail`", marker], 2, None)):  # nothing opens
+        assert _PS._hr0_extract_backticked(lines, k) == want, lines
 
 
 def test_hr0_strip_quotes_blanks_quoted_spans(tmp):
@@ -385,23 +303,15 @@ def test_hr0_count_pipes_ignores_or_and_quoted_pipes(tmp):
 
 
 def test_hr0_redirect_form_classifies_each_shape(tmp):
-    assert _PS._hr0_redirect_form("ls") == "none"
-    assert _PS._hr0_redirect_form("ls &> out.txt") == "&> file"
-    assert _PS._hr0_redirect_form("ls > out.txt 2>&1") == "> file 2>&1"
-    assert _PS._hr0_redirect_form("ls 2>&1 > out.txt") == "> file 2>&1"
-    assert _PS._hr0_redirect_form("ls > out.txt") == "other"
-
-
-def test_hr0_redirect_form_ignores_stdin_redirects(tmp):
-    """`<`, `<<` and `<<<` feed input: they are not output redirects."""
-    assert _PS._hr0_redirect_form("cat < in.txt") == "none"
-    assert _PS._hr0_redirect_form("cat <<< word") == "none"
-    assert _PS._hr0_redirect_form("cat <<EOF") == "none"
-
-
-def test_hr0_redirect_form_treats_powershell_outfile_as_a_redirect(tmp):
-    assert _PS._hr0_redirect_form("Get-Item x | Out-File log.txt") == "other"
-    assert _PS._hr0_redirect_form("Get-Item x | tee-object log.txt") == "other"
+    """`<`, `<<` and `<<<` feed input; PowerShell's Out-File is a redirect."""
+    for cmd, want in (
+            ("ls", "none"), ("ls &> out.txt", "&> file"),
+            ("ls > out.txt 2>&1", "> file 2>&1"), ("ls 2>&1 > out.txt", "> file 2>&1"),
+            ("ls > out.txt", "other"), ("cat < in.txt", "none"),
+            ("cat <<< word", "none"), ("cat <<EOF", "none"),
+            ("Get-Item x | Out-File log.txt", "other"),
+            ("Get-Item x | tee-object log.txt", "other")):
+        assert _PS._hr0_redirect_form(cmd) == want, cmd
 
 
 # --- _hr0_check_pair --------------------------------------------------------
@@ -409,85 +319,37 @@ def test_hr0_redirect_form_treats_powershell_outfile_as_a_redirect(tmp):
 _TRUE_CLAIM = "`ls -la`\nRulecheck Bash: |=0, timeout=120000, redirect=none, read-first=N/A"
 
 
-def test_hr0_check_pair_accepts_a_truthful_claim(tmp):
-    assert _PS._hr0_check_pair("ls -la", False, None, _TRUE_CLAIM) is None
+def _claim(literal, timeout="120000", tool="Bash"):
+    return (f"{literal}\nRulecheck {tool}: |=0, timeout={timeout}, "
+            "redirect=none, read-first=N/A")
 
 
-def test_hr0_check_pair_reports_no_pair_when_the_marker_is_missing(tmp):
-    assert _PS._hr0_check_pair("ls -la", False, None, "just prose") == "no-pair"
+def test_hr0_check_pair_checks_the_literal_tool_and_timeout(tmp):
+    """A marker vouches only for the command fenced or written above it.
 
-
-def test_hr0_check_pair_reports_no_pair_when_the_literal_does_not_match(tmp):
-    """A marker describing another command must not vouch for this one."""
-    miss = _PS._hr0_check_pair("rm -rf /", False, None, _TRUE_CLAIM)
-
-    assert miss == "no-pair", miss
-
-
-def test_hr0_check_pair_accepts_an_unbackticked_command_line(tmp):
-    """The literal above the marker is the claim whether or not it is fenced."""
-    claim = ("ls -la\nRulecheck Bash: |=0, timeout=120000, redirect=none, "
-             "read-first=N/A")
-
-    assert _PS._hr0_check_pair("ls -la", False, None, claim) is None
-
-
-def test_hr0_check_pair_ignores_a_marker_on_the_first_line(tmp):
-    """A marker with nothing above it names no command (not the message's last line)."""
-    claim = ("Rulecheck Bash: |=0, timeout=120000, redirect=none, "
-             "read-first=N/A\n`ls -la`")
-
-    assert _PS._hr0_check_pair("ls -la", False, None, claim) == "no-pair"
-
-
-def test_hr0_check_pair_rejects_a_bg_claim_for_a_foreground_call(tmp):
-    """`timeout=bg` claims a background run for a foreground call."""
-    claim = ("`sleep 1`\nRulecheck Bash: |=0, timeout=bg, redirect=none, "
-             "read-first=N/A")
-
-    miss = _PS._hr0_check_pair("sleep 1", False, None, claim)
-
-    assert miss == "timeout-mismatch (claimed=bg actual=120000)", miss
-
-
-def test_hr0_check_pair_flags_a_tool_mismatch(tmp):
-    claim = ("`ls`\nRulecheck PowerShell: |=0, timeout=120000, "
-             "redirect=none, read-first=N/A")
-
-    miss = _PS._hr0_check_pair("ls", False, None, claim, tool="Bash")
-
-    assert miss is not None and miss.startswith("tool-mismatch"), miss
-    assert "claimed=PowerShell" in miss and "actual=Bash" in miss, miss
-
-
-def test_hr0_check_pair_defaults_the_timeout_to_the_harness_default(tmp):
-    """A call with no explicit timeout runs at 120000ms; an explicit one must match."""
-    assert _PS._hr0_check_pair("ls -la", False, None, _TRUE_CLAIM) is None
-
-    miss = _PS._hr0_check_pair("ls -la", False, 5000, _TRUE_CLAIM)
-
-    assert miss == "timeout-mismatch (claimed=120000 actual=5000)", miss
-
-
-def test_hr0_check_pair_requires_bg_for_a_backgrounded_call(tmp):
-    bg_claim = ("`sleep 1`\nRulecheck Bash: |=0, timeout=bg, "
-                "redirect=none, read-first=N/A")
-
-    assert _PS._hr0_check_pair("sleep 1", True, None, bg_claim) is None
-
-    fg_claim = ("`sleep 1`\nRulecheck Bash: |=0, timeout=120000, "
-                "redirect=none, read-first=N/A")
-    miss = _PS._hr0_check_pair("sleep 1", True, None, fg_claim)
-    assert miss == "timeout-mismatch (claimed=120000 actual=bg)", miss
-
-
-def test_hr0_check_pair_matches_only_the_first_line_of_a_multiline_command(tmp):
-    """A many-line shell call is claimed by its first line or its whole text."""
-    claim = ("`for f in *; do`\nRulecheck Bash: |=0, timeout=120000, "
-             "redirect=none, read-first=N/A")
-
-    assert _PS._hr0_check_pair("for f in *; do\n  echo $f\ndone", False, None,
-                               claim) is None
+    No explicit timeout means the 120000ms harness default; `bg` only for a
+    backgrounded call; a many-line call is claimed by its first line.
+    """
+    for cmd, bg, timeout, claim, want in (
+            ("ls -la", False, None, _TRUE_CLAIM, None),
+            ("ls -la", False, None, "just prose", "no-pair"),
+            ("rm -rf /", False, None, _TRUE_CLAIM, "no-pair"),
+            ("ls -la", False, None, _claim("ls -la"), None),
+            # Nothing above the marker: not the message's last line either.
+            ("ls -la", False, None, _claim("")[1:] + "\n`ls -la`", "no-pair"),
+            ("sleep 1", False, None, _claim("`sleep 1`", "bg"),
+             "timeout-mismatch (claimed=bg actual=120000)"),
+            ("ls", False, None, _claim("`ls`", tool="PowerShell"),
+             "tool-mismatch (claimed=PowerShell actual=Bash)"),
+            ("ls -la", False, 5000, _TRUE_CLAIM,
+             "timeout-mismatch (claimed=120000 actual=5000)"),
+            ("sleep 1", True, None, _claim("`sleep 1`", "bg"), None),
+            ("sleep 1", True, None, _claim("`sleep 1`"),
+             "timeout-mismatch (claimed=120000 actual=bg)"),
+            ("for f in *; do\n  echo $f\ndone", False, None,
+             _claim("`for f in *; do`"), None)):
+        miss = _PS._hr0_check_pair(cmd, bg, timeout, claim)
+        assert miss == want, (cmd, claim, miss)
 
 
 # --- compute_rulecheck ------------------------------------------------------
@@ -498,38 +360,16 @@ def test_rulecheck_is_silent_for_a_truthful_claim(tmp):
     assert _PS.compute_rulecheck(events) == ""
 
 
-def test_rulecheck_flags_a_pipe_count_mismatch(tmp):
-    claim = ("`grep x f | wc -l`\nRulecheck Bash: |=0, timeout=120000, "
-             "redirect=none, read-first=N/A")
-    events = [_text(claim, line=1),
-              _call("Bash", line=2, command="grep x f | wc -l")]
-
-    report = _PS.compute_rulecheck(events)
-
-    assert "pipe-mismatch (claimed=|=0 actual=|=1)" in report, report
-    assert report.startswith("L2\ttool_use=tu2\t"), report
-
-
-def test_rulecheck_flags_a_timeout_mismatch(tmp):
-    claim = ("`ls`\nRulecheck Bash: |=0, timeout=5000, redirect=none, "
-             "read-first=N/A")
-    events = [_text(claim, line=1), _call("Bash", line=2, command="ls")]
-
-    report = _PS.compute_rulecheck(events)
-
-    assert "timeout-mismatch (claimed=5000 actual=120000)" in report, report
-
-
-def test_rulecheck_flags_a_redirect_form_mismatch(tmp):
-    claim = ("`ls > out.txt 2>&1`\nRulecheck Bash: |=0, timeout=120000, "
-             "redirect=none, read-first=N/A")
-    events = [_text(claim, line=1),
-              _call("Bash", line=2, command="ls > out.txt 2>&1")]
-
-    report = _PS.compute_rulecheck(events)
-
-    assert "redirect-mismatch" in report, report
-    assert "actual='> file 2>&1'" in report, report
+def test_rulecheck_flags_a_pipe_timeout_or_redirect_mismatch(tmp):
+    for cmd, timeout, needles in (
+            ("grep x f | wc -l", "120000",
+             ("pipe-mismatch (claimed=|=0 actual=|=1)", "L2\ttool_use=tu2\t")),
+            ("ls", "5000", ("timeout-mismatch (claimed=5000 actual=120000)",)),
+            ("ls > out.txt 2>&1", "120000",
+             ("redirect-mismatch", "actual='> file 2>&1'"))):
+        report = _PS.compute_rulecheck([_text(_claim(f"`{cmd}`", timeout), line=1),
+                                        _call("Bash", line=2, command=cmd)])
+        assert all(n in report for n in needles), report
 
 
 def test_rulecheck_flags_a_call_with_no_pair_at_all(tmp):
@@ -824,43 +664,31 @@ def test_branches_with_source_tags_a_single_file_on_request(tmp):
 
 # --- argv splitting and segment labelling -----------------------------------
 
-def test_split_argv_on_and_returns_one_chunk_without_the_token(tmp):
+def test_split_argv_on_and_keeps_empty_segments(tmp):
+    """`--and --and` must survive the split so main() can reject it."""
     assert _PS._split_argv_on_and(["f.jsonl", "--stats"]) == [["f.jsonl", "--stats"]]
     assert _PS._split_argv_on_and([]) == [[]]
-
-
-def test_split_argv_on_and_preserves_empty_segments(tmp):
-    """`--and --and` must survive the split so main() can reject it."""
     chunks = _PS._split_argv_on_and(["a", "--and", "b", "--and", "--and", "c"])
-
     assert chunks == [["a"], ["b"], [], ["c"]], chunks
 
 
 def test_active_mode_flags_lists_every_active_mode(tmp):
-    assert _PS._active_mode_flags(_ns()) == []
-    assert _PS._active_mode_flags(_ns(stats=True, latency=True)) == ["stats", "latency"]
-
-
-def test_active_mode_flags_counts_hook_event_as_the_hooks_mode(tmp):
     """--hook-event is the hooks mode, alone or with --hooks."""
-    assert _PS._active_mode_flags(_ns(hook_event="Stop")) == ["hooks"]
-    assert _PS._active_mode_flags(_ns(hooks=True, hook_event="Stop")) == ["hooks"]
+    for flags, want in (({}, []), ({"stats": True, "latency": True}, ["stats", "latency"]),
+                        ({"hook_event": "Stop"}, ["hooks"]),
+                        ({"hooks": True, "hook_event": "Stop"}, ["hooks"])):
+        assert _PS._active_mode_flags(_ns(**flags)) == want, flags
 
 
-def test_segment_label_prefers_the_short_circuit_flags(tmp):
-    assert _PS._segment_label(_ns(version=True, stats=True)) == "--version"
-    assert _PS._segment_label(_ns(cheat_sheet=True, version=True)) == "--cheat-sheet"
-
-
-def test_segment_label_renders_a_mode_in_its_cli_spelling(tmp):
-    # The namespace attribute is bg_tasks; the label must read as typed.
-    assert _PS._segment_label(_ns(bg_tasks=True)) == "--bg-tasks"
-    assert _PS._segment_label(_ns(hook_event="Stop")) == "--hooks"
-
-
-def test_segment_label_joins_type_filters_and_falls_back(tmp):
-    assert _PS._segment_label(_ns(tools=True, user=True)) == "--tools+--user"
-    assert _PS._segment_label(_ns()) == "(default)"
+def test_segment_label_reads_as_typed(tmp):
+    """Short-circuit flags win; a mode reads in its CLI spelling, not bg_tasks."""
+    for flags, want in (({"version": True, "stats": True}, "--version"),
+                        ({"cheat_sheet": True, "version": True}, "--cheat-sheet"),
+                        ({"bg_tasks": True}, "--bg-tasks"),
+                        ({"hook_event": "Stop"}, "--hooks"),
+                        ({"tools": True, "user": True}, "--tools+--user"),
+                        ({}, "(default)")):
+        assert _PS._segment_label(_ns(**flags)) == want, flags
 
 
 # --- _run_segment -----------------------------------------------------------
@@ -878,16 +706,11 @@ def test_run_segment_dispatches_the_selected_mode(tmp):
     assert "$ echo alpha" in output, output
 
 
-def test_run_segment_short_circuits_version_without_touching_events(tmp):
-    output = _PS._run_segment(_ns(version=True), [], [])
-
-    assert output == f"parse_session.py {_PS.__version__}", output
-
-
-def test_run_segment_short_circuits_the_cheat_sheet(tmp):
+def test_run_segment_short_circuits_version_and_the_cheat_sheet(tmp):
     """Per-segment, so `--cheat-sheet` inside an --and chain prints the table."""
+    output = _PS._run_segment(_ns(version=True), [], [])
+    assert output == f"parse_session.py {_PS.__version__}", output
     output = _PS._run_segment(_ns(cheat_sheet=True), _segment_events(), [])
-
     assert output == _PS._LINE_GREP_CHEAT_SHEET
     assert "--line-grep" in output, output[:200]
 
@@ -925,13 +748,11 @@ def test_run_segment_errors_filter_keeps_only_failing_results(tmp):
     assert len(output.splitlines()) == 1, output
 
 
-def test_run_segment_agents_filter_forces_verbose(tmp):
+def test_run_segment_agents_and_full_force_verbose(tmp):
     """Agent spawns are shown for their prompts, which truncation would hide."""
-    args = _ns(agents=True)
-
-    _PS._run_segment(args, _segment_events(), [])
-
-    assert args.verbose is True
+    for args in (_ns(agents=True), _ns(full=True, timeline=True)):
+        _PS._run_segment(args, _segment_events(), [])
+        assert args.verbose is True
 
 
 def test_run_segment_falls_back_to_a_plain_event_dump(tmp):
@@ -941,79 +762,40 @@ def test_run_segment_falls_back_to_a_plain_event_dump(tmp):
     assert "USER: hello" in output, output
 
 
-def test_run_segment_applies_the_path_filter(tmp):
-    events = _segment_events()
-
-    hit = _PS._run_segment(_ns(commands=True, path="alpha"), events, [])
-    miss = _PS._run_segment(_ns(commands=True, path="beta"), events, [])
-
+def test_run_segment_applies_the_path_tool_and_range_filters(tmp):
     # `beta` matches the Read, not the Bash command.
-    assert "$ echo alpha" in hit, hit
-    assert "$ echo alpha" not in miss, miss
+    for flags, present, absent in (
+            ({"commands": True, "path": "alpha"}, "$ echo alpha", None),
+            ({"commands": True, "path": "beta"}, None, "$ echo alpha"),
+            ({"tools": True, "tool": "Read"}, "Read(", "Bash("),
+            ({"tools": True, "range": "2-3"}, "L2", "L1")):
+        output = _PS._run_segment(_ns(**flags), _segment_events(), [])
+        assert present is None or present in output, (flags, output)
+        assert absent is None or absent not in output, (flags, output)
 
 
-def test_run_segment_applies_the_tool_filter(tmp):
-    output = _PS._run_segment(_ns(tools=True, tool="Read"), _segment_events(), [])
+def test_run_segment_grep_keeps_whole_matching_blocks(tmp):
+    """--grep is block-level: any matching line keeps its whole block.
 
-    assert "Read(" in output, output
-    assert "Bash(" not in output, output
+    A report's banner is its own block, filtered like any other.
+    """
+    def grep(pattern, detail=None, **flags):
+        events = _segment_events()
+        if detail is not None:
+            events[0]["paired_result"] = {
+                "type": "tool_result", "ts": TS.format(2), "line": 9,
+                "detail": detail, "is_error": False}
+        return _PS._run_segment(_ns(grep=pattern, **flags), events, [])
 
-
-def test_run_segment_applies_the_line_range(tmp):
-    output = _PS._run_segment(_ns(tools=True, range="2-3"), _segment_events(), [])
-
-    assert output.startswith("L2"), output
-    assert "L1" not in output, output
-
-
-def test_run_segment_grep_keeps_only_matching_blocks(tmp):
-    output = _PS._run_segment(_ns(tools=True, grep="alpha"), _segment_events(), [])
-
-    assert "echo alpha" in output, output
+    output = grep("alpha", tools=True)
+    assert "echo alpha" in output and "beta.py" not in output, output
+    output = grep("alpha", "alpha\nsecond line", pairs=True)
+    assert "└─ RESULT" in output and "second line" in output, output
     assert "beta.py" not in output, output
-
-
-def test_run_segment_grep_keeps_a_whole_block_not_just_the_matching_line(tmp):
-    """--grep is block-level: a hit on the call line brings its result lines."""
-    events = _segment_events()
-    events[0]["paired_result"] = {
-        "type": "tool_result", "ts": TS.format(2), "line": 9,
-        "detail": "alpha\nsecond line", "is_error": False}
-
-    output = _PS._run_segment(_ns(pairs=True, grep="alpha"), events, [])
-
-    assert "└─ RESULT" in output, output
-    assert "second line" in output, output
-    assert "beta.py" not in output, output
-
-
-def test_run_segment_grep_drops_a_report_header_that_does_not_match(tmp):
-    """A report's banner is its own block, filtered like any other."""
-    output = _PS._run_segment(_ns(commands=True, grep="alpha"), _segment_events(), [])
-
-    assert "SHELL COMMANDS" not in output, output
-    assert "$ echo alpha" in output, output
-
-
-def test_run_segment_grep_matches_a_block_by_its_result_text(tmp):
-    """A block is kept when any of its lines matches, not only the L-line."""
-    events = _segment_events()
-    events[0]["paired_result"] = {
-        "type": "tool_result", "ts": TS.format(2), "line": 9,
-        "detail": "needle in the output", "is_error": False}
-
-    output = _PS._run_segment(_ns(pairs=True, grep="needle"), events, [])
-
-    assert output.startswith("L1"), output
-    assert "beta.py" not in output, output
-
-
-def test_run_segment_full_implies_verbose(tmp):
-    args = _ns(full=True, timeline=True)
-
-    _PS._run_segment(args, _segment_events(), [])
-
-    assert args.verbose is True
+    output = grep("alpha", commands=True)
+    assert "SHELL COMMANDS" not in output and "$ echo alpha" in output, output
+    output = grep("needle", "needle in the output", pairs=True)
+    assert output.startswith("L1") and "beta.py" not in output, output
 
 
 def test_run_segment_does_not_consume_the_shared_event_list(tmp):
@@ -1030,11 +812,13 @@ def test_run_segment_does_not_consume_the_shared_event_list(tmp):
 
 # --- main() -----------------------------------------------------------------
 
-def test_main_version_prints_and_exits_zero(tmp):
+def test_main_version_and_cheat_sheet_need_no_jsonl(tmp):
     code, out, _err = _run_main(tmp, ["--version"])
-
     assert code == 0, code
     assert out.strip() == f"parse_session.py {_PS.__version__}", out
+    code, out, _err = _run_main(tmp, ["--cheat-sheet"])
+    assert code == 0, code
+    assert "--line-grep" in out, out[:200]
 
 
 def test_main_forces_utf8_on_a_non_utf8_stdout(tmp):
@@ -1056,13 +840,6 @@ def test_main_forces_utf8_on_a_non_utf8_stdout(tmp):
     assert stream.encoding == "utf-8", stream.encoding
     assert raw.getvalue().decode("utf-8").strip() == (
         f"parse_session.py {_PS.__version__}")
-
-
-def test_main_cheat_sheet_needs_no_jsonl(tmp):
-    code, out, _err = _run_main(tmp, ["--cheat-sheet"])
-
-    assert code == 0, code
-    assert "--line-grep" in out, out[:200]
 
 
 def test_main_missing_file_exits_one_with_a_message_on_stderr(tmp):
@@ -1184,43 +961,20 @@ def test_main_chained_segments_print_both_labelled_reports(tmp):
     assert out.index("--commands") < out.index("--stats")
 
 
-def test_main_rejects_two_modes_in_one_chained_segment(tmp):
-    path = _simple_session(tmp)
-
-    code, _out, err = _run_main(
-        tmp, [path, "--stats", "--commands", "--and", "--latency"])
-
-    assert code == 2, code
-    assert "exactly" in err and "ONE mode flag" in err, err
-
-
-def test_main_rejects_an_empty_chain_segment(tmp):
-    path = _simple_session(tmp)
-
-    code, _out, err = _run_main(tmp, [path, "--commands", "--and"])
-
-    assert code == 2, code
-    assert "is empty" in err, err
-
-
-def test_main_rejects_a_jsonl_path_in_a_later_segment(tmp):
-    path = _simple_session(tmp)
-
-    code, _out, err = _run_main(tmp, [path, "--commands", "--and", path, "--stats"])
-
-    assert code == 2, code
-    assert "may appear only in" in err, err
-
-
-def test_main_rejects_line_grep_in_a_later_segment(tmp):
+def test_main_rejects_a_malformed_chain(tmp):
     """--line-grep filters the one load of the chain, so a later segment cannot."""
     path = _simple_session(tmp)
-
-    code, _out, err = _run_main(
-        tmp, [path, "--commands", "--and", "--stats", "--line-grep", "tool_use"])
-
-    assert code == 2, code
-    assert "pre-parse filter" in err, err
+    for argv, needle in (
+            ([path, "--stats", "--commands", "--and", "--latency"], "exactly"),
+            ([path, "--stats", "--commands", "--and", "--latency"], "ONE mode flag"),
+            ([path, "--commands", "--and"], "is empty"),
+            ([path, "--commands", "--and", path, "--stats"], "may appear only in"),
+            ([path, "--commands", "--and", "--stats", "--line-grep", "tool_use"],
+             "pre-parse filter"),
+            (["--stats"], "required: jsonl")):
+        code, _out, err = _run_main(tmp, argv)
+        assert code == 2, (argv, code)
+        assert needle in err, err
 
 
 def test_main_writes_to_the_output_file(tmp):
@@ -1256,13 +1010,6 @@ def test_main_timing_writes_phase_timings_to_stderr(tmp):
     assert "$ echo alpha" in out, out
     assert "TOTAL (instrumented phases)" in err, err
     assert "extract_events" in err, err
-
-
-def test_main_requires_a_jsonl_for_a_mode(tmp):
-    code, _out, err = _run_main(tmp, ["--stats"])
-
-    assert code == 2, code
-    assert "required: jsonl" in err, err
 
 
 # --- find_linegrep helpers --------------------------------------------------
@@ -1315,37 +1062,20 @@ def test_build_from_cache_matches_extract_events(tmp):
     assert all(e["src"] == path for e in cached_ev)
 
 
-def test_build_from_cache_applies_a_literal_line_filter(tmp):
+def test_build_from_cache_applies_a_literal_regex_or_compiled_line_filter(tmp):
+    """A regex or compiled filter selects the same lines as the literal one."""
     path = _simple_session(tmp)
     cached = _PS._cache_parse(path)
 
-    events, _meta = _PS._build_from_cache(cached, path, "tool_use", None)
+    literal, _meta = _PS._build_from_cache(cached, path, "tool_use", None)
 
     # The user prompt's line carries no `tool_use`, so its event is gone.
-    types = [e["type"] for e in events]
-    assert "user_message" not in types, types
-    assert "tool_call" in types, types
-
-
-def test_build_from_cache_accepts_a_regex_line_filter(tmp):
-    path = _simple_session(tmp)
-    cached = _PS._cache_parse(path)
-
-    events, _meta = _PS._build_from_cache(cached, path, "tool_use|no_such", None)
-
-    assert [e["type"] for e in events] == [
-        e["type"] for e in _PS._build_from_cache(cached, path, "tool_use", None)[0]]
-
-
-def test_build_from_cache_accepts_a_precompiled_pattern(tmp):
-    """A compiled filter selects the same lines as its string spelling."""
-    path = _simple_session(tmp)
-    cached = _PS._cache_parse(path)
-
+    types = [e["type"] for e in literal]
+    assert "user_message" not in types and "tool_call" in types, types
+    regex, _meta = _PS._build_from_cache(cached, path, "tool_use|no_such", None)
+    assert [e["type"] for e in regex] == types
     compiled, _meta = _PS._build_from_cache(
         cached, path, re.compile("tool_use", re.IGNORECASE), None)
-    literal, _meta2 = _PS._build_from_cache(cached, path, "tool_use", None)
-
     assert compiled == literal
 
 
@@ -1382,22 +1112,16 @@ def test_scan_linegrep_candidates_counts_admitting_lines(tmp):
     assert counts['"name":"Bash"'] == 1, counts['"name":"Bash"']
 
 
-def test_scan_linegrep_candidates_ignores_blank_lines(tmp):
+def test_scan_linegrep_candidates_ignores_blank_lines_and_unreadable_paths(tmp):
     """`total` is every percentage's denominator: blank lines are not records."""
     path = _write_jsonl(tmp, "gappy.jsonl", [
         _user_rec("u0", None, "hi", 1), "", _user_rec("u1", None, "again", 2)])
 
     total, _counts = _PS._scan_linegrep_candidates([path], None)
-
     assert total == 2, total
-
-
-def test_scan_linegrep_candidates_ignores_an_unreadable_path(tmp):
     total, counts = _PS._scan_linegrep_candidates(
         [os.path.join(tmp, "does-not-exist.jsonl")], None)
-
-    assert total == 0, total
-    assert counts == {}, counts
+    assert (total, counts) == (0, {}), (total, counts)
 
 
 def test_shared_value_substrings_finds_a_cross_value_discriminator(tmp):
@@ -1408,11 +1132,7 @@ def test_shared_value_substrings_finds_a_cross_value_discriminator(tmp):
     # Longest first, so the most selective shared substring is tried first.
     assert shared == sorted(shared, key=lambda s: -len(s))
     assert _PS._shared_value_substrings({"abc", "xyz"}) == []
-
-
-def test_shared_value_substrings_honours_the_share_threshold(tmp):
     values = {"alpha_one", "alpha_two", "beta"}
-
     assert "alpha_" in _PS._shared_value_substrings(values, min_share=2)
     assert _PS._shared_value_substrings(values, min_share=3) == []
 

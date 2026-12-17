@@ -281,51 +281,22 @@ def test_writes_reports_zero_for_a_session_with_no_writes(tmp):
 # --- _tool_call_excerpt -----------------------------------------------------
 
 def test_tool_call_excerpt_picks_the_field_each_tool_carries(tmp):
-    excerpt = _tool_call_excerpt
-
-    assert excerpt(_tool_call("Bash", tool_input={"command": "ls -l"})) == "ls -l"
-    assert excerpt(_tool_call("PowerShell",
-                              tool_input={"command": "gci"})) == "gci"
-    assert excerpt(_tool_call("Read", tool_input={"file_path": "a.py"})) == "a.py"
-    assert excerpt(_tool_call("WebFetch",
-                              tool_input={"url": "https://x/y"})) == "https://x/y"
-    assert excerpt(_tool_call(
-        "Grep", tool_input={"pattern": "p"})) == "p  in (cwd)"
-    assert excerpt(_tool_call(
-        "Glob", tool_input={"pattern": "*.py", "path": "src"})) == "*.py  in src"
-
-
-def test_tool_call_excerpt_names_the_agent_for_a_spawn(tmp):
+    """One report line each: newlines flatten and a long excerpt truncates."""
+    for name, tool_input, limit, want in (
+            ("Bash", {"command": "ls -l"}, 80, "ls -l"),
+            ("PowerShell", {"command": "gci"}, 80, "gci"),
+            ("Read", {"file_path": "a.py"}, 80, "a.py"),
+            ("WebFetch", {"url": "https://x/y"}, 80, "https://x/y"),
+            ("Grep", {"pattern": "p"}, 80, "p  in (cwd)"),
+            ("Glob", {"pattern": "*.py", "path": "src"}, 80, "*.py  in src"),
+            ("Bash", {"command": "x" * 100}, 80, "x" * 80 + "..."),
+            ("Bash", {"command": "a\nb"}, 80, "a b"),
+            ("Read", None, 80, ""),
+            # An unknown tool still renders something identifying.
+            ("SomethingNew", {"k": "v"}, 200, '{"k": "v"}')):
+        out = _tool_call_excerpt(_tool_call(name, tool_input=tool_input), limit=limit)
+        assert out == want, (name, out)
     assert _tool_call_excerpt(_agent(agent_name="reviewer")) == "agent=reviewer"
-
-
-def test_tool_call_excerpt_falls_back_to_the_raw_input(tmp):
-    """An unknown tool still has to render something identifying."""
-    out = _tool_call_excerpt(
-        _tool_call("SomethingNew", tool_input={"k": "v"}), limit=200)
-
-    assert '"k"' in out and '"v"' in out, out
-
-
-def test_tool_call_excerpt_truncates_at_the_limit(tmp):
-    out = _tool_call_excerpt(
-        _tool_call("Bash", tool_input={"command": "x" * 100}), limit=80)
-
-    assert out == "x" * 80 + "...", out
-
-
-def test_tool_call_excerpt_flattens_newlines(tmp):
-    """The excerpt is placed on one report line; an embedded \\n would split it."""
-    out = _tool_call_excerpt(
-        _tool_call("Bash", tool_input={"command": "a\nb"}))
-
-    assert out == "a b", out
-
-
-def test_tool_call_excerpt_survives_a_null_tool_input(tmp):
-    out = _tool_call_excerpt(_tool_call("Read", tool_input=None))
-
-    assert out == "", out
 
 
 # --- compute_agent_tasks ----------------------------------------------------
@@ -445,16 +416,13 @@ def test_agent_tasks_ignores_meta_that_matches_no_launch(tmp):
 
 # --- hook renderers ---------------------------------------------------------
 
-def test_hook_preview_flattens_and_reports_the_dropped_length(tmp):
+def test_hook_preview_flattens_and_reports_the_dropped_length_of_any_body(tmp):
     short = _hook_preview("a\nb", n=200)
     long_out = _hook_preview("y" * 250, n=200)
 
     assert short == "a\\nb", short
     # The count of what was dropped is the point: a bare "..." hides scale.
     assert long_out == "y" * 200 + "... [50 more chars]", long_out
-
-
-def test_hook_preview_survives_a_none_body(tmp):
     assert _hook_preview(None) == ""
 
 
@@ -474,14 +442,16 @@ def test_hook_success_renders_exit_duration_and_stream_sizes(tmp):
     assert "  stderr: e" in out, out
 
 
-def test_hook_success_verbose_emits_the_whole_stdout(tmp):
-    att = {"exitCode": 0, "durationMs": 1, "stdout": "one\ntwo", "stderr": ""}
+def test_hook_success_verbose_emits_the_whole_stdout_or_content(tmp):
+    """The content fallback has its own verbose leg, separate from stdout's."""
+    for field in ("stdout", "content"):
+        att = {"exitCode": 0, "durationMs": 1, field: "one\ntwo"}
 
-    terse = _render_hook_success(att, False)
-    verbose = _render_hook_success(att, True)
+        terse = _render_hook_success(att, False)
+        verbose = _render_hook_success(att, True)
 
-    assert "  stdout: one\\ntwo" in terse, terse
-    assert "  stdout:" in verbose and "    one" in verbose and "    two" in verbose
+        assert f"  {field}: one\\ntwo" in terse, terse
+        assert f"  {field}:" in verbose and "    one" in verbose and "    two" in verbose
 
 
 def test_hook_success_falls_back_to_inline_content(tmp):
@@ -497,17 +467,6 @@ def test_hook_success_falls_back_to_inline_content(tmp):
     assert not any(ln.startswith("  content: ") for ln in with_stdout), with_stdout
 
 
-def test_hook_success_verbose_expands_the_inline_content(tmp):
-    """The content fallback has its own verbose leg, separate from stdout's."""
-    att = {"exitCode": 0, "durationMs": 1, "content": "one\ntwo"}
-
-    terse = _render_hook_success(att, False)
-    verbose = _render_hook_success(att, True)
-
-    assert "  content: one\\ntwo" in terse, terse
-    assert "  content:" in verbose and "    one" in verbose and "    two" in verbose
-
-
 def test_hook_blocking_error_renders_both_payload_shapes(tmp):
     nested = _render_hook_blocking_error(
         {"blockingError": {"blockingError": "denied", "command": "gate.py"}},
@@ -520,7 +479,7 @@ def test_hook_blocking_error_renders_both_payload_shapes(tmp):
     assert "  error: denied" in flat, flat
 
 
-def test_hook_blocking_error_verbose_keeps_the_line_breaks(tmp):
+def test_hook_blocking_error_verbose_keeps_line_breaks_and_empty_is_nothing(tmp):
     att = {"blockingError": {"blockingError": "line1\nline2"}}
 
     terse = _render_hook_blocking_error(att, False)
@@ -528,9 +487,6 @@ def test_hook_blocking_error_verbose_keeps_the_line_breaks(tmp):
 
     assert "  error: line1\\nline2" in terse, terse
     assert "    line1" in verbose and "    line2" in verbose, verbose
-
-
-def test_hook_blocking_error_renders_nothing_when_empty(tmp):
     assert _render_hook_blocking_error({}, False) == []
 
 
@@ -565,15 +521,12 @@ def test_hook_additional_context_verbose_expands_each_segment(tmp):
     assert "  [0] (3B):" in verbose and "    x" in verbose and "    y" in verbose
 
 
-def test_hook_additional_context_handles_a_plain_string(tmp):
+def test_hook_additional_context_handles_a_plain_or_absent_content(tmp):
     terse = _render_hook_additional_context({"content": "hello"}, False)
     verbose = _render_hook_additional_context({"content": "hello"}, True)
 
     assert terse == ["  content=5B", "  hello"], terse
     assert verbose == ["  content=5B", "    hello"], verbose
-
-
-def test_hook_additional_context_ignores_an_absent_content(tmp):
     assert _render_hook_additional_context({}, False) == []
 
 
@@ -605,6 +558,7 @@ def test_hooks_routes_each_attachment_to_its_renderer(tmp):
         _hook("hook_additional_context", "SessionStart", line=2,
               content=["seg"]),
         _hook("unknown_hook_shape", "Stop", line=3),
+        _hook("hook_success", line=4, durationMs=1, toolUseID="tu42"),
     ]
 
     report = _PS.compute_hooks(meta)
@@ -613,6 +567,7 @@ def test_hooks_routes_each_attachment_to_its_renderer(tmp):
     assert _has(report, "segments=1"), report
     # An unrecognised attachment type still gets its header row, no renderer.
     assert _has(report, "unknown_hook_shape"), report
+    assert _has(report, "toolUseID=tu42"), report
 
 
 def test_hooks_verbose_expands_the_bodies(tmp):
@@ -625,13 +580,6 @@ def test_hooks_verbose_expands_the_bodies(tmp):
     assert _has(terse, "stdout: alpha\\nbeta"), terse
     assert _has(verbose, "    alpha"), verbose
     assert len(verbose) > len(terse)
-
-
-def test_hooks_shows_the_tool_use_id_when_present(tmp):
-    report = _PS.compute_hooks(
-        [_hook("hook_success", line=1, durationMs=1, toolUseID="tu42")])
-
-    assert _has(report, "toolUseID=tu42"), report
 
 
 # --- compute_compact --------------------------------------------------------

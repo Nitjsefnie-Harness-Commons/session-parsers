@@ -69,83 +69,39 @@ def _report(tmp, errored_content, errored_command=None, **errored_call):
     return _PS.compute_bg_tasks(events, meta)
 
 
-def test_exit_code_result_with_contents_counts_as_read(tmp):
-    report = _report(tmp, "Exit code 1\n3 failed, 10 passed in 1.0s")
-    assert "read=L4 [" in report, report
+def test_exit_code_result_of_a_shell_call_counts_as_read(tmp):
+    for content in (
+            "Exit code 1\n3 failed, 10 passed in 1.0s",
+            # A bare `Exit code 1` (empty file, no-match grep) still ran against the file.
+            "Exit code 1",
+            # The missing-file clause only drops the task whose output it names,
+            "Exit code 1\n3 failed\ncat: other.txt: No such file or directory",
+            # by its whole id: an id that merely contains it is another file.
+            f"Exit code 1\n3 failed\ncat: {TID}9.txt: No such file or directory"):
+        report = _report(tmp, content)
+        assert "read=L4 [" in report, (content, report)
 
 
-def test_bare_exit_code_result_counts_as_read(tmp):
-    # A bare `Exit code 1` (empty file, no-match grep) still ran against the file.
-    report = _report(tmp, "Exit code 1")
-    assert "read=L4 [" in report, report
-
-
-def test_hook_blocked_result_is_not_a_read(tmp):
-    report = _report(tmp, "PreToolUse:Bash hook error: This command is not allowed")
-    assert "read=L6 [" in report, report
-
-
-def test_tool_use_error_block_is_not_a_read(tmp):
-    report = _report(tmp, (
-        "<tool_use_error>Blocked: sleep 45 followed by: cat <OUT> "
-        "(Exit code 1 from a prior run)</tool_use_error>"))
-    assert "read=L6 [" in report, report
-
-
-def test_user_rejection_is_not_a_read(tmp):
-    report = _report(tmp, (
-        "The user doesn't want to proceed with this tool use. The tool use "
-        "was rejected."))
-    assert "read=L6 [" in report, report
-
-
-def test_missing_output_file_is_not_a_read(tmp):
-    report = _report(
-        tmp, "Exit code 1\n02:17:01\ncat: <OUT>: No such file or directory")
-    assert "read=L6 [" in report, report
-
-
-def test_missing_output_named_by_basename_is_not_a_read(tmp):
-    report = _report(
-        tmp, f"Exit code 1\ntail: cannot open '{TID}.output' for reading: "
-             "No such file or directory")
-    assert "read=L6 [" in report, report
-
-
-def test_unrelated_missing_file_does_not_hide_a_read(tmp):
-    # The missing-file clause only drops the task whose output it names.
-    report = _report(
-        tmp, "Exit code 1\n3 failed\ncat: other.txt: No such file or directory")
-    assert "read=L4 [" in report, report
-
-
-def test_errored_read_of_the_output_file_is_not_a_read(tmp):
-    # Only a shell call's `Exit code N` result ran.
+def test_errored_result_that_never_read_the_output_is_not_a_read(tmp):
     out = os.path.join(tmp, f"{TID}.output")
-    report = _report(tmp, "Exit code 1\n3 failed, 10 passed in 1.0s",
-                     name="Read", tool_input={"file_path": out})
-    assert "read=L6 [" in report, report
-
-
-def test_errored_task_output_is_not_a_read(tmp):
-    report = _report(tmp, "Exit code 1\n3 failed, 10 passed in 1.0s",
-                     name="TaskOutput", tool_input={"task_id": TID})
-    assert "read=L6 [" in report, report
-
-
-def test_missing_file_phrase_must_name_the_task_by_whole_id(tmp):
-    # An id that merely contains this task's id is another file.
-    report = _report(
-        tmp, f"Exit code 1\n3 failed\ncat: {TID}9.txt: No such file or directory")
-    assert "read=L4 [" in report, report
-
-
-def test_powershell_missing_output_file_is_not_a_read(tmp):
-    report = _report(
-        tmp, "Exit code 1\nGet-Content: Cannot find path '<OUT>' because it "
-             "does not exist.",
-        f'$t="{tmp}"; Get-Content "$t\\{TID}.output"', name="PowerShell")
-    assert "read=L6 [" in report, report
+    contents = "Exit code 1\n3 failed, 10 passed in 1.0s"
+    for content, command, call in (
+            ("PreToolUse:Bash hook error: This command is not allowed", None, {}),
+            ("<tool_use_error>Blocked: sleep 45 followed by: cat <OUT> "
+             "(Exit code 1 from a prior run)</tool_use_error>", None, {}),
+            ("The user doesn't want to proceed with this tool use. The tool use "
+             "was rejected.", None, {}),
+            ("Exit code 1\n02:17:01\ncat: <OUT>: No such file or directory", None, {}),
+            (f"Exit code 1\ntail: cannot open '{TID}.output' for reading: "
+             "No such file or directory", None, {}),
+            ("Exit code 1\nGet-Content: Cannot find path '<OUT>' because it "
+             "does not exist.", f'$t="{tmp}"; Get-Content "$t\\{TID}.output"',
+             {"name": "PowerShell"}),
+            # Only a shell call's `Exit code N` result ran.
+            (contents, None, {"name": "Read", "tool_input": {"file_path": out}}),
+            (contents, None, {"name": "TaskOutput", "tool_input": {"task_id": TID}})):
+        report = _report(tmp, content, command, **call)
+        assert "read=L6 [" in report, (content, report)
 
 
 def main():

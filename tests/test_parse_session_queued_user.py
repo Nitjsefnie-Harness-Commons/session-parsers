@@ -162,22 +162,15 @@ def test_a_non_dict_origin_is_skipped(tmp):
         assert "still shown" in out, (mode, out)
 
 
-def test_range_applies_to_the_queued_rows(tmp):
+def test_range_and_grep_apply_to_the_queued_rows(tmp):
     path = _mixed_fixture(tmp)
     out = _run(tmp, [path, "--user", "--range", "1-2"])
     assert "actually stop" not in out and "start the task" in out, out
-    out = _run(tmp, [path, "--user", "--range", "3-3"])
-    assert out.splitlines() == [
-        "L3    [2026-11-05 02:00:05] USER: actually stop after the current step",
-    ], out
-
-
-def test_grep_filters_the_queued_rows(tmp):
-    path = _mixed_fixture(tmp)
-    out = _run(tmp, [path, "--user", "--grep", "stop after"])
-    assert out.splitlines() == [
-        "L3    [2026-11-05 02:00:05] USER: actually stop after the current step",
-    ], out
+    for flags in (["--range", "3-3"], ["--grep", "stop after"]):
+        out = _run(tmp, [path, "--user"] + flags)
+        assert out.splitlines() == [
+            "L3    [2026-11-05 02:00:05] USER: actually stop after the current step",
+        ], out
 
 
 def test_stats_user_msgs_ignores_the_queued_message(tmp):
