@@ -1,23 +1,19 @@
-# Every dependency in this repo is pinned to an exact version, deliberately:
-# a tool or library release must never turn CI red on an unchanged commit.
-# The cost of that choice is that pins go stale silently, and a stale pin is
-# how a fixed CVE stays exploitable. Dependabot pays that cost back — it is
-# the counterpart to audit.yml, which detects the problem but cannot fix it.
+# Dependabot bumps the pins it manages here (the two ecosystems below);
+# not every dependency CI uses is pinned (see the workflows). Pins keep a
+# tool release from turning CI red on an unchanged commit, but go stale
+# silently, and a stale pin is how a fixed CVE stays exploitable.
+# Dependabot is the counterpart to audit.yml, which detects that but
+# cannot fix it.
 #
-# Note the interaction with the repo's CI policy: PRs are not built until an
-# approving review lands (see tests.yml), so a Dependabot PR sits unbuilt
-# until a human looks at it. That is the existing policy working as intended,
-# not an extra cost of enabling this — an unreviewed bump is exactly the kind
-# of change that should not get a runner.
+# Dependabot PRs get the same `pull_request` checks as any other PR.
 #
 # There is no npm entry: this repo has no JavaScript at all.
 
 version: 2
 updates:
-  # requirements-dev.txt (lint/type toolchain), requirements-test.txt
-  # (coverage) and requirements-pip-audit.txt (the pip-audit audit.yml
-  # installs). There is no runtime entry: the distributed package is
-  # stdlib-only on purpose, so these tool pins are the entire pip surface.
+  # requirements-{dev,test,build,zizmor,pip-audit}.txt: lint/types, coverage,
+  # the wheel build, zizmor, audit; the hashed ones are rewritten with their
+  # hashes. No runtime entry: the package is stdlib-only on purpose.
   - package-ecosystem: pip
     directory: "/"
     schedule:
@@ -27,9 +23,8 @@ updates:
       timezone: Etc/UTC
     open-pull-requests-limit: 5
     commit-message:
-      prefix: "deps"
-    labels:
-      - dependencies
+      prefix: build
+      include: scope
 
   # The workflows pin every action to a commit SHA with the version in a
   # trailing comment. A SHA pin does not move at all — which is the point,
@@ -46,5 +41,16 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: "ci"
-    labels:
-      - dependencies
+      include: scope
+    # codeql.yml's init and analyze steps must sit on the same release or
+    # `analyze` fails, so one group keeps their bumps in one pull request.
+    # A group applies to one update kind, so there is one group for each.
+    groups:
+      codeql-action:
+        applies-to: version-updates
+        patterns:
+          - "github/codeql-action/*"
+      codeql-action-security:
+        applies-to: security-updates
+        patterns:
+          - "github/codeql-action/*"
