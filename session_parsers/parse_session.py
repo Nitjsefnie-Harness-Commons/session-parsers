@@ -717,19 +717,24 @@ def _process_record_objs(objs, line_num, events, meta_events,
             if usage:
                 usage = _flatten_usage(usage)
                 req_id = obj.get("requestId", "")
-                if req_id and req_id in seen_request_events:
-                    existing = seen_request_events[req_id]["usage"]
-                    seen_request_events[req_id]["usage"] = _merge_usage_max(existing, usage)
+                msg_id = msg.get("id")
+                # requestId, else the namespaced message id, else no merge.
+                key = req_id or (f"msg:{msg_id}" if msg_id and isinstance(msg_id, str) else "")
+                uuid = obj.get("uuid", "")
+                if key in seen_request_events:
+                    ev = seen_request_events[key]
+                    ev["usage"] = _merge_usage_max(ev["usage"], usage)
+                    ev.setdefault("alias_uuids", []).append(uuid)
                 else:
                     ev = {
                         "line": line_num, "type": "assistant_usage", "ts": ts,
                         "model": msg.get("model") or "(unknown)",
                         "requestId": req_id,
-                        "uuid": obj.get("uuid", ""),
+                        "uuid": uuid,
                         "usage": usage,
                     }
-                    if req_id:
-                        seen_request_events[req_id] = ev
+                    if key:
+                        seen_request_events[key] = ev
                     meta_events.append(ev)
             events.extend(_parse_assistant_content(
                 content, line_num, ts, msg.get("model") or "(unknown)"))
@@ -2808,8 +2813,10 @@ def compute_turns(events: list[dict], meta_events: list[dict]) -> str:
     # Build a uuid -> assistant_usage index
     usage_by_uuid: dict[str, dict] = {}
     for m in meta_events:
-        if m["type"] == "assistant_usage" and m.get("uuid"):
-            usage_by_uuid[m["uuid"]] = m
+        if m["type"] == "assistant_usage":
+            for u in (m.get("uuid"), *m.get("alias_uuids", ())):
+                if u:
+                    usage_by_uuid[u] = m
 
     # Build a lookup from uuid -> raw assistant record (for requestId / usage).
     # We can use assistant_usage's uuid (same as record uuid).
@@ -4826,11 +4833,12 @@ def _gather_jsonl(jsonl_path: str) -> list[str]:
     (sorted), mirroring main's resolution so find_linegrep sees the same corpus."""
     p = Path(jsonl_path)
     if p.is_dir():
-        files: list[str] = []
-        for dp, _, fns in os.walk(jsonl_path, followlinks=True):
-            files += [os.path.join(dp, fn) for fn in fns if fn.endswith(JSONL_SUFFIXES)]
-        files.sort()
-        return files
+        # Symlinked directories are followed so callers can stage a corpus by
+        # symlinking source dirs into one folder.
+        return sorted(
+            os.path.join(jsonl_path, str(f.relative_to(p)))
+            for f in p.rglob("*", recurse_symlinks=True)
+            if f.name.endswith(JSONL_SUFFIXES) and not f.is_dir())
     return [jsonl_path]
 
 
@@ -5352,16 +5360,8 @@ def main():
             return
 
         if jsonl_path_obj.is_dir():
-            # os.walk with followlinks=True so callers can stage a corpus by
-            # symlinking source dirs into one folder. Path.rglob() does not
-            # traverse directory symlinks before Python 3.13.
             t0 = time.perf_counter()
-            files: list[str] = []
-            for dp, _, fns in os.walk(jsonl_path, followlinks=True):
-                for fn in fns:
-                    if fn.endswith(JSONL_SUFFIXES):
-                        files.append(os.path.join(dp, fn))
-            files.sort()
+            files = _gather_jsonl(jsonl_path)
             _tick(f"walk ({len(files)} files)", t0)
             if not files:
                 print(f"No *.jsonl files under {jsonl_path}", file=sys.stderr)

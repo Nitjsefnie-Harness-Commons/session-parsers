@@ -37,8 +37,10 @@ def _user_rec(text, uuid="u1", second=1):
 
 
 def _assistant_rec(blocks, uuid="a1", second=2, model="claude-x",
-                   usage=None, request_id="req1"):
+                   usage=None, request_id="req1", msg_id=None):
     msg = {"role": "assistant", "model": model, "content": blocks}
+    if msg_id is not None:
+        msg["id"] = msg_id
     if usage is not None:
         msg["usage"] = usage
     return {"type": "assistant", "uuid": uuid, "timestamp": TS.format(second),
@@ -439,13 +441,16 @@ def test_merge_usage_keeps_the_larger_counter_in_each_direction(tmp):
     assert a["output_tokens"] == 5, "inputs must not be mutated"
 
 
-def test_merge_usage_fills_a_counter_missing_from_the_first_record(tmp):
+def test_merge_usage_fills_a_missing_counter_and_refuses_null_and_bool(tmp):
     merged = _PS._merge_usage_max({"input_tokens": 7},
                                   {"output_tokens": 9, "input_tokens": None})
 
     assert merged["output_tokens"] == 9
     # An explicit null must not overwrite a real count with None.
     assert merged["input_tokens"] == 7
+    # isinstance(True, int) is True: a JSON `true` must not replace a count.
+    assert _PS._merge_usage_max({"output_tokens": 5},
+                                {"output_tokens": True})["output_tokens"] == 5
 
 
 def test_merge_usage_merges_nested_cache_creation_key_by_key(tmp):
@@ -468,8 +473,6 @@ def test_merge_usage_adopts_a_nested_dict_the_first_record_lacks(tmp):
                                   {"server_tool_use": {"web_search_requests": 4}})
 
     assert merged["server_tool_use"] == {"web_search_requests": 4}
-    merged["server_tool_use"]["web_search_requests"] = 99
-    assert merged["server_tool_use"]["web_search_requests"] == 99
 
 
 def test_merge_usage_keeps_unknown_keys_and_copies_new_ones(tmp):
@@ -480,13 +483,6 @@ def test_merge_usage_keeps_unknown_keys_and_copies_new_ones(tmp):
     # Forward-compat: an unrecognised key is preserved from `a`.
     assert merged["service_tier"] == "standard"
     assert merged["future_field"] == [1, 2]
-
-
-def test_merge_usage_refuses_a_bool_in_a_token_counter(tmp):
-    merged = _PS._merge_usage_max({"output_tokens": 5}, {"output_tokens": True})
-
-    # isinstance(True, int) is True: a JSON `true` must not replace a count.
-    assert merged["output_tokens"] == 5
 
 
 def test_flatten_usage_sums_the_iterations_array(tmp):
@@ -777,39 +773,42 @@ def test_extract_events_handles_an_empty_file_and_empty_lines(tmp):
     assert events[0]["line"] == 3
 
 
-def test_extract_events_merges_usage_across_records_of_one_request(tmp):
-    path = _write(tmp, "stream.jsonl", [
-        _assistant_rec([{"type": "text", "text": "part"}], uuid="a1", second=1,
-                       request_id="req1",
-                       usage={"input_tokens": 500, "output_tokens": 2,
-                              "cache_read_input_tokens": 40}),
-        _assistant_rec([{"type": "text", "text": "rest"}], uuid="a2", second=2,
-                       request_id="req1",
-                       usage={"input_tokens": 500, "output_tokens": 137,
-                              "cache_read_input_tokens": 40}),
-    ])
-
-    _events, meta = _PS.extract_events(path)
-
-    usage_events = [m for m in meta if m["type"] == "assistant_usage"]
-    # One API call split across two records is ONE turn with the later output.
-    assert len(usage_events) == 1, usage_events
-    assert usage_events[0]["usage"]["output_tokens"] == 137
-    assert usage_events[0]["usage"]["input_tokens"] == 500
-
-
-def test_extract_events_keeps_records_that_carry_no_request_id(tmp):
-    path = _write(tmp, "legacy.jsonl", [
-        _assistant_rec([], uuid="a1", second=1, request_id="",
+def test_extract_events_merges_a_reply_by_request_id_else_message_id(tmp):
+    path = _write(tmp, "noreqid.jsonl", [
+        _assistant_rec([], uuid="r1", second=0, request_id="req1", msg_id="m1",
+                       usage={"input_tokens": 500, "output_tokens": 2}),
+        _assistant_rec([], uuid="r2", second=0, request_id="req1", msg_id="m2",
+                       usage={"input_tokens": 500, "output_tokens": 137}),
+        _assistant_rec([], uuid="a1", second=1, request_id="", msg_id="msg_A",
+                       usage={"input_tokens": 1000, "output_tokens": 50}),
+        _assistant_rec([], uuid="a2", second=2, request_id="", msg_id="msg_A",
+                       usage={"input_tokens": 1000, "output_tokens": 80}),
+        {"type": "system", "subtype": "turn_duration", "uuid": "d1",
+         "parentUuid": "a2", "timestamp": TS.format(3), "durationMs": 1500},
+        _assistant_rec([], uuid="a3", second=4, request_id="", msg_id="msg_B",
+                       usage={"output_tokens": 10}),
+        _assistant_rec([], uuid="a4", second=5, request_id="msg_A",
+                       usage={"output_tokens": 7}),
+        _assistant_rec([], uuid="a5", second=6, request_id="", msg_id="",
                        usage={"output_tokens": 1}),
-        _assistant_rec([], uuid="a2", second=2, request_id="",
+        _assistant_rec([], uuid="a6", second=7, request_id="",
                        usage={"output_tokens": 2}),
     ])
 
     _events, meta = _PS.extract_events(path)
 
-    # Without a requestId there is nothing to merge on, so both stand.
-    assert [m["usage"]["output_tokens"] for m in meta] == [1, 2]
+    usage = [m for m in meta if m["type"] == "assistant_usage"]
+    # One requestId is one request whatever its message ids. msg_A's lines are
+    # one request that keeps the first line's number, timestamp and (empty)
+    # requestId; a requestId equal to a bare message id does not join it; with
+    # neither id each line stands alone.
+    assert [(m["line"], m["usage"]["output_tokens"]) for m in usage] == \
+        [(1, 137), (3, 80), (6, 10), (7, 7), (8, 1), (9, 2)]
+    assert usage[1]["ts"] == TS.format(1) and usage[1]["requestId"] == ""
+    # --turns finds the merged usage through the LATER line's uuid.
+    row = next(ln for ln in _PS.compute_turns([], meta).splitlines()
+               if ln.startswith("  2026-"))
+    assert row.split()[-2:] == ["1,000", "80"], row
 
 
 def test_extract_events_line_filter_skips_lines_before_parsing(tmp):

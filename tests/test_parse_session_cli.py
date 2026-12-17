@@ -868,14 +868,6 @@ def test_main_stats_mode_reports_the_event_counts(tmp):
     assert "Results:    1 (0 errors)" in out, out
 
 
-def test_main_commands_mode_prints_the_command(tmp):
-    path = _simple_session(tmp)
-
-    _code, out, _err = _run_main(tmp, [path, "--commands"])
-
-    assert "$ echo alpha" in out, out
-
-
 def test_main_branches_mode_reads_the_raw_records(tmp):
     """--branches re-reads the source file rather than the event stream."""
     path = _forked_session(tmp)
@@ -931,10 +923,16 @@ def test_main_find_linegrep_replaces_the_mode_run(tmp):
     assert "SHELL COMMANDS" not in out, out
 
 
-def test_main_accepts_a_directory_and_walks_it(tmp):
+def test_main_walks_a_directory_and_follows_a_symlinked_subdirectory(tmp):
     folder = os.path.join(tmp, "corpus")
-    os.makedirs(folder, exist_ok=True)
-    _simple_session(folder, "one.jsonl")
+    staged = os.path.join(tmp, "staged")
+    os.makedirs(folder)
+    os.makedirs(staged)
+    _simple_session(staged, "linked.jsonl")
+    try:
+        os.symlink(staged, os.path.join(folder, "link"), target_is_directory=True)
+    except OSError:
+        _util.skip("this platform cannot create directory symlinks")
 
     _code, out, err = _run_main(tmp, [folder, "--commands"])
 
