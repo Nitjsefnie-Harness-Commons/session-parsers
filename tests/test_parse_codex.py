@@ -473,7 +473,10 @@ def test_file_change_items_report_as_patches():
                  "changes": {"/workspace/toy/early.txt": {"type": "add"}}}}},
         ])
         evs = _events(path)
-        assert [e["ok"] for e in evs if e["kind"] == "patch"] == [True, False]
+        patches = [e for e in evs if e["kind"] == "patch"]
+        assert [e["ok"] for e in patches] == [True, False]
+        assert [(e["call_id"], e["turn_id"]) for e in patches] == [
+            ("exec-1", "t1"), ("exec-2", "t1")]
         outs = {}
         for name in ("files", "writes", "edits"):
             lines = []
@@ -492,6 +495,36 @@ def test_file_change_items_report_as_patches():
     assert "UPDATE  /workspace/toy/bad.txt  (+1/-1)  [PATCH FAILED]" in outs["edits"], \
         outs["edits"]
     assert "3 file edits/deletes" in outs["edits"], outs["edits"]
+    return 0
+
+
+def test_file_change_items_tolerate_missing_or_malformed_changes():
+    """A FileChange item without a usable `changes` dict has no paths, no crash."""
+    args = _PC.argparse.Namespace(with_source=False, full=False)
+    no_changes = _file_change_line(
+        "2026-08-05T10:00:01.000Z", "exec-1", "completed", None)
+    del no_changes["payload"]["item"]["changes"]
+    with tempfile.TemporaryDirectory() as tmp:
+        path = _write(tmp, "rollout-fc-bad.jsonl", [
+            no_changes,
+            _file_change_line("2026-08-05T10:00:02.000Z", "exec-2", "completed",
+                              ["not", "a", "dict"]),
+            _file_change_line("2026-08-05T10:00:03.000Z", "exec-3", "completed",
+                              {"/workspace/toy/odd.txt": "not-a-dict"}),
+        ])
+        evs = _events(path)
+        patches = [e for e in evs if e["kind"] == "patch"]
+        assert [e["call_id"] for e in patches] == ["exec-1", "exec-2", "exec-3"]
+        assert [e["paths"] for e in patches] == [
+            [], [], ["/workspace/toy/odd.txt"]]
+        lines = []
+        _PC.mode_files(evs, args, lines.append)
+        edits = []
+        _PC.mode_edits(evs, args, edits.append)
+    # A non-dict change value is counted as kind "?" and is not an edit.
+    assert "/workspace/toy/odd.txt" in "\n".join(lines), lines
+    assert "?" in "\n".join(lines), lines
+    assert "0 file edits/deletes" in "\n".join(edits), edits
     return 0
 
 
@@ -537,6 +570,7 @@ def main():
                test_timestamps_normalize_to_utc,
                test_forks_mode_reports_shared_ids_and_inherited_baselines,
                test_file_change_items_report_as_patches,
+               test_file_change_items_tolerate_missing_or_malformed_changes,
                test_patch_apply_end_still_reports_as_a_patch):
         rc = fn()
         if rc:

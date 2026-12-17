@@ -464,12 +464,50 @@ def test_agent_tasks_reports_a_result_delivered_in_the_notification(tmp):
                    paired_result={"detail": "agentId: ag5 output_file: o.md"})
     notif = _queue_op(
         _NOTIF.format(tu="tuF", task="ag5", status="completed", summary="ok")
-        + "<result>final answer</result>", line=6)
+        + "<result>\n  final answer \n</result>", line=6)
 
     report = _PS.compute_agent_tasks([spawn], [notif])
 
+    # Real notifications wrap the text in whitespace: N counts the stripped text.
     assert _has(report, "result delivered in notification (12 chars)"), report
     assert not _has(report, "never read"), report
+
+
+def test_agent_tasks_flags_a_notification_with_an_empty_result(tmp):
+    """An empty or whitespace-only <result> delivered nothing."""
+    for body in ("", " \n\t "):
+        spawn = _agent(line=1, agent_bg=True, tool_use_id="tuI",
+                       paired_result={"detail": "agentId: ag3 output_file: o.md"})
+        notif = _queue_op(
+            _NOTIF.format(tu="tuI", task="ag3", status="completed", summary="ok")
+            + f"<result>{body}</result>", line=6)
+
+        report = _PS.compute_agent_tasks([spawn], [notif])
+
+        assert _has(report, "(output file never read)"), report
+        assert not _has(report, "delivered in notification"), report
+
+
+def test_agent_tasks_reports_a_foreground_result_as_delivered(tmp):
+    """A foreground agent's synchronous tool_result carries its result."""
+    spawn = _agent(line=1, agent_bg=False,
+                   paired_result={"detail": "\n final answer \n", "ts": _ts(3),
+                                  "line": 2})
+
+    report = _PS.compute_agent_tasks([spawn], [])
+
+    assert _has(report, "result delivered in tool result (12 chars)"), report
+    assert not _has(report, "never read"), report
+
+
+def test_agent_tasks_flags_a_foreground_agent_with_an_empty_result(tmp):
+    spawn = _agent(line=1, agent_bg=False,
+                   paired_result={"detail": " \n", "ts": _ts(3), "line": 2})
+
+    report = _PS.compute_agent_tasks([spawn], [])
+
+    assert _has(report, "(output file never read)"), report
+    assert not _has(report, "delivered in tool result"), report
 
 
 def test_agent_tasks_still_flags_a_notification_without_a_result(tmp):

@@ -455,20 +455,20 @@ def classify(rtype, payload):
                 "changes": changes,
                 "paths": sorted(changes.keys()),
             }
-        item = payload.get("item")
-        if (ptype == "item_completed" and isinstance(item, dict)
-                and item.get("type") == "FileChange"):
-            # Code mode records patches as items rather than patch_apply_end.
-            changes = item.get("changes")
-            changes = changes if isinstance(changes, dict) else {}
-            return "patch", {
-                "call_id": item.get("id"),
-                "turn_id": payload.get("turn_id"),
-                "ok": item.get("status") == "completed",
-                "stderr": item.get("stderr") or "",
-                "changes": changes,
-                "paths": sorted(changes.keys()),
-            }
+        if ptype == "item_completed":
+            item = payload.get("item")
+            if isinstance(item, dict) and item.get("type") == "FileChange":
+                # Code mode records patches as items, not patch_apply_end.
+                changes = item.get("changes")
+                changes = changes if isinstance(changes, dict) else {}
+                return "patch", {
+                    "call_id": item.get("id"),
+                    "turn_id": payload.get("turn_id"),
+                    "ok": item.get("status") == "completed",
+                    "stderr": item.get("stderr") or "",
+                    "changes": changes,
+                    "paths": sorted(changes.keys()),
+                }
         if ptype == "sub_agent_activity":
             return "subagent", {
                 "agent_path": payload.get("agent_path"),

@@ -2309,7 +2309,10 @@ _TASK_OUTPUT_RE = re.compile(
     r"Output is being written to:\s*(\S+?\.output)\b"
 )
 _EXIT_CODE_RE = re.compile(r"Exit code \d+")
-_MISSING_FILE_RE = re.compile(r"No such file or directory|cannot open|cannot access", re.IGNORECASE)
+# Matched against a casefolded line: the POSIX tools' wordings, then PowerShell's.
+_MISSING_FILE_RE = re.compile(
+    r"no such file or directory|cannot open|cannot access"
+    r"|cannot find path .* because it does not exist")
 _NOTIF_TASK_ID_RE = re.compile(r"<task-id>([^<]+)</task-id>")
 _NOTIF_TOOL_USE_RE = re.compile(r"<tool-use-id>([^<]+)</tool-use-id>")
 _NOTIF_STATUS_RE = re.compile(r"<status>([^<]+)</status>")
@@ -2323,8 +2326,9 @@ _AGENT_OUTPUT_RE = re.compile(r"output_file:\s*(\S+)")
 def _output_reported_missing(detail: str, task_id: str, output_path: str) -> bool:
     """True when a result line says the task's output file could not be opened."""
     basename = output_path.rsplit("/", 1)[-1]
+    id_re = re.compile(rf"(?<![\w-]){re.escape(task_id.casefold())}(?![\w-])")
     for line in detail.casefold().splitlines():
-        if _MISSING_FILE_RE.search(line) and (basename in line or task_id.casefold() in line):
+        if _MISSING_FILE_RE.search(line) and (basename in line or id_re.search(line)):
             return True
     return False
 
@@ -2510,7 +2514,8 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
     for e in events:
         if e["type"] != "tool_call":
             continue
-        # Skip if the tool call errored (e.g. blocked by hook), except a shell call the harness words `Exit code N`: it ran and returned its output.
+        # Skip an errored call (e.g. blocked by a hook), except a shell call
+        # the harness words `Exit code N`: it ran and returned its output.
         result = e.get("paired_result") or {}
         tool = e.get("tool_name")
         errored = bool(result.get("is_error"))
@@ -2966,6 +2971,7 @@ def compute_agent_tasks(events: list[dict], meta_events: list[dict]) -> str:
             "read_result_len": None,
             "result_len": len(detail),
             "notif_result_len": None,
+            "fg_result_len": None,
         }
         # Foreground agents complete via the synchronous tool_result itself —
         # use that timestamp as the completion signal.
@@ -2974,6 +2980,8 @@ def compute_agent_tasks(events: list[dict], meta_events: list[dict]) -> str:
             entry["notify_line"] = result.get("line")
             entry["status"] = "completed"
             entry["summary"] = f"(FG result, {len(detail)} chars)"
+            if detail.strip():
+                entry["fg_result_len"] = len(detail.strip())
         agents[e.get("tool_use_id") or f"anon-L{e['line']}"] = entry
         if agent_id:
             agent_id_to_tool_use[agent_id] = e.get("tool_use_id") or ""
@@ -3009,7 +3017,7 @@ def compute_agent_tasks(events: list[dict], meta_events: list[dict]) -> str:
         if m_summary:
             entry["summary"] = m_summary.group(1).strip()
         m_result = _NOTIF_RESULT_RE.search(content)
-        if m_result:
+        if m_result and m_result.group(1).strip():
             entry["notif_result_len"] = len(m_result.group(1).strip())
 
     # Output file reads
@@ -3067,6 +3075,10 @@ def compute_agent_tasks(events: list[dict], meta_events: list[dict]) -> str:
             lines.append(
                 "    result delivered in notification "
                 f"({entry['notif_result_len']} chars)"
+            )
+        elif entry["fg_result_len"] is not None:
+            lines.append(
+                f"    result delivered in tool result ({entry['fg_result_len']} chars)"
             )
         else:
             lines.append("    (output file never read)")

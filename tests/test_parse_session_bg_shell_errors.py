@@ -26,11 +26,11 @@ def _ts(n):
     return f"2026-09-30T10:00:{n:02d}Z"
 
 
-def _tool_use(n, tuid, command, **extra):
+def _tool_use(n, tuid, command, name="Bash", tool_input=None, **extra):
     return {"type": "assistant", "timestamp": _ts(n), "message": {
         "role": "assistant", "content": [
-            {"type": "tool_use", "id": tuid, "name": "Bash",
-             "input": {"command": command, **extra}}]}}
+            {"type": "tool_use", "id": tuid, "name": name,
+             "input": tool_input or {"command": command, **extra}}]}}
 
 
 def _tool_result(n, tuid, content, is_error=False):
@@ -40,8 +40,11 @@ def _tool_result(n, tuid, content, is_error=False):
              "is_error": is_error}]}}
 
 
-def _records(tmp, errored_content, errored_command=None):
-    """Lines 1-3: launch + notification; 4/5: errored call; 6/7: clean read."""
+def _records(tmp, errored_content, errored_command=None, **errored_call):
+    """Lines 1-3: launch + notification; 4/5: errored call; 6/7: clean read.
+
+    `errored_call` (name=, tool_input=) swaps the errored call's tool.
+    """
     out = os.path.join(tmp, f"{TID}.output")
     with open(out, "w", encoding="utf-8") as f:
         f.write("3 failed, 10 passed in 1.0s\n")
@@ -59,17 +62,17 @@ def _records(tmp, errored_content, errored_command=None):
             f"written to: {out}. You will be notified when it completes.")),
         {"type": "queue-operation", "operation": "enqueue", "timestamp": _ts(2),
          "content": notification},
-        _tool_use(3, "tu2", errored_command),
+        _tool_use(3, "tu2", errored_command, **errored_call),
         _tool_result(4, "tu2", errored_content.replace("<OUT>", out), is_error=True),
         _tool_use(5, "tu3", f"tail -1 {out}"),
         _tool_result(6, "tu3", "3 failed, 10 passed in 1.0s"),
     ]
 
 
-def _report(tmp, errored_content, errored_command=None):
+def _report(tmp, errored_content, errored_command=None, **errored_call):
     path = os.path.join(tmp, "session.jsonl")
     with open(path, "w", encoding="utf-8") as f:
-        for r in _records(tmp, errored_content, errored_command):
+        for r in _records(tmp, errored_content, errored_command, **errored_call):
             f.write(json.dumps(r) + "\n")
     events, meta = _PS.extract_events(path)
     _PS.annotate_parallel(events)
@@ -126,6 +129,36 @@ def test_unrelated_missing_file_does_not_hide_a_read(tmp):
     report = _report(
         tmp, "Exit code 1\n3 failed\ncat: other.txt: No such file or directory")
     assert "read=L4 [" in report, report
+
+
+def test_errored_read_of_the_output_file_is_not_a_read(tmp):
+    # Only a shell call's `Exit code N` result ran and returned output; an
+    # errored Read whose message happens to start that way did not.
+    out = os.path.join(tmp, f"{TID}.output")
+    report = _report(tmp, "Exit code 1\n3 failed, 10 passed in 1.0s",
+                     name="Read", tool_input={"file_path": out})
+    assert "read=L6 [" in report, report
+
+
+def test_errored_task_output_is_not_a_read(tmp):
+    report = _report(tmp, "Exit code 1\n3 failed, 10 passed in 1.0s",
+                     name="TaskOutput", tool_input={"task_id": TID})
+    assert "read=L6 [" in report, report
+
+
+def test_missing_file_phrase_must_name_the_task_by_whole_id(tmp):
+    # An id that merely contains this task's id is another file.
+    report = _report(
+        tmp, f"Exit code 1\n3 failed\ncat: {TID}9.txt: No such file or directory")
+    assert "read=L4 [" in report, report
+
+
+def test_powershell_missing_output_file_is_not_a_read(tmp):
+    report = _report(
+        tmp, "Exit code 1\nGet-Content: Cannot find path '<OUT>' because it "
+             "does not exist.",
+        f'$t="{tmp}"; Get-Content "$t\\{TID}.output"', name="PowerShell")
+    assert "read=L6 [" in report, report
 
 
 def main():
