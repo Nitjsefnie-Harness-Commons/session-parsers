@@ -40,9 +40,7 @@ jobs:
           cache-dependency-path: requirements-dev.txt
 
       - name: Install linters
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements-dev.txt
+        run: pip install --require-hashes -r requirements-dev.txt
 
       - name: pycodestyle
         run: git ls-files '*.py' | xargs pycodestyle
@@ -65,9 +63,7 @@ jobs:
           cache-dependency-path: requirements-dev.txt
 
       - name: Install linters
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements-dev.txt
+        run: pip install --require-hashes -r requirements-dev.txt
 
       - name: pylint
         run: git ls-files '*.py' | xargs pylint --rcfile=.pylintrc
