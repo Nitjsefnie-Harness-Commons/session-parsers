@@ -74,6 +74,10 @@ jobs:
           # This job DOES push (the tag), so it keeps the token.
           persist-credentials: true
 
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+
       - name: Read and validate the version
         id: version
         # Read from the installed attribute rather than grepped out of the
@@ -90,32 +94,40 @@ jobs:
           echo "Version is $version"
 
       - name: Refuse to re-tag an existing version
+        id: free
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
           REPO: ${{ github.repository }}
-        # An existing tag means either a mistaken edit or a rerun after a
-        # partial failure. Both want a human, and both are silent if this
-        # step is a no-op instead of an error.
+        # On a push an existing tag is the normal case: this version shipped
+        # and the push did not bump it. On a dispatch it means a mistaken
+        # input or a rerun after a partial failure, which wants a human.
         run: |
           if gh api -H "Cache-Control: no-cache" \
                "repos/$REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            if [ "$GITHUB_EVENT_NAME" = push ]; then
+              echo "$TAG already exists; nothing to tag."
+              echo "free=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             echo "Tag $TAG already exists — __version__ was set to a version" >&2
             echo "that has already shipped. Bump it further, or delete that" >&2
             echo "tag and its release if it was cut in error." >&2
             exit 1
           fi
           echo "$TAG is free"
+          echo "free=true" >> "$GITHUB_OUTPUT"
 
       - name: Wait for the other gates on this commit
+        if: steps.free.outputs.free == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ inputs.sha || github.sha }}
           REPO: ${{ github.repository }}
         # Three details that are each a way this can be wrong:
         #   - it excludes ITSELF, or it would wait on a job waiting on it;
-        #   - it requires at least one other check to exist, so it cannot
-        #     race ahead and tag before CI has even been scheduled;
+        #   - it requires the `aggregate` check to exist, so it cannot tag
+        #     before ci gate has scheduled the legs `aggregate` waits on;
         #   - `cancelled` counts as failure. A cancelled run means a newer
         #     push superseded this SHA, which is not a commit to release.
         run: |
@@ -129,6 +141,12 @@ jobs:
 
             if [ -z "$runs" ]; then
               echo "no other check runs reported yet, waiting..."
+              sleep 20
+              continue
+            fi
+
+            if [ -z "$(echo "$runs" | awk -F'\t' '$3 == "aggregate"')" ]; then
+              echo "no aggregate check run reported yet, waiting..."
               sleep 20
               continue
             fi
@@ -157,6 +175,7 @@ jobs:
           exit 1
 
       - name: Create and push the tag
+        if: steps.free.outputs.free == 'true'
         env:
           TAG: ${{ steps.version.outputs.tag }}
           SHA: ${{ inputs.sha || github.sha }}
@@ -176,6 +195,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Start the release
+        if: steps.free.outputs.free == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
