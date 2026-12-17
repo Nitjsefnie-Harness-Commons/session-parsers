@@ -443,6 +443,76 @@ def test_forks_mode_reports_shared_ids_and_inherited_baselines():
     return 0
 
 
+def _file_change_line(ts, item_id, status, changes):
+    return {"timestamp": ts, "type": "event_msg",
+            "payload": {"type": "item_completed", "thread_id": "th1",
+                        "turn_id": "t1",
+                        "item": {"type": "FileChange", "id": item_id,
+                                 "changes": changes, "status": status,
+                                 "stdout": "", "stderr": ""}}}
+
+
+def test_file_change_items_report_as_patches():
+    """Codex code mode records patches as item_completed FileChange items."""
+    args = _PC.argparse.Namespace(with_source=False, full=False)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = _write(tmp, "rollout-fc.jsonl", [
+            _file_change_line("2026-08-05T10:00:01.000Z", "exec-1", "completed", {
+                "/workspace/toy/new.txt": {"type": "add", "content": "hi\n"},
+                "/workspace/toy/old.txt": {
+                    "type": "update", "move_path": None,
+                    "unified_diff": "@@ -1 +1 @@\n-a\n+b\n"}}),
+            _file_change_line("2026-08-05T10:00:02.000Z", "exec-2", "failed", {
+                "/workspace/toy/gone.txt": {"type": "delete", "content": "x\n"},
+                "/workspace/toy/bad.txt": {
+                    "type": "update", "unified_diff": "@@ -1 +1 @@\n-c\n+d\n"}}),
+            # A started item is not yet a patch.
+            {"timestamp": "2026-08-05T10:00:00.000Z", "type": "event_msg",
+             "payload": {"type": "item_started", "item": {
+                 "type": "FileChange", "id": "exec-1",
+                 "changes": {"/workspace/toy/early.txt": {"type": "add"}}}}},
+        ])
+        evs = _events(path)
+        assert [e["ok"] for e in evs if e["kind"] == "patch"] == [True, False]
+        outs = {}
+        for name in ("files", "writes", "edits"):
+            lines = []
+            getattr(_PC, "mode_" + name)(evs, args, lines.append)
+            outs[name] = "\n".join(lines)
+    assert "no patched files" not in outs["files"], outs["files"]
+    assert "4 distinct paths" in outs["files"], outs["files"]
+    assert "early.txt" not in outs["files"], outs["files"]
+    assert "ADD  /workspace/toy/new.txt" in outs["writes"], outs["writes"]
+    assert "1 file creations" in outs["writes"], outs["writes"]
+    assert "[PATCH FAILED]" not in outs["writes"], outs["writes"]
+    assert "UPDATE  /workspace/toy/old.txt  (+1/-1)" in outs["edits"], outs["edits"]
+    assert "+b" in outs["edits"], outs["edits"]
+    assert "DELETE  /workspace/toy/gone.txt  (+0/-0)  [PATCH FAILED]" in outs["edits"], \
+        outs["edits"]
+    assert "UPDATE  /workspace/toy/bad.txt  (+1/-1)  [PATCH FAILED]" in outs["edits"], \
+        outs["edits"]
+    assert "3 file edits/deletes" in outs["edits"], outs["edits"]
+    return 0
+
+
+def test_patch_apply_end_still_reports_as_a_patch():
+    args = _PC.argparse.Namespace(with_source=False, full=False)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = _write(tmp, "rollout-pae.jsonl", [
+            {"timestamp": "2026-08-05T10:00:01.000Z", "type": "event_msg",
+             "payload": {"type": "patch_apply_end", "call_id": "c1",
+                         "turn_id": "t1", "success": False, "stderr": "boom",
+                         "changes": {"/workspace/toy/a.txt": {
+                             "type": "update",
+                             "unified_diff": "@@ -1 +1 @@\n-a\n+b\n"}}}},
+        ])
+        lines = []
+        _PC.mode_edits(_events(path), args, lines.append)
+    text = "\n".join(lines)
+    assert "UPDATE  /workspace/toy/a.txt  (+1/-1)  [PATCH FAILED]" in text, text
+    return 0
+
+
 def main():
     ran = failed = 0
     for fn in (test_cached_tokens_are_subtracted_not_added,
@@ -465,7 +535,9 @@ def main():
                test_session_id_glob_characters_are_literal,
                test_malformed_lines_are_skipped_not_fatal,
                test_timestamps_normalize_to_utc,
-               test_forks_mode_reports_shared_ids_and_inherited_baselines):
+               test_forks_mode_reports_shared_ids_and_inherited_baselines,
+               test_file_change_items_report_as_patches,
+               test_patch_apply_end_still_reports_as_a_patch):
         rc = fn()
         if rc:
             print("  FAIL  %s: %s" % (fn.__name__, rc))
