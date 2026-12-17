@@ -96,6 +96,33 @@ jobs:
     if: needs.classify.outputs.docs_only != 'true'
     uses: $/.github/workflows/tests.yml
 
+  report:
+    # test-ratchet's report, here and not in the tests callee: an environment
+    # secret reads empty inside a workflow_call callee. It runs nothing from
+    # the proposed tree.
+    needs: tests
+    if: ${{ !cancelled() && needs.tests.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: ${{ github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && format('{0}-push', github.event.repository.default_branch) || '' }}
+    permissions:
+      contents: read
+      pull-requests: write
+      actions: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: Nitjsefnie-Actions/test-ratchet/report@2f597ef7ce2a66f28095434d7642ccf8a2bf1025 # v2.7.0
+        with:
+          github-token: ${{ github.token }}
+          cell: ubuntu-latest-py3.15
+          times: .github/test-times.json
+          push-key: ${{ secrets.MASTER_PUSH_DEPLOY_KEY }}
+
   audit:
     needs: classify
     if: needs.classify.outputs.docs_only != 'true'
@@ -119,7 +146,7 @@ jobs:
     # always(): a cancelled or failed leg must turn this red, not skip it,
     # since a skipped required check counts as passing.
     if: always()
-    needs: [classify, secrets, lint, types, tests, audit, codeql, actionlint]
+    needs: [classify, secrets, lint, types, tests, report, audit, codeql, actionlint]
     runs-on: ubuntu-latest
     timeout-minutes: 10
 

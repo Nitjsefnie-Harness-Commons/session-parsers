@@ -6,9 +6,10 @@ name: tests
 # code. Being verified only on whichever box last ran them by hand is the
 # reason these moved out of the bundle at all.
 #
-# The parsers are stdlib-only on purpose, since they run inside hooks on
-# every tool call; the suites job installs only the test toolchain (pytest,
-# pytest-xdist, coverage), hash-pinned from requirements-test.txt.
+# The suites run through Nitjsefnie-Actions/test-ratchet: `plan` splits the
+# test files into shards, `run` runs one shard with coverage measured, and the
+# `report` job in ci-gate.yml merges the gated cell's coverage, gates its floor
+# in .github/ci-thresholds.json and, on a main push, commits the raised records.
 
 on:
   workflow_call:
@@ -25,12 +26,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: plan
+        uses: Nitjsefnie-Actions/test-ratchet/plan@2f597ef7ce2a66f28095434d7642ccf8a2bf1025 # v2.7.0
+        with:
+          tests: tests/**/test_*.py
+          times: .github/test-times.json
+          shards: 1
+
   suites:
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python: ["3.14", "3.15"]
+        shard: ${{ fromJSON(needs.plan.outputs.matrix).shard }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
 
@@ -45,13 +66,17 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
 
-      - name: Install the test toolchain
-        run: python -m pip install --require-hashes -r requirements-test.txt
-
       - name: Run every parser suite
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-        run: python -m pytest -n auto tests/
+        uses: Nitjsefnie-Actions/test-ratchet/run@2f597ef7ce2a66f28095434d7642ccf8a2bf1025 # v2.7.0
+        with:
+          runner: pytest
+          tests: tests/**/test_*.py
+          times: .github/test-times.json
+          cell: ${{ matrix.os }}-py${{ matrix.python }}
+          shard: ${{ matrix.shard }}
+          source: session_parsers
 
   wheel:
     # Proves the published artifact, not just the checkout: an import that
@@ -90,94 +115,6 @@ jobs:
         with:
           name: wheel
           path: dist/*.whl
-
-  coverage:
-    # A JOB of its own, not steps inside the matrix above: the matrix is
-    # 3 OSes x 2 Pythons, and coverage of the same code six times over
-    # tells you the same number six times. One run, on one Python and
-    # the cheapest runner.
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.15"
-          cache: pip
-          cache-dependency-path: requirements-*.txt
-
-      - name: Install the coverage toolchain and the project
-        run: |
-          python -m pip install --require-hashes -r requirements-test.txt
-          # `.` too, for the project's own runtime dependencies. Without it a
-          # suite that IMPORTS the package cannot import it at all, every
-          # suite dies on ModuleNotFoundError, and the job goes on to report
-          # the resulting 1% as though it were a measurement. The tests put
-          # the repo root on sys.path themselves, so the source tree is still
-          # what gets measured — this install is here for the deps.
-          python -m pip install .
-
-      - name: Measure
-        id: measure
-        env:
-          PYTHONDONTWRITEBYTECODE: "1"
-        # One pytest process under coverage, without xdist, so a single
-        # data file covers every test. A failing test does not fail this
-        # job: the suites job above owns that verdict, and the gate below is
-        # about how much code was reached.
-        run: |
-          status=0
-          python -m coverage run --source=session_parsers -m pytest tests/ || status=$?
-
-          # pytest exits 1 when tests failed; a test that fails still
-          # executed the lines it reached. Any other status (2 interrupted
-          # or a collection error, 3 internal error, 4 usage error, 5 no
-          # tests collected) is not a complete measurement: the number below
-          # would describe a partial program or none. That is a broken job,
-          # not a low coverage result, and it has happened — an uninstalled
-          # runtime dependency killed every suite at import and the job
-          # reported 1%.
-          case "$status" in
-            0|1) ;;
-            *)
-              echo "pytest exited with status $status — refusing to" >&2
-              echo "report a coverage number for a program that did not run." >&2
-              exit 1 ;;
-          esac
-
-      - name: Coverage summary
-        # Renders whether or not the gate below passes — a coverage
-        # regression is only actionable if you can see WHICH file lost
-        # lines, and re-reading a scrolled CI log to find that is exactly
-        # the friction that gets a gate disabled.
-        if: ${{ !cancelled() && steps.measure.conclusion == 'success' }}
-        run: |
-          {
-            echo '### Coverage'
-            echo
-            python -m coverage report --format=markdown --precision=1
-          } >> "$GITHUB_STEP_SUMMARY"
-          python -m coverage xml -o coverage.xml
-
-      - name: Upload coverage.xml
-        if: ${{ !cancelled() && steps.measure.conclusion == 'success' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: coverage-xml
-          path: coverage.xml
-          if-no-files-found: error
-
-      - name: Coverage gate
-        if: ${{ !cancelled() && steps.measure.conclusion == 'success' }}
-        # A RATCHET, not a target. 70 sits just under the 72.5%
-        # measured when this landed, so ordinary churn stays green and a real
-        # regression goes red. Raise the floor by hand as coverage climbs —
-        # never lower it to make a red build green.
-        run: python -m coverage report --fail-under=70 --precision=1
 
   perf:
     # Callgrind instructions, never wall time, per workload against

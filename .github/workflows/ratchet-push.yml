@@ -80,9 +80,12 @@ jobs:
           fi
           base="$SESSION_PARSERS_BASE"
           perf_file=.github/perf-budget.json
-          # comment share and size baseline commit these from their own main pushes.
+          # comment share, size baseline and ci gate's test-ratchet report commit
+          # these from their own main pushes.
           comment_file=.github/comment-share.json
           size_file=.github/size-baseline.json
+          thresholds_file=.github/ci-thresholds.json
+          times_file=.github/test-times.json
           perf_staged="$RUNNER_TEMP/ratchet-data-perf/perf-budget.json"
           perf_base="$RUNNER_TEMP/ratchet-data-perf/base.txt"
           if [ ! -f "$perf_staged" ] || [ ! -f "$perf_base" ] || [ "$(cat "$perf_base")" != "$base" ]; then
@@ -109,9 +112,10 @@ jobs:
           fetched="$(git -C "$repo" rev-parse FETCH_HEAD)"
           if [ "$fetched" != "$base" ]; then
             moved="$(git -C "$repo" diff --name-only "$base" "$fetched" -- \
-              ":(exclude)$perf_file" ":(exclude)$comment_file" ":(exclude)$size_file")" \
+              ":(exclude)$perf_file" ":(exclude)$comment_file" ":(exclude)$size_file" \
+              ":(exclude)$thresholds_file" ":(exclude)$times_file")" \
               || drop "the measured commit $base is not in main's history"
-            [ -z "$moved" ] || drop "main changed more than $perf_file, $comment_file and $size_file since the measured commit"
+            [ -z "$moved" ] || drop "main changed more than $perf_file, $comment_file, $size_file, $thresholds_file and $times_file since the measured commit"
           fi
           # The tests job's code wrote the staged files and no one reviews this commit.
           validate_perf() {

@@ -2,8 +2,8 @@ name: tag
 
 # Creates the tag that release.yml consumes.
 #
-# release.yml already does the right thing once a `v*` tag exists: it runs
-# every suite, builds the wheel, and publishes SHA256SUMS beside it. What it
+# release.yml already does the right thing once a `v*` tag exists: it builds
+# the wheel and publishes SHA256SUMS beside it. What it
 # has no way to know is WHEN to fire — someone has to remember to push a tag
 # after bumping __version__, and a forgotten tag means a version bump that
 # never ships.
@@ -20,14 +20,10 @@ name: tag
 # Without it the failure is silent and total: the tag lands, the version looks
 # shipped, no release is ever cut, and nothing goes red.
 #
-# release.yml re-runs the suites itself before publishing anything, so the
-# publish path keeps its own safety net regardless of what happened here.
-#
-# It still waits for the other gates first. A tag is the one artefact that
-# outlives a mistake — a branch can be force-pushed, but a release someone
-# has pulled cannot be unpublished — so tagging a red commit is worth
-# preventing even though release.yml would catch a failing suite later. It
-# would NOT catch a lint or type regression, which never reach that job.
+# It waits for the other gates first, the suites among them: release.yml runs
+# none. A tag is the one artefact that outlives a mistake — a branch can be
+# force-pushed, but a release someone has pulled cannot be unpublished — so
+# tagging a red commit is worth preventing.
 
 on:
   push:

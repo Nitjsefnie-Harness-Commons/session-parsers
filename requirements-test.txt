@@ -4,11 +4,9 @@
 # pytest runs the suites, with tests/conftest.py supplying each test's
 # private directory and the suites' skip rule; pytest-xdist lets the same
 # suites run as `pytest -n auto`. The package stays stdlib-only on purpose.
-# `coverage` is here for the gate in tests.yml, which also calls
-# `--format=markdown` and `--fail-under` directly so the gate is a step of
-# its own and the summary still renders when it is red. The perf gate in
-# tests.yml counts callgrind instructions over its own workloads and needs
-# none of these.
+# `coverage` measures a local run; CI's suites install test-ratchet's own
+# pinned toolchain instead. The perf gate in tests.yml counts callgrind
+# instructions over its own workloads and needs none of these.
 #
 # Hash-pinned and installed with --require-hashes, in a pip command of its
 # own: pip refuses a directory requirement such as `.` in hash-checking mode.

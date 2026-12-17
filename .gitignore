@@ -45,10 +45,12 @@
 !/.github/
 !/.github/scripts/
 !/.github/workflows/
+!/.github/ci-thresholds.json
 !/.github/comment-share.json
 !/.github/dependabot.yml
 !/.github/perf-budget.json
 !/.github/size-baseline.json
+!/.github/test-times.json
 !/.github/scripts/perf_gate.py
 !/.github/scripts/perf_gate_selftest.py
 !/.github/scripts/perf_workloads.py
@@ -67,6 +69,7 @@
 !/.github/workflows/secrets.yml
 !/.github/workflows/size-baseline.yml
 !/.github/workflows/tag.yml
+!/.github/workflows/test-ratchet-comment.yml
 !/.github/workflows/tests.yml
 !/.github/workflows/types.yml
 
