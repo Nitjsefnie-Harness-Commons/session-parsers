@@ -1,0 +1,181 @@
+name: ci gate
+
+# One workflow calls every gate so one check, `aggregate`, can be required:
+# a gate with its own path filter reports nothing on a commit it skips.
+# classify skips code checks for docs-only changes and actionlint unless
+# a workflow or dependabot.yml changed. Secrets can appear in any file.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A newer head replaces its pull request's run; tag.yml counts a cancelled
+  # run as red, so a default-branch push keeps its own per-SHA group.
+  group: ci-gate-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  classify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      docs_only: ${{ steps.classify.outputs.docs_only }}
+      workflows: ${{ steps.classify.outputs.workflows }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Classify the changed paths
+        id: classify
+        env:
+          SESSION_PARSERS_EVENT: ${{ github.event_name }}
+          SESSION_PARSERS_REF: ${{ github.ref }}
+          SESSION_PARSERS_SHA: ${{ github.sha }}
+          SESSION_PARSERS_BEFORE: ${{ github.event.before }}
+          SESSION_PARSERS_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          SESSION_PARSERS_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SESSION_PARSERS_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        # Docs-only names the paths that are not code, never the code: a new
+        # top-level code directory would silently skip under an allow-list.
+        run: |
+          full_run() {
+            echo "$1: running every leg"
+            echo 'docs_only=false' >> "$GITHUB_OUTPUT"
+            echo 'workflows=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+          if [ "$SESSION_PARSERS_EVENT" = pull_request ] && [ -n "$SESSION_PARSERS_BASE_SHA" ] && [ -n "$SESSION_PARSERS_HEAD_SHA" ]; then
+            range="$SESSION_PARSERS_BASE_SHA...$SESSION_PARSERS_HEAD_SHA"
+          elif [ "$SESSION_PARSERS_EVENT" = push ] && [ "$SESSION_PARSERS_REF" = "refs/heads/$SESSION_PARSERS_DEFAULT_BRANCH" ]; then
+            git rev-parse --verify --quiet "$SESSION_PARSERS_BEFORE^{commit}" > /dev/null \
+              || full_run "before $SESSION_PARSERS_BEFORE is not in the fetched history"
+            range="$SESSION_PARSERS_BEFORE..$SESSION_PARSERS_SHA"
+          else
+            full_run "$SESSION_PARSERS_EVENT on $SESSION_PARSERS_REF has no diff to classify"
+          fi
+          list="$RUNNER_TEMP/changed-paths"
+          git diff --name-only --no-renames -z "$range" > "$list" \
+            || full_run "git diff $range failed"
+          mapfile -d '' -t paths < "$list"
+          [ "${#paths[@]}" -gt 0 ] || full_run "git diff $range listed no paths"
+          docs_only=true
+          workflows=false
+          for path in "${paths[@]}"; do
+            echo "changed: $path"
+            case "$path" in *.md|LICENSE|.gitignore) ;; *) docs_only=false ;; esac
+            case "$path" in .github/workflows/*|.github/dependabot.yml) workflows=true ;; esac
+          done
+          echo "docs_only=$docs_only workflows=$workflows"
+          { echo "docs_only=$docs_only"; echo "workflows=$workflows"; } >> "$GITHUB_OUTPUT"
+
+  secrets:
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
+    uses: $/.github/workflows/secrets.yml
+
+  lint:
+    needs: classify
+    if: needs.classify.outputs.docs_only != 'true'
+    uses: $/.github/workflows/lint.yml
+
+  types:
+    needs: classify
+    if: needs.classify.outputs.docs_only != 'true'
+    uses: $/.github/workflows/types.yml
+
+  tests:
+    needs: classify
+    if: needs.classify.outputs.docs_only != 'true'
+    uses: $/.github/workflows/tests.yml
+
+  audit:
+    needs: classify
+    if: needs.classify.outputs.docs_only != 'true'
+    uses: $/.github/workflows/audit.yml
+
+  codeql:
+    needs: classify
+    if: needs.classify.outputs.docs_only != 'true'
+    permissions:
+      security-events: write
+      actions: read
+      contents: read
+    uses: $/.github/workflows/codeql.yml
+
+  actionlint:
+    needs: classify
+    if: needs.classify.outputs.docs_only != 'true' && needs.classify.outputs.workflows == 'true'
+    uses: $/.github/workflows/actionlint.yml
+
+  aggregate:
+    # always(): a cancelled or failed leg must turn this red, not skip it,
+    # since a skipped required check counts as passing.
+    if: always()
+    needs: [classify, secrets, lint, types, tests, audit, codeql, actionlint]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+
+      - name: Check no tracked file carries a merge-conflict marker
+        run: |
+          found=0
+          git grep -nI -E '^(<{7}( |$)|>{7}( |$)|={7}$)' -- . || found=$?
+          if [ "$found" -gt 1 ]; then
+            echo "git grep exited $found, so no marker was looked for." >&2
+            exit "$found"
+          fi
+          if [ "$found" -eq 0 ]; then
+            echo "A merge-conflict marker is committed. Resolve the conflict, rebase onto the target branch and push again." >&2
+            exit 1
+          fi
+
+      - uses: Nitjsefnie-Actions/commit-scopes@8de5cf8631e2cbb0069ebf840918c07ff5f05f74 # v1.1.0
+
+      # Inline: a self-tested fold script would grow the budgeted tests/ tree.
+      - name: Fold every leg's result
+        env:
+          SESSION_PARSERS_NEEDS: ${{ toJSON(needs) }}
+          SESSION_PARSERS_NON_MAIN_PUSH: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' }}
+        run: |
+          jq -e 'has("classify") and has("secrets")' <<< "$SESSION_PARSERS_NEEDS" > /dev/null \
+            || { echo "needs must include classify and secrets" >&2; exit 1; }
+          docs_only="$(jq -r '.classify.outputs.docs_only // ""' <<< "$SESSION_PARSERS_NEEDS")"
+          workflows="$(jq -r '.classify.outputs.workflows // ""' <<< "$SESSION_PARSERS_NEEDS")"
+          legs="$(jq -r 'to_entries[] | "\(.key)\t\(.value.result // "")"' <<< "$SESSION_PARSERS_NEEDS")" || exit 1
+          failed=0
+          printf '| leg | result | verdict |\n| --- | --- | --- |\n' >> "$GITHUB_STEP_SUMMARY"
+          while IFS=$'\t' read -r leg result; do
+            verdict=fail
+            if [ "$result" = success ]; then
+              verdict=pass
+            elif [ "$leg" = secrets ]; then
+              if [ "$result" = skipped ] && [ "$SESSION_PARSERS_NON_MAIN_PUSH" = true ]; then verdict=pass; fi
+            elif [ "$leg" != classify ] && [ "$result" = skipped ] \
+              && { [ "$docs_only" = true ] || { [ "$leg" = actionlint ] && [ "$workflows" = false ]; }; }; then
+              verdict=pass
+            fi
+            [ "$verdict" = pass ] || failed=$((failed + 1))
+            echo "$leg: ${result:-<empty>} -> $verdict"
+            echo "| $leg | ${result:-<empty>} | $verdict |" >> "$GITHUB_STEP_SUMMARY"
+          done <<< "$legs"
+          if [ "$failed" -gt 0 ]; then
+            echo "$failed leg(s) did not pass" >&2
+            exit 1
+          fi

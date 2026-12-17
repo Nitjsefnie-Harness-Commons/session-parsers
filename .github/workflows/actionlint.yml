@@ -30,26 +30,20 @@ name: actionlint
 # next one is the one nobody has thought about yet.
 
 on:
-  push:
-    paths:
-      - '.github/workflows/**'
-      - '.github/dependabot.yml'
-  pull_request:
-    paths:
-      - '.github/workflows/**'
-      - '.github/dependabot.yml'
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: actionlint-${{ github.ref }}
+  group: ${{ github.workflow == 'actionlint' && format('actionlint-{0}', github.ref) || format('actionlint-called-{0}', github.run_id) }}
   cancel-in-progress: true
 
 jobs:
   actionlint:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     env:
       # The Nitjsefnie-OSC/actionlint build of 1.7.12: stock 1.7.12 rejects

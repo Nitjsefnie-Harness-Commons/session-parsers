@@ -6,14 +6,10 @@ name: codeql
 # Security tab rather than turning the build red, so a new query shipping
 # upstream cannot block an unrelated push.
 #
-# TRIGGER DIFFERS FROM THE OTHER WORKFLOWS ON PURPOSE. The rest of the
-# suite builds on `pull_request_review` once an approving review lands.
-# CodeQL does not, because `analyze` uploads its SARIF against the ref and
-# SHA of the *event*, while our checkout step deliberately takes
-# `pull_request.head.sha`. On a review event those two are different
-# commits, so the alerts would be filed against a tree that was never the
-# one analysed. `push` fires on every branch in this repo, which already
-# covers the head of any same-repo PR, so nothing is actually lost.
+# ci gate runs it on pushes to main and pull requests. Each run checks out
+# the event's own commit (the merge commit, on a pull request) and `analyze`
+# uploads its SARIF against that same ref and SHA, so alerts always describe
+# the tree that was analysed.
 #
 # The weekly cron is not redundant with push: CodeQL's query packs are
 # updated continuously, and a new query only ever runs against code that
@@ -21,12 +17,7 @@ name: codeql
 # would never be applied to a file last touched last year.
 
 on:
-  push:
-    paths-ignore:
-      - '**/*.md'
-      - 'LICENSE'
-      - '.gitignore'
-  pull_request:
+  workflow_call:
   schedule:
     # Wednesday 03:47 UTC. Off the hour and off Monday deliberately: the top
     # of the hour is when every cron on GitHub fires at once and jobs queue.
@@ -34,13 +25,14 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: codeql-${{ github.ref }}
+  group: ${{ github.workflow == 'codeql' && format('codeql-{0}', github.ref) || format('codeql-called-{0}', github.run_id) }}
   cancel-in-progress: true
 
 jobs:
   analyze:
     name: analyze (${{ matrix.language }})
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     permissions:
       # Writing the analysis results is the whole point; everything else
@@ -50,21 +42,22 @@ jobs:
       contents: read
 
     strategy:
-      # Only one language here — this repo has no JS at all. The matrix
-      # stays a matrix so adding one later is a one-line change rather
-      # than a restructure.
+      # One entry per language analysed: `python` for the code, `actions`
+      # for these workflow files, whose jobs hold repository tokens. Each
+      # entry is its own check and its own results category.
       fail-fast: false
       matrix:
         include:
           - language: python
             build-mode: none
+          - language: actions
+            build-mode: none
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # No `ref:` here, unlike the other workflows: CodeQL must analyse
-          # exactly the commit it will file alerts against, which is the
-          # event's own SHA.
+          # No `ref:` here, so this checks out the event's own commit: on
+          # `pull_request` the PR's merge commit, on `push` the pushed commit.
           persist-credentials: false
 
       - name: Initialize CodeQL
