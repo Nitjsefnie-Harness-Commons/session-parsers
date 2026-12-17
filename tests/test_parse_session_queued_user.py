@@ -210,6 +210,18 @@ def test_folder_mode_orders_the_queued_row_by_timestamp(tmp):
     assert "<b> [2026-11-05 02:00:05] USER: second" in out, out
 
 
+def test_one_file_folder_keeps_the_timestamp_order_of_its_rows(tmp):
+    folder = os.path.join(tmp, "corpus")
+    os.makedirs(folder)
+    # The folder loader sorts by timestamp, so these lines are out of line
+    # order; a queued message must not switch the rows to line order.
+    _write(folder, [_user_rec("u1", "later", 9), _user_rec("u2", "earlier", 1),
+                    _human("a1", 5, "second")], "only.jsonl")
+    out = _run(tmp, [folder, "--user"])
+    assert [ln.split("USER: ")[1] for ln in out.splitlines()] == [
+        "earlier", "second", "later"], out
+
+
 def main():
     return _util.runner(_util.collect(globals()), tmp_prefix="queueduser_")
 

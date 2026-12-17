@@ -497,7 +497,21 @@ def test_agent_tasks_reports_a_foreground_result_as_delivered(tmp):
     report = _PS.compute_agent_tasks([spawn], [])
 
     assert _has(report, "result delivered in tool result (12 chars)"), report
+    # One measure per entry: the completion summary counts the stripped text too.
+    assert _has(report, "(FG result, 12 chars)"), report
     assert not _has(report, "never read"), report
+
+
+def test_agent_tasks_does_not_call_an_errored_foreground_result_delivered(tmp):
+    """A blocked or rejected foreground launch delivered nothing."""
+    spawn = _agent(line=1, agent_bg=False,
+                   paired_result={"detail": "PreToolUse:Agent hook error: no",
+                                  "is_error": True, "ts": _ts(3), "line": 2})
+
+    report = _PS.compute_agent_tasks([spawn], [])
+
+    assert _has(report, "(output file never read)"), report
+    assert not _has(report, "delivered in tool result"), report
 
 
 def test_agent_tasks_flags_a_foreground_agent_with_an_empty_result(tmp):

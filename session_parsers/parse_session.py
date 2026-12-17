@@ -422,7 +422,10 @@ def _with_queued_human_messages(events: list[dict], meta_events: list[dict]) -> 
     if not extra:
         return events
     merged = events + extra
-    if len({e.get("src") for e in merged}) > 1:
+    # The folder loader time-sorts even a one-file folder, whose lines are
+    # then out of order: keep that order instead of switching to line order.
+    if (len({e.get("src") for e in merged}) > 1
+            or any(a["line"] > b["line"] for a, b in zip(events, events[1:]))):
         merged.sort(key=lambda e: e.get("ts") or "￿")
     else:
         merged.sort(key=lambda e: e["line"])
@@ -2515,8 +2518,10 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
     for e in events:
         if e["type"] != "tool_call":
             continue
-        # Skip an errored call (e.g. blocked by a hook), except a shell call
-        # the harness words `Exit code N`: it ran and returned its output.
+        # Skip an errored call (a hook block), except a shell `Exit code N`: it ran.
+        # shortcut: an `&&`/`set -e` chain that stopped before the read (bare
+        # `Exit code N`) is still credited, upgrade if a false read hides a
+        # real never-read in practice.
         result = e.get("paired_result") or {}
         tool = e.get("tool_name")
         errored = bool(result.get("is_error"))
@@ -2980,8 +2985,9 @@ def compute_agent_tasks(events: list[dict], meta_events: list[dict]) -> str:
             entry["notify_ts"] = result.get("ts")
             entry["notify_line"] = result.get("line")
             entry["status"] = "completed"
-            entry["summary"] = f"(FG result, {len(detail)} chars)"
-            if detail.strip():
+            entry["summary"] = f"(FG result, {len(detail.strip())} chars)"
+            # A blocked or rejected launch returns an error, not a result.
+            if detail.strip() and not result.get("is_error"):
                 entry["fg_result_len"] = len(detail.strip())
         agents[e.get("tool_use_id") or f"anon-L{e['line']}"] = entry
         if agent_id:

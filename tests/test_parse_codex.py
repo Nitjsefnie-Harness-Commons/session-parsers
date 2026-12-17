@@ -522,8 +522,7 @@ def test_file_change_items_tolerate_missing_or_malformed_changes():
         edits = []
         _PC.mode_edits(evs, args, edits.append)
     # A non-dict change value is counted as kind "?" and is not an edit.
-    assert "/workspace/toy/odd.txt" in "\n".join(lines), lines
-    assert "?" in "\n".join(lines), lines
+    assert "%-70s %s" % ("/workspace/toy/odd.txt", "? x1") in lines, lines
     assert "0 file edits/deletes" in "\n".join(edits), edits
     return 0
 
