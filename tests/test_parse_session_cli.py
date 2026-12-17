@@ -336,7 +336,9 @@ def test_hr0_check_pair_checks_the_literal_tool_and_timeout(tmp):
             ("rm -rf /", False, None, _TRUE_CLAIM, "no-pair"),
             ("ls -la", False, None, _claim("ls -la"), None),
             # Nothing above the marker: not the message's last line either.
-            ("ls -la", False, None, _claim("")[1:] + "\n`ls -la`", "no-pair"),
+            ("ls -la", False, None,
+             "Rulecheck Bash: |=0, timeout=120000, redirect=none, "
+             "read-first=N/A\n`ls -la`", "no-pair"),
             ("sleep 1", False, None, _claim("`sleep 1`", "bg"),
              "timeout-mismatch (claimed=bg actual=120000)"),
             ("ls", False, None, _claim("`ls`", tool="PowerShell"),
@@ -767,11 +769,12 @@ def test_run_segment_applies_the_path_tool_and_range_filters(tmp):
     for flags, present, absent in (
             ({"commands": True, "path": "alpha"}, "$ echo alpha", None),
             ({"commands": True, "path": "beta"}, None, "$ echo alpha"),
-            ({"tools": True, "tool": "Read"}, "Read(", "Bash("),
-            ({"tools": True, "range": "2-3"}, "L2", "L1")):
+            ({"tools": True, "tool": "Read"}, "Read(", "Bash(")):
         output = _PS._run_segment(_ns(**flags), _segment_events(), [])
         assert present is None or present in output, (flags, output)
         assert absent is None or absent not in output, (flags, output)
+    output = _PS._run_segment(_ns(tools=True, range="2-3"), _segment_events(), [])
+    assert output.startswith("L2") and "L1" not in output, output
 
 
 def test_run_segment_grep_keeps_whole_matching_blocks(tmp):
@@ -964,17 +967,17 @@ def test_main_chained_segments_print_both_labelled_reports(tmp):
 def test_main_rejects_a_malformed_chain(tmp):
     """--line-grep filters the one load of the chain, so a later segment cannot."""
     path = _simple_session(tmp)
-    for argv, needle in (
-            ([path, "--stats", "--commands", "--and", "--latency"], "exactly"),
-            ([path, "--stats", "--commands", "--and", "--latency"], "ONE mode flag"),
-            ([path, "--commands", "--and"], "is empty"),
-            ([path, "--commands", "--and", path, "--stats"], "may appear only in"),
+    for argv, needles in (
+            ([path, "--stats", "--commands", "--and", "--latency"],
+             ("exactly", "ONE mode flag")),
+            ([path, "--commands", "--and"], ("is empty",)),
+            ([path, "--commands", "--and", path, "--stats"], ("may appear only in",)),
             ([path, "--commands", "--and", "--stats", "--line-grep", "tool_use"],
-             "pre-parse filter"),
-            (["--stats"], "required: jsonl")):
+             ("pre-parse filter",)),
+            (["--stats"], ("required: jsonl",))):
         code, _out, err = _run_main(tmp, argv)
         assert code == 2, (argv, code)
-        assert needle in err, err
+        assert all(n in err for n in needles), err
 
 
 def test_main_writes_to_the_output_file(tmp):

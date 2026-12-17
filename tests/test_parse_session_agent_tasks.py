@@ -16,21 +16,19 @@ def _ts(second=0):
     return stamp.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _agent(agent_bg, paired_result, **over):
+def _agent(agent_bg, paired_result):
     """An agent_spawn event, as `_build_tool_call_event` emits for `Agent`."""
-    event = {
+    return {
         "type": "agent_spawn", "tool_name": "Agent", "ts": _ts(1), "line": 1,
         "tool_use_id": "tuF", "tool_input": {}, "agent_name": "worker",
         "agent_model": "(default)", "agent_bg": agent_bg, "agent_team": "(none)",
         "agent_prompt": "", "agent_subagent_type": "impl",
         "paired_result": paired_result, "detail": "Agent(worker)",
     }
-    event.update(over)
-    return event
 
 
-def _queue_op(content, line=6):
-    return {"line": line, "type": "queue-operation", "ts": _ts(line),
+def _queue_op(content):
+    return {"line": 6, "type": "queue-operation", "ts": _ts(6),
             "operation": "enqueue", "content": content,
             "raw": {"operation": "enqueue", "content": content}}
 
