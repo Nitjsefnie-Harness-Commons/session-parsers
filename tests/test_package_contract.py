@@ -167,6 +167,26 @@ def test_no_module_uses_syntax_the_oldest_supported_python_cannot_parse(tmp):
         + "; ".join(problems))
 
 
+def test_every_repository_document_a_source_names_exists(tmp):
+    """Text that sends the reader to `docs/...` must send them somewhere.
+
+    parse_session.py's version comment named docs/update_protocol.md for
+    releases while the repository had no docs/ directory at all. Comments and
+    docstrings are both read, and `./` or `../` before the path is allowed. A
+    path inside a URL is somebody else's and is skipped by the lookbehind.
+    Only `docs/` paths are checked: no source names any other repository path.
+    """
+    named = re.compile(r"(?<![\w/.:-])(?:\.{1,2}/)?(docs/[\w./-]*\w)")
+    missing = []
+    for path in sorted(Path(_util.SCRIPTS).glob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        for found in named.finditer(text):
+            if not (ROOT / found.group(1)).is_file():
+                line = text.count("\n", 0, found.start()) + 1
+                missing.append(f"{path.name}:{line}: {found.group(1)}")
+    assert not missing, "sources name documents that do not exist: " + "; ".join(missing)
+
+
 def test_the_package_ships_every_parser(tmp):
     with open(ROOT / "pyproject.toml", "rb") as fh:
         cfg = tomllib.load(fh)

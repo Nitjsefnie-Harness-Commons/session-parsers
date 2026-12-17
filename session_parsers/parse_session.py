@@ -118,7 +118,8 @@ Examples:
 
 __version__ = "1.34.0"
 # Cross-platform: must work on Linux AND Windows. No POSIX-only calls.
-# Bump __version__ (SemVer) on every substantive change. See docs/update_protocol.md.
+# Bump __version__ (SemVer) on every change to this module's behaviour, and in the
+# same release that changes it: `--version` is how a consumer tells builds apart.
 
 import io
 import json

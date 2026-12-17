@@ -1,10 +1,15 @@
-"""Suite for parse_session.py --bg-tasks path normalization (Windows drive
-spellings). A background task's output read via git-bash `/c/...` or
-`/cygdrive/c/...` must count as a read, the same as `C:\\...` / `C:/...`.
+"""Suite for parse_session.py --bg-tasks: which background tasks count as read.
 
-Windows-only: the detector skips never-read classification when the output
-file doesn't exist on disk, so the tests need a real file at a drive-letter
-path.
+Path normalization (Windows only): a task's output read via git-bash `/c/...`
+or `/cygdrive/c/...` must count as a read, the same as `C:\\...` / `C:/...`.
+The detector skips never-read classification when the output file doesn't
+exist on disk, so those tests need a real file at a drive-letter path and
+return early elsewhere.
+
+Cross-platform: shell reads that build the path indirectly (a variable, a
+loop over task ids, an interpreter opening the literal path) and line printers
+such as `cut` count as reads, an unread task is still flagged, and an
+api-request-blob record that replays a launch must not hide the real task.
 """
 import json
 import os
