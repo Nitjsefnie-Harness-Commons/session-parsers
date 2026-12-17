@@ -82,6 +82,7 @@
 # ─── tests ───
 !/tests/
 !/tests/_util.py
+!/tests/conftest.py
 !/tests/test_package_contract.py
 !/tests/test_parse_codex.py
 !/tests/test_parse_codex_filechange.py

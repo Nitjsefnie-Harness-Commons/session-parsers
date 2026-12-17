@@ -98,11 +98,3 @@ def test_patch_apply_end_still_reports_as_a_patch(tmp):
     ])
     text = "\n".join(_mode("edits", evs))
     assert "UPDATE  /workspace/toy/a.txt  (+1/-1)  [PATCH FAILED]" in text, text
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="codexfc_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

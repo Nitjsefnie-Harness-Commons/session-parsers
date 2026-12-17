@@ -57,16 +57,16 @@ def _run(tmp, argv):
     keys = ("HOME", "USERPROFILE")
     saved_argv = sys.argv
     saved_home = {k: os.environ.get(k) for k in keys}
-    out = io.StringIO()
+    out, err = io.StringIO(), io.StringIO()
     try:
         sys.argv = ["parse_session.py"] + list(argv)
         for k in keys:
             os.environ[k] = tmp
-        with contextlib.redirect_stdout(out):
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             try:
                 _PS.main()
             except SystemExit as exc:
-                assert exc.code in (None, 0), exc.code
+                assert exc.code in (None, 0), (exc.code, err.getvalue())
     finally:
         sys.argv = saved_argv
         for k, v in saved_home.items():
@@ -205,11 +205,3 @@ def test_one_file_folder_keeps_the_timestamp_order_of_its_rows(tmp):
     out = _run(tmp, [folder, "--user"])
     assert [ln.split("USER: ")[1] for ln in out.splitlines()] == [
         "earlier", "second", "later"], out
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="queueduser_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

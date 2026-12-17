@@ -831,7 +831,7 @@ def test_main_forces_utf8_on_a_non_utf8_stdout(tmp):
     saved_argv = sys.argv
     try:
         sys.argv = ["parse_session.py", "--version"]
-        with contextlib.redirect_stdout(stream):
+        with contextlib.redirect_stdout(stream), contextlib.redirect_stderr(io.StringIO()):
             try:
                 _PS.main()
             except SystemExit:
@@ -1202,11 +1202,3 @@ def test_try_or_union_returns_none_when_no_pair_preserves_the_result(tmp):
         caches, seg, baseline, [('"text":', 1), ('"model":', 1)], 3)
 
     assert result is None, result
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="cli_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

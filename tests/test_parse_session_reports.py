@@ -352,7 +352,3 @@ def test_hooks_survives_no_invocations(tmp):
 
     assert isinstance(report, str)
     assert report.strip()
-
-
-if __name__ == "__main__":
-    raise SystemExit(_util.runner(_util.collect(dict(globals()))))

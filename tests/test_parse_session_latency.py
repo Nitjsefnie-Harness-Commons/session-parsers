@@ -1304,11 +1304,3 @@ def test_context_growth_orders_usage_records_by_timestamp(tmp):
     rows = _growth_rows(_PS.compute_context_growth(events, meta))
 
     assert [r[4] for r in rows] == ["1,000", "2,000"], rows
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="latency_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

@@ -71,11 +71,3 @@ def test_agent_tasks_reports_a_foreground_result_as_delivered(tmp):
         spawn = _agent(False, {"detail": detail, "is_error": is_error,
                                "ts": _ts(3), "line": 2})
         _check(_PS.compute_agent_tasks([spawn], []), present, absent)
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="agenttasks_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

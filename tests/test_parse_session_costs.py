@@ -80,11 +80,3 @@ def test_unknown_model_falls_back_with_visible_note(tmp):
     report = _PS.compute_cache([_usage("claude-xyz-9", output_tokens=1_000_000)])
     assert _total(report) == 25.00
     assert "claude-xyz-9" in report and "fallback" in report
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="costrates_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

@@ -545,11 +545,3 @@ def test_timestamps_parse_from_every_form_the_formats_use(tmp):
     assert _PW.parse_timestamp("") is None
     assert _PW.parse_timestamp("not a time") is None
     assert _PW.short_time("") == "????-??-?? ??:??:??"
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="parsewire_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

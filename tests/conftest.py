@@ -1,0 +1,32 @@
+import os
+
+import pytest
+
+import _util
+
+
+@pytest.fixture
+def tmp(tmp_path):
+    return os.path.realpath(tmp_path)  # macOS spells /var as /private/var
+
+
+@pytest.fixture(autouse=True)
+def _suite_process(monkeypatch):
+    # Each suite ran from the repository root with stdin=DEVNULL.
+    monkeypatch.chdir(os.path.dirname(_util.SCRIPTS))
+    saved = os.dup(0)
+    null = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(null, 0)
+    os.close(null)
+    yield
+    os.dup2(saved, 0)
+    os.close(saved)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(item, call):
+    report = yield
+    if report.skipped and not (call.excinfo and call.excinfo.errisinstance(_util.Skipped)):
+        report.outcome = "failed"
+        report.longrepr = f"a skip other than _util.skip: {report.longrepr}"
+    return report

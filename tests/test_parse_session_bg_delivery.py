@@ -293,11 +293,3 @@ def test_gettask_branch_ignores_nested_is_error_only(tmp):
         _gettask_call_pair(tid2, is_error=True) + [_dequeue()]
     report2 = _report(tmp, records2)
     assert "1 full" in report2, report2
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="bgdelivery_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

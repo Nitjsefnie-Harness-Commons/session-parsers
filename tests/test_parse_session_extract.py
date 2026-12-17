@@ -1255,11 +1255,3 @@ def test_api_request_blob_records_add_no_events_and_change_none(tmp):
 
     assert comparable(events) == comparable(base_events, to_mixed)
     assert comparable(meta) == comparable(base_meta, to_mixed)
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="extract_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

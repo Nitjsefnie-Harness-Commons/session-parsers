@@ -1240,11 +1240,3 @@ def test_cache_anomalies_keys_a_record_with_no_request_id_by_line(tmp):
     report = _PS.compute_cache_anomalies([_usage(line=7, output=6000)])
 
     assert _has(report, "req=(no-req-L7)"), report
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="reports2_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

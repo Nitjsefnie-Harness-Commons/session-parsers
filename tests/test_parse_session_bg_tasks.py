@@ -141,11 +141,3 @@ def test_request_snapshot_copy_of_a_launch_does_not_hide_the_task(tmp):
     report = _PS.compute_bg_tasks(events, meta)
     assert "Totals: 1 tasks" in report, report
     assert "1 launched-never-notified" in report, report
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="bgtaskpaths_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

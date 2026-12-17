@@ -17,36 +17,27 @@ ROOT = Path(_util.SCRIPTS).parent
 MODULES = ("parse_session", "parse_wire", "parse_codex", "parse_pi")
 
 
-def _run(args):
+def _run(args, cwd):
     """Run the package from a cwd that is not the checkout, root on PYTHONPATH."""
     env = dict(os.environ)
     env["PYTHONPATH"] = str(ROOT)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
-    return subprocess.run([sys.executable, "-m", *args], cwd=tempdir_of(),
+    return subprocess.run([sys.executable, "-m", *args], cwd=cwd,
                           capture_output=True, text=True, env=env, check=False,
                           timeout=120)
 
 
-_TMP = []
-
-
-def tempdir_of():
-    return _TMP[0]
-
-
 def test_every_module_is_importable_by_name(tmp):
-    _TMP[:] = [tmp]
     for name in MODULES:
-        r = _run([f"session_parsers.{name}", "--version"])
+        r = _run([f"session_parsers.{name}", "--version"], tmp)
         assert r.returncode == 0, f"{name} --version exited {r.returncode}: {r.stderr}"
 
 
 def test_every_module_reports_its_own_version(tmp):
     """Three tools with independent histories: one version cannot speak for all."""
-    _TMP[:] = [tmp]
     seen = {}
     for name in MODULES:
-        r = _run([f"session_parsers.{name}", "--version"])
+        r = _run([f"session_parsers.{name}", "--version"], tmp)
         out = (r.stdout + r.stderr).strip()
         assert name in out, f"{name} --version does not name itself: {out!r}"
         found = re.search(r"(\d+\.\d+\.\d+)", out)
@@ -167,11 +158,3 @@ def test_the_package_ships_every_parser(tmp):
     assert cfg["tool"]["setuptools"]["packages"] == ["session_parsers"]
     for name in MODULES:
         assert (ROOT / "session_parsers" / f"{name}.py").is_file(), name
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="pkgcontract_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

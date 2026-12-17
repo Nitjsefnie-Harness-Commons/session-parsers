@@ -239,11 +239,3 @@ def test_lead_mid_turn_attachment_does_not_deliver_an_undequeued_task(tmp):
         tmp, _lead_records(tmp, _queue_op("remove", 20), attachment=True))
 
     assert "1 notified-in-flight" in bg_report, bg_report
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="tasknotif_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

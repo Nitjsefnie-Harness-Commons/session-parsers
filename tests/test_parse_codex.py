@@ -72,7 +72,6 @@ def test_cached_tokens_are_subtracted_not_added():
     expected = (10_000 * 5.00 + 90_000 * 0.50 + 1_000 * 30.00) / 1e6
     assert abs(cost - expected) < 1e-12, (cost, expected)
     assert long_ctx is False
-    return 0
 
 
 def test_cache_write_is_its_own_subset_and_rate():
@@ -81,7 +80,6 @@ def test_cache_write_is_its_own_subset_and_rate():
     assert fresh == 20_000, fresh
     expected = (20_000 * 5.00 + 60_000 * 0.50 + 20_000 * 6.25) / 1e6
     assert abs(cost - expected) < 1e-12, (cost, expected)
-    return 0
 
 
 def test_long_context_multiplier_applies_to_whole_request():
@@ -92,7 +90,6 @@ def test_long_context_multiplier_applies_to_whole_request():
     assert flag_below is False and flag_above is True
     # The multiplier applies to the ENTIRE request, not the overflow portion.
     assert cost_above > cost_below * 1.9, (cost_below, cost_above)
-    return 0
 
 
 def test_model_variants_map_to_distinct_rates():
@@ -102,7 +99,6 @@ def test_model_variants_map_to_distinct_rates():
     # An unknown variant must not silently price as the cheapest tier.
     assert _PC.rates_for_model("gpt-5.7-unknown") is _PC.FALLBACK_RATES
     assert _PC.rates_for_model(None) is _PC.FALLBACK_RATES
-    return 0
 
 
 def test_rates_override_parses_and_rejects_junk():
@@ -114,14 +110,12 @@ def test_rates_override_parses_and_rejects_junk():
             _PC.parse_rates(bad)
         except ValueError:
             continue
-        return "parse_rates accepted %r" % bad
-    return 0
+        raise AssertionError("parse_rates accepted %r" % bad)
 
 
 def test_verbose_is_a_real_alias_for_full():
     args = _PC.build_parser().parse_args(["rollout.jsonl", "--verbose"])
     assert args.full is True
-    return 0
 
 
 # ------------------------------------------------- cumulative counter math
@@ -143,7 +137,6 @@ def test_duplicate_token_counts_are_not_double_counted():
     assert len(reqs) == 2, [r["usage"] for r in reqs]
     assert sum(r["usage"]["input_tokens"] for r in reqs) == 3000
     assert sum(r["usage"]["output_tokens"] for r in reqs) == 30
-    return 0
 
 
 def test_forked_baseline_is_excluded_from_this_sessions_cost():
@@ -174,7 +167,6 @@ def test_forked_baseline_is_excluded_from_this_sessions_cost():
     assert own_output == 150, own_output
     # And the inherited baseline really is in the file, unspent by us.
     assert reqs[-1]["cumulative"]["input_tokens"] == 5_005_000
-    return 0
 
 
 def test_delta_sum_telescopes_to_the_cumulative_total():
@@ -194,7 +186,6 @@ def test_delta_sum_telescopes_to_the_cumulative_total():
         reqs = _PC.request_usage(_events(path))
     assert sum(r["usage"]["input_tokens"] for r in reqs) == 9000
     assert sum(r["usage"]["output_tokens"] for r in reqs) == 55
-    return 0
 
 
 # -------------------------------------------------------- model attribution
@@ -213,7 +204,6 @@ def test_model_comes_from_the_preceding_turn_context():
         reqs = _PC.request_usage(_events(path))
     assert [r["model"] for r in reqs] == ["gpt-5.6-sol", "gpt-5.6-terra"], \
         [r["model"] for r in reqs]
-    return 0
 
 
 def test_backfill_only_when_the_file_declares_one_model():
@@ -236,7 +226,6 @@ def test_backfill_only_when_the_file_declares_one_model():
         mixed_reqs = _PC.request_usage(_events(mixed))
     assert single_reqs[0]["model"] == "gpt-5.6-sol", single_reqs[0]["model"]
     assert mixed_reqs[0]["model"] is None, mixed_reqs[0]["model"]
-    return 0
 
 
 # ------------------------------------------------------------- extraction
@@ -250,7 +239,6 @@ def test_exec_command_string_survives_js_quoting():
     assert _PC.js_string_value(src, "workdir") == "/root"
     assert _PC.js_string_value(src, "missing") is None
     assert _PC.exec_apis(src) == ["exec_command"]
-    return 0
 
 
 def test_js_string_preserves_windows_paths_and_unknown_escapes():
@@ -258,13 +246,11 @@ def test_js_string_preserves_windows_paths_and_unknown_escapes():
     assert _PC.js_string_value(src, "cmd") == r"rg \d+ C:\Users\me\src"
     assert _PC.js_string_value(src, "workdir") == r"C:\work"
     assert _PC.js_string_value(r'{cmd:"\u0041\x42\q"}', "cmd") == "AB\\q"
-    return 0
 
 
 def test_exec_apis_lists_every_tool_in_first_seen_order():
     src = "tools.apply_patch({}); tools.exec_command({}); tools.apply_patch({})"
     assert _PC.exec_apis(src) == ["apply_patch", "exec_command"]
-    return 0
 
 
 def test_failed_script_output_is_classified_as_an_error():
@@ -280,7 +266,6 @@ def test_failed_script_output_is_classified_as_an_error():
                                    "text": "Script running with cell ID 15"}]})
     assert ok[1]["ok"] is True and bad[1]["ok"] is False
     assert bg[1]["bg"] is True
-    return 0
 
 
 def test_tool_calls_pair_with_their_outputs_by_call_id():
@@ -305,7 +290,6 @@ def test_tool_calls_pair_with_their_outputs_by_call_id():
     assert calls[0].get("result") is not None
     assert calls[1].get("result") is None  # orphan: --tool-orphans finds this
     assert calls[0]["cmd"] == "ls"
-    return 0
 
 
 def test_same_basename_files_do_not_merge_usage_or_tool_pairs():
@@ -339,7 +323,6 @@ def test_same_basename_files_do_not_merge_usage_or_tool_pairs():
     assert {r["model"] for r in reqs} == {"gpt-5.6-sol", "gpt-5.6-terra"}
     calls = [e for e in evs if e["kind"] == "tool_call"]
     assert [c["result"]["text"] for c in calls] == ["result0", "result1"]
-    return 0
 
 
 def test_session_id_glob_characters_are_literal():
@@ -354,7 +337,6 @@ def test_session_id_glob_characters_are_literal():
             assert _PC.resolve_target("id[1]") == [literal]
         finally:
             _PC.DEFAULT_ROOT = old_root
-    return 0
 
 
 def test_malformed_lines_are_skipped_not_fatal():
@@ -371,7 +353,6 @@ def test_malformed_lines_are_skipped_not_fatal():
         evs = _events(path)
     kinds = [e["kind"] for e in evs]
     assert "meta" in kinds and "user" in kinds, kinds
-    return 0
 
 
 def test_timestamps_normalize_to_utc():
@@ -380,7 +361,6 @@ def test_timestamps_normalize_to_utc():
     assert got.hour == 10 and got.utcoffset().total_seconds() == 0
     assert _PC.parse_ts(None) is None
     assert _PC.parse_ts("not a time") is None
-    return 0
 
 
 def test_forks_mode_reports_shared_ids_and_inherited_baselines():
@@ -409,43 +389,3 @@ def test_forks_mode_reports_shared_ids_and_inherited_baselines():
     assert "inherited from parent" in text, text
     # total_tokens 4,000,500 at the first snapshot, less its own 505.
     assert "3,999,995" in text, text
-    return 0
-
-
-def main():
-    ran = failed = 0
-    for fn in (test_cached_tokens_are_subtracted_not_added,
-               test_cache_write_is_its_own_subset_and_rate,
-               test_long_context_multiplier_applies_to_whole_request,
-               test_model_variants_map_to_distinct_rates,
-               test_rates_override_parses_and_rejects_junk,
-               test_verbose_is_a_real_alias_for_full,
-               test_duplicate_token_counts_are_not_double_counted,
-               test_forked_baseline_is_excluded_from_this_sessions_cost,
-               test_delta_sum_telescopes_to_the_cumulative_total,
-               test_model_comes_from_the_preceding_turn_context,
-               test_backfill_only_when_the_file_declares_one_model,
-               test_exec_command_string_survives_js_quoting,
-               test_js_string_preserves_windows_paths_and_unknown_escapes,
-               test_exec_apis_lists_every_tool_in_first_seen_order,
-               test_failed_script_output_is_classified_as_an_error,
-               test_tool_calls_pair_with_their_outputs_by_call_id,
-               test_same_basename_files_do_not_merge_usage_or_tool_pairs,
-               test_session_id_glob_characters_are_literal,
-               test_malformed_lines_are_skipped_not_fatal,
-               test_timestamps_normalize_to_utc,
-               test_forks_mode_reports_shared_ids_and_inherited_baselines):
-        rc = fn()
-        if rc:
-            print("  FAIL  %s: %s" % (fn.__name__, rc))
-            failed += 1
-        else:
-            # Say so on success too: silence looks like an empty collection.
-            print("  PASS  %s" % fn.__name__)
-        ran += 1
-    print("\n%d/%d passed" % (ran - failed, ran))
-    return 1 if failed else 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

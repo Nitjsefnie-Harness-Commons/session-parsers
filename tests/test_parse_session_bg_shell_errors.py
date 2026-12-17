@@ -102,11 +102,3 @@ def test_errored_result_that_never_read_the_output_is_not_a_read(tmp):
             (contents, None, {"name": "TaskOutput", "tool_input": {"task_id": TID}})):
         report = _report(tmp, content, command, **call)
         assert "read=L6 [" in report, (content, report)
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="bgshellerr_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

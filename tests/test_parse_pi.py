@@ -599,11 +599,3 @@ def test_run_segment_writes_to_the_given_stream(tmp):
     sink = io.StringIO()
     assert _PP.run_segment(evs, args, sink) == 0
     assert sink.getvalue().strip() == "08-29 10:00:00  user: list the files"
-
-
-def main():
-    return _util.runner(_util.collect(globals()), tmp_prefix="parsepi_")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
