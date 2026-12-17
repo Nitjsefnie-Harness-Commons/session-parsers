@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow == 'audit' && format('audit-{0}', github.event_name == 'push' && github.sha || github.ref) || format('audit-called-{0}', github.run_id) }}
+  group: ${{ github.workflow == 'audit' && format('audit-{0}', github.ref) || format('audit-called-{0}', github.run_id) }}
   cancel-in-progress: true
 jobs:
   pip-audit:
@@ -18,16 +18,16 @@ jobs:
         with:
           persist-credentials: false
       - name: Audit dependencies
-        uses: Nitjsefnie-Actions/dependency-audit@3d13d658034f6ef9aad97300b1b2fb3c35eced35 # v1.1.0
+        uses: Nitjsefnie-Actions/dependency-audit@afd328c7470f02cf263f735066b78982739f24dd # v1.1.2
         with:
-          manifests: 'requirements-dev.txt requirements-test.txt'
+          manifests: 'requirements*.txt'
           pip-audit-requirements: 'requirements-pip-audit.txt'
           python-version: '3.15'
-          only-binary: 'false'
+          only-binary: 'true'
           require-hashes: 'false'
-          install-retry: 'none'
+          install-retry: 'pip'
           audit-options: ''
-          retry-on: 'transport'
+          retry-on: 'transport-and-service'
           audit-retry: 'three-attempts'
           project: 'false'
           pyproject-extras: 'false'
@@ -35,3 +35,6 @@ jobs:
           sdist-wheels: ''
           sdist-wheels-for: ''
           ignore-vulns: ''
+          ecosystems: 'python'
+          node-version: '24.24.0'
+          pnpm-version: '12.23.0'
