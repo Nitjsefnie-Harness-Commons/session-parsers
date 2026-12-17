@@ -139,11 +139,8 @@ from typing import TextIO
 # stdlib (`lzma`), so reading either form needs no third-party dependency.
 JSONL_SUFFIXES = (".jsonl", ".jsonl.xz")
 
-# The two shell tools. They carry the same `command` / `run_in_background` /
-# result shape, so every mode that reasons about "a shell call" must accept
-# both. Keying on Bash alone made PowerShell activity invisible to bg-task
-# tracking, the command log, shell-error triage and the redirect-then-read
-# check — on a Windows box that is a large fraction of all shell calls.
+# The two shell tools share the `command` / `run_in_background` / result shape,
+# so every mode that reasons about "a shell call" must accept both.
 _SHELL_TOOLS = ("Bash", "PowerShell")
 
 
@@ -474,11 +471,8 @@ def _parse_assistant_content(content, line_num: int, ts: str, model: str = "(unk
                 "line": line_num, "type": "assistant_text", "ts": ts, "detail": c["text"],
             })
         elif ctype in ("tool_use", "server_tool_use"):
-            # server_tool_use (advisor, web_search, web_fetch, ...) is a
-            # provider-executed tool call. Route it through the same path as a
-            # normal tool_use so every server tool surfaces in
-            # --tools/--stats/--tool/--timeline/--latency, instead of the
-            # near-dead "server_tool_call" type that no mode consumed.
+            # server_tool_use (advisor, web_search, ...) is a provider-executed
+            # tool call: every mode must see it as one.
             out.append(_build_tool_call_event(c, line_num, ts))
         elif ctype == "thinking":
             think = c.get("thinking", "")
@@ -487,11 +481,8 @@ def _parse_assistant_content(content, line_num: int, ts: str, model: str = "(unk
                     "line": line_num, "type": "thinking", "ts": ts, "detail": think,
                 })
         elif isinstance(ctype, str) and ctype.endswith("_tool_result"):
-            # Server-tool results (advisor_tool_result, web_search_tool_result,
-            # ...) arrive as assistant-content blocks carrying the originating
-            # call's tool_use_id. Emit them as tool_result events so they pair
-            # with the call (no false --tool-orphans) and surface in
-            # --results / --pairs / --errors / --latency.
+            # Server-tool results arrive as assistant-content blocks; emit them
+            # as tool_result events so they pair with their call.
             result_text, is_error = _extract_server_result_text(c.get("content", ""))
             out.append({
                 "line": line_num, "type": "tool_result", "ts": ts,
@@ -777,15 +768,8 @@ def extract_events(
     """
     events: list[dict] = []
     meta_events: list[dict] = []
-    # Claude Code splits one assistant API response into N JSONL records when
-    # the response has multiple content blocks (thinking + text + tool_use).
-    # Each record usually carries the SAME top-level `usage` block — but for
-    # streaming responses the per-record `output_tokens` can lag (intermediate
-    # records report a partial count, the final record carries the aggregate).
-    # input/cache_create/cache_read are reliably identical across records.
-    # Dedup by requestId; on duplicate, MERGE numeric usage fields by max so
-    # we capture the final aggregate regardless of record order. Records with
-    # empty requestId (legacy data) are not deduped.
+    # One API response split into N records repeats its usage, but streaming
+    # records can lag on output_tokens: dedup by requestId and merge by max.
     seen_request_events: dict[str, dict] = {}
     json_loads = json.loads
     # Fast path: when caller passes a pattern with no regex metacharacters
@@ -1470,21 +1454,10 @@ def compute_cache(meta_events: list[dict]) -> str:
 
     # Cost estimation — per-model API pricing per
     # https://platform.claude.com/docs/en/about-claude/pricing.md (USD/MTok,
-    # ex-VAT). Cache writes are split by TTL: 5m write = 1.25× base input, 1h
-    # write = 2× base input. Tokens recorded as `cache_creation_input_tokens`
-    # without an `ephemeral_*` split (older SDK versions) are charged at the
-    # 5m rate (the cheaper of the two — conservative undercount, not overcount).
-    # Order: most-specific keys first so substring match doesn't misroute
-    # `claude-opus-4-7` to `claude-opus-4` etc.
-    # Naming conventions in real model IDs:
-    #   Claude 4.x family: `claude-<family>-<major>-<minor>[-<date>]`
-    #     e.g. claude-opus-4-7, claude-haiku-4-5-20251001
-    #   Claude 3.x family: `claude-3[-<minor>]-<family>-<date>`
-    #     e.g. claude-3-haiku-20240307, claude-3-5-haiku-20241022,
-    #          claude-3-opus-20240229, claude-3-7-sonnet-20250219
-    # Substrings below MUST match the real ID format. Order matters
-    # (most-specific first) so the substring loop doesn't misroute
-    # claude-opus-4-7 to claude-opus-4 etc.
+    # ex-VAT). Cache writes: 5m = 1.25× base input, 1h = 2×; an unsplit
+    # `cache_creation_input_tokens` is charged at the cheaper 5m rate.
+    # Keys are substrings of real IDs (`claude-opus-4-7`, `claude-3-5-haiku-<date>`),
+    # most-specific first so `claude-opus-4-7` never routes to `claude-opus-4`.
     MODEL_RATES = {
         # Claude 5 family
         "claude-fable-5":      {"fresh": 10.00, "create_5m": 12.50, "create_1h": 20.00, "read": 1.00, "output": 50.00},
@@ -1879,13 +1852,8 @@ def _reply_latency_pairs(events: list[dict]) -> list[tuple[float, dict, str]]:
             continue
         if _is_interrupt_user_msg(e):
             continue  # interrupt is a terminator, never an anchor
-        # Folder mode merges every session file into one ts-sorted list, so an
-        # anchor near the end of session A can otherwise pair with the first
-        # event of a DIFFERENT session B that started hours later (a bogus
-        # multi-hour "reply latency"). Confine the terminator walk to the
-        # anchor's own source file; a cross-file event is skipped, never a
-        # terminator or a superseder. Single-file mode: every `src` is equal, so
-        # this is a no-op. `src` is always set by extract_events / _build_from_cache.
+        # Folder mode merges every file into one ts-sorted list: confine the
+        # terminator walk to the anchor's own file, or it pairs across sessions.
         src = e.get("src")
         if (src, e.get("line", 0)) in replayed:
             continue  # re-dispatch replay: invisible for latency pairing
@@ -2304,12 +2272,8 @@ def compute_reply_latency_word(
 
 _TASK_ID_RE = re.compile(r"Command running in background with ID:\s*(\w+)")
 _TASK_OUTPUT_RE = re.compile(
-    # Anchor on `.output` (canonical bg-task suffix) so the capture stops at
-    # the path, not at trailing sentence punctuation. Claude Code 2.1.143+
-    # tool_results phrase the launch confirmation as
-    # `Output is being written to: <path>. You will be notified...` — the
-    # `\S+` form gobbled the sentence-terminating period and broke Pass 3's
-    # exact-string lookup against Read/Bash file_path arguments.
+    # Anchor on `.output` so the capture stops at the path, not at the
+    # sentence's closing period (`... to: <path>. You will be notified`).
     r"Output is being written to:\s*(\S+?\.output)\b"
 )
 _EXIT_CODE_RE = re.compile(r"Exit code \d+")
@@ -2532,18 +2496,11 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
             task["summary"] = "Stopped by agent (TaskStop)"
 
     # Pass 3: find successful Read / Bash / TaskOutput access of each task.
-    # Path comparisons are separator- and case-normalized: on Windows the
-    # launch detail records backslash paths while agents routinely Read/tail
-    # the same file with forward slashes — an exact-string match silently
-    # drops those legitimate reads (observed 2026-06-10: 10 tasks flagged
-    # never-read despite tail/TaskOutput consumption of every one).
+    # Paths are separator- and case-normalized: Windows launches record
+    # backslash paths that agents read with forward slashes.
     def _norm_path(p: str) -> str:
-        # Canonicalize Windows drive spellings too: C:\x, C:/x, /c/x and
-        # /cygdrive/c/x all denote the same file, but the launch record
-        # stores the first while git-bash commands use the third. The
-        # lookbehind admits start/whitespace/quotes/`(`/`=` because this
-        # also normalizes whole shell commands, where the path follows the
-        # command name (e.g. `tail -20 /c/Users/...`).
+        # C:\x, C:/x, /c/x and /cygdrive/c/x are one file; the lookbehind lets
+        # this normalize a path inside a whole shell command too.
         return re.sub(
             r"(?:(?<=^)|(?<=[\s'\"(=]))/(?:cygdrive/)?([a-z])/",
             lambda m: m.group(1) + ":/",
@@ -2557,9 +2514,8 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
         if e["type"] != "tool_call":
             continue
         # Skip an errored call (a hook block), except a shell `Exit code N`: it ran.
-        # shortcut: an `&&`/`set -e` chain that stopped before the read (bare
-        # `Exit code N`) is still credited, upgrade if a false read hides a
-        # real never-read in practice.
+        # shortcut: a chain that stopped before the read is still credited,
+        # upgrade if a false read hides a real never-read in practice.
         result = e.get("paired_result") or {}
         tool = e.get("tool_name")
         errored = bool(result.get("is_error"))
@@ -2572,13 +2528,8 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
                 task["read_ts"] = e["ts"]
                 task["read_line"] = e["line"]
         elif tool == "Grep":
-            # The Grep TOOL pointed at the output file is a real content read —
-            # the same act as `grep <pattern> <output-file>` through Bash, which
-            # has always counted. Omitting it produced a FALSE "never read"
-            # violation (observed 2026-07-28: a task Grepped twice, then flagged
-            # unread by the Stop hook). Only `output_mode: "content"` counts:
-            # the default `files_with_matches` returns just the path, which is
-            # metadata, not the output — the same reason ls/stat don't count.
+            # A content-mode Grep of the output file reads it, like `grep` in
+            # Bash; the default `files_with_matches` returns only the path.
             ti = e.get("tool_input") or {}
             if str(ti.get("output_mode") or "") == "content":
                 task = output_file_to_task.get(_norm_path(str(ti.get("path") or "")))
@@ -2595,13 +2546,8 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
                 task["read_ts"] = e["ts"]
                 task["read_line"] = e["line"]
         elif tool == "GetTask":
-            # Explicit model-issued GetTask (issue #383): the harness-native
-            # poll for a background task, keyed by taskId like TaskOutput. A
-            # result with status completed + non-empty result.content IS the
-            # task output — the model read it there. status=working results
-            # carry no result.content yet and do NOT count (nothing read).
-            # result.isError is ignored: for a background command it means
-            # the command exited nonzero, not that the read failed.
+            # GetTask polls a task by taskId; a completed result carrying
+            # content is the task output, read there.
             ti = e.get("tool_input") or {}
             task = tasks.get(ti.get("taskId") or "")
             if task:
@@ -2612,17 +2558,9 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
                         task["read_line"] = e["line"]
         elif tool in _SHELL_TOOLS:
             cmd = (e.get("tool_input") or {}).get("command", "")
-            # Only count commands that read file content, not ls/stat/lsof/wc.
-            # Content-consuming tools: pager/printer (cat, head, tail, less, more),
-            # search (grep, rg), stream processors (awk, sed), structured-data
-            # readers (jq). Metadata-only tools (ls, stat, file, lsof, wc) are
-            # excluded — they don't read content in a way that counts as "I saw
-            # the output." The PowerShell cmdlet forms (Get-Content/gc, Select-
-            # String/sls, findstr) count for the same reason their Unix
-            # equivalents do, and so do interpreters (python, perl, ruby,
-            # node) opening the file from inline code. Line and byte
-            # printers (cut, tac, nl, sort, uniq, fold, column, strings, xxd,
-            # od, bat) print content just as head does.
+            # Only commands that print file content count (printers, search,
+            # stream processors, interpreters, their PowerShell forms), not
+            # metadata-only tools such as ls/stat/lsof/wc.
             if not re.search(
                 r"\b(cat|head|tail|less|more|grep|rg|awk|sed|jq|cut|tac|nl|sort|uniq|fold|column|strings|xxd|od|bat"
                 r"|python[0-9.]*|perl|ruby|node"
@@ -2643,23 +2581,9 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
                     task["read_ts"] = e["ts"]
                     task["read_line"] = e["line"]
 
-    # Pass 3.5: harness-delivered completions (issue #383). The completion
-    # notification can carry the task's output INLINE as taskDelivery — the
-    # session read it there, whether or not any tool ever opened the .output
-    # file. Two record shapes deliver it: top-level on a task-notification
-    # `user` record (origin.kind: task-notification), and nested under
-    # `attachment` on a queued_command attachment record (mid-turn delivery).
-    # result.isError is ignored: for a background command it means the command
-    # exited nonzero, not that the delivery failed — and a failed task's
-    # output is the one that most needs reading.
-    #
-    # A delivery usually PRECEDES any .output-file read (it arrives with the
-    # notification; a file read after a false "never read" block is a
-    # redundant reread of output the session already had). Pass 3 has already
-    # run by the time we get here, so where both exist the EARLIER
-    # consumption wins the read citation: a delivery rewrites an
-    # already-recorded read only when its timestamp is strictly older. An
-    # empty-timestamp event never wins (it would corrupt the read fields).
+    # Pass 3.5: a completion that carries the output INLINE as taskDelivery
+    # (on a task-notification user record or a queued_command attachment) is a
+    # read. The EARLIER of it and a Pass 3 read wins; an empty timestamp never does.
     for e in events:
         if e.get("type") != "user_message":
             continue
@@ -2684,32 +2608,13 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
             task["read_ts"] = m["ts"]
             task["read_line"] = m["line"]
 
-    # Notification delivery: a task-notification is "delivered to the agent"
-    # once the server has moved it out of the pending queue via any of three
-    # observed paths:
-    #
-    #   1. `dequeue`: normal path — the agent's next turn pops the
-    #      notification off the queue as fresh input.
-    #   2. `enqueue(task-notif) → remove`: server cleanup after inline
-    #      delivery via a Stop-hook warning.  The warning text contains the
-    #      task summary, so the agent saw it; the queue entry is then
-    #      removed as redundant.
-    #   3. Raw `<task-notification>` content injected directly into a
-    #      user-message event (bypasses the queue entirely — the
-    #      notification appears as a literal user content block at the head
-    #      of the next turn's input).
-    #
-    # Before a notification hits any of these, it's genuinely pending and
-    # the agent has no way to know the task finished — any Stop-hook check
-    # in that window would falsely classify it as "notified but never read"
-    # (the original race bug).
-    #
-    # FIFO pairing runs against ALL enqueues (not just task-notifications)
-    # because user-typed text sits in the same queue and a dequeue could be
-    # consuming either.  `popAll`'s effect on the queue is not simulated
-    # (semantics not fully characterized from transcript evidence alone);
-    # the conservative consequence is that popAll-cleared task-notifs land
-    # in in-flight rather than never-read.
+    # Notification delivery: a task-notification reaches the agent by
+    #   1. `dequeue` — the next turn pops it as fresh input;
+    #   2. `enqueue → remove` — cleanup after inline Stop-hook delivery;
+    #   3. raw `<task-notification>` content in a user-message event.
+    # Until then it is pending, and "never read" would be a false flag.
+    # FIFO pairing covers ALL enqueues: user text shares the queue. `popAll`
+    # is not simulated, so a popAll-cleared notification stays in-flight.
     pending_queue: list[tuple[int, str | None]] = []
     delivered: dict[str, int] = {}  # task_id -> delivery-signal line
     prev_qop: dict | None = None
@@ -2730,14 +2635,8 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
             if tid:
                 delivered[tid] = m["line"]
         elif op == "remove" and prev_qop is not None and prev_qop.get("operation") == "enqueue":
-            # Path 2: enqueue → remove pair = server cleanup after inline
-            # hook delivery.  Only treat as delivered if (a) the enqueued
-            # item was a task-notification (user-text enqueue→remove is
-            # the "user edited the typing buffer" pattern, not delivery),
-            # AND (b) the remove happens within ~1s of the enqueue.  A
-            # remove seconds/minutes after the enqueue is targeting some
-            # other item, not the just-enqueued one — the task-notif will
-            # be delivered later via a normal dequeue.
+            # Path 2 only for a task-notification enqueue (user text is a
+            # buffer edit) removed within ~1s; a later remove targets another item.
             prev_content = prev_qop.get("content", "") or ""
             if "task-notification" in prev_content:
                 t_enq = parse_timestamp(prev_qop.get("ts", ""))
@@ -2754,10 +2653,7 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
                                 break
         prev_qop = m
 
-    # Path 3: raw `<task-notification>` content injected as a user_message
-    # (not a tool_result, not a stop-hook warning — direct content inject
-    # at the head of a turn).  Only the first appearance per tid counts,
-    # and only if that tid isn't already recorded as delivered via 1 or 2.
+    # Path 3: raw `<task-notification>` user_message; first per tid, after 1 and 2.
     for e in events:
         if e.get("type") != "user_message":
             continue
@@ -2769,16 +2665,11 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
             tid = mid.group(1)
             delivered.setdefault(tid, e["line"])
 
-    # Path 4: an attachment notification is the notification entering the
-    # conversation, so it is delivery too. A lead's mid-turn attachment for an
-    # enqueue never dequeued is not: its enqueue stays the record, still in flight.
+    # Path 4: an attachment notification is the notification entering the conversation.
     for tid, line in notified_by_attachment.items():
         delivered.setdefault(tid, line)
 
-    # `notified_line`/`notified_ts` on each task stays at the enqueue (or
-    # the TaskStop call for Pass 2.5 cases) — that's when the notification
-    # was created.  `delivered` is used only for categorization (in-flight
-    # vs never-read); it doesn't overwrite the notify fields.
+    # `delivered` only categorizes (in-flight vs never-read); notify fields stay.
 
     # Categorize (skip agent tasks — their summary is in the notification)
     launched_never_notified = []
@@ -2792,21 +2683,14 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
         if t["launch_ts"] and not t["notified_ts"]:
             launched_never_notified.append(t)
         elif t["notified_ts"] and not t["read_ts"]:
-            # Skip "never read" classification when the output file is gone.
-            # Cross-session restarts and /tmp cleanup can delete /tmp/claude-*
-            # task outputs, leaving notified-but-never-read tasks unreadable.
-            # Reporting them as violations spams the bg-task-read-check Stop
-            # hook every turn and the agent has no way to satisfy the rule.
-            # (dispatcher reported 9 such tasks on 2026-05-05.)
+            # An output file that is gone (restart, /tmp cleanup) cannot be
+            # read, so flagging it as never-read is a violation nobody can fix.
             outf = t.get("output_file")
             if outf and not os.path.exists(outf):
                 expired.append(t)
                 continue
             if t.get("status") == "stopped":
-                # TaskStop'd by the agent: partial output may still be worth
-                # reading to confirm why the kill was warranted.  Skip the
-                # delivery check — TaskStop is its own terminal signal from
-                # Pass 2.5, independent of the notification queue.
+                # TaskStop is its own terminal signal: no delivery check.
                 notified_never_read.append(t)
             else:
                 tid = t.get("task_id") or ""
@@ -3595,12 +3479,7 @@ def compute_context_growth(events: list[dict], meta_events: list[dict]) -> str:
     """
     lines = ["CONTEXT GROWTH", "=" * 40]
 
-    # Collect assistant_usage records chronologically. Skip <synthetic>
-    # records — Claude Code injects these for harness-driven stubs (e.g.
-    # post-/exit "No response requested.", interrupted partial responses)
-    # with all-zero usage and no requestId. They aren't real model turns
-    # and would otherwise clobber the legitimate "last usage before next
-    # boundary" pick further down.
+    # <synthetic> records are zero-usage harness stubs, not model turns.
     usage_records: list[dict] = []
     for m in meta_events:
         if m["type"] != "assistant_usage":
@@ -3612,12 +3491,8 @@ def compute_context_growth(events: list[dict], meta_events: list[dict]) -> str:
         create = u.get("cache_creation_input_tokens", 0) or 0
         read = u.get("cache_read_input_tokens", 0) or 0
         output = u.get("output_tokens", 0) or 0
-        # CONTEXT GROWTH must reflect the size of context fed to a SINGLE API
-        # call, not the per-turn billing rollup. When `usage.iterations` is
-        # present with >1 entries (advisor() sub-calls, sub-agent invocations,
-        # retry iterations), the top-level usage sums per-iteration cache_read
-        # across separate API calls — that sum is billing, not context. Take
-        # the per-iteration peak so the column actually measures "context".
+        # Context is one API call's input: with several `usage.iterations` the
+        # top-level sum is billing, so take the per-iteration peak.
         iters = u.get("iterations") or []
         if len(iters) > 1:
             total_input = max(
@@ -3639,14 +3514,8 @@ def compute_context_growth(events: list[dict], meta_events: list[dict]) -> str:
         lines.append("(no assistant_usage records found)")
         return "\n".join(lines)
 
-    # Collect user text message lines as turn boundaries.
-    # A user message that is purely tool_result content is mid-turn
-    # (the assistant called a tool, got a result, and continues).
-    # Only messages with actual user text start a new turn.
-    # Same anchor filter as compute_reply_latency: harness instrumentation
-    # bursts (<bash-input>, <command-name>, …) and `[Request interrupted
-    # by user]` markers are NOT turn boundaries — they fire mid-turn or
-    # in groups of 3 with identical timestamps.
+    # Turn boundaries: user text messages, with compute_reply_latency's anchor
+    # filter (instrumentation and interrupt markers fire mid-turn).
     user_lines: set[int] = set()
     for e in events:
         if e["type"] != "user_message":

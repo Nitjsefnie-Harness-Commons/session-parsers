@@ -14,31 +14,21 @@ carry a second discriminator in `payload.type`.
 
 WHY THE COST MODES LOOK PARANOID
 --------------------------------
-Four properties of this format make the naive token sum wrong, each verified
-against a real 46-file corpus (2026-08-05):
+Four properties of this format make the naive token sum wrong:
 
-1. `info.total_token_usage` is a MONOTONIC CUMULATIVE counter, and a forked
-   thread INHERITS its parent's running total. 8 of 46 files opened at 43M-70M
-   tokens already on the clock. Summing the final value per file inflated that
-   corpus by 1.18x. This parser always differences consecutive cumulative
-   snapshots and never trusts a single total.
+1. `info.total_token_usage` is a CUMULATIVE counter that a forked thread
+   INHERITS from its parent, so this parser differences consecutive snapshots
+   and never trusts a single total.
 2. Duplicate `token_count` events repeat the previous `last_token_usage`
-   verbatim (47 consecutive repeats in one file). Summing `last_token_usage`
-   double-counts. A zero cumulative delta means no new request happened, so
-   differencing drops the duplicates for free.
-3. `cached_input_tokens` is a SUBSET of `input_tokens`, not an addend. Observed
-   cache rates run 90-98%, so adding rather than subtracting overstates fresh
-   input by ~40x.
-4. `token_count` payloads carry NO model field and NO agent id, while a single
-   session mixes models and folds subagent usage into the same counter. Model
-   attribution therefore comes from the most recent `turn_context` /
-   `thread_settings_applied` record preceding each token_count line.
+   verbatim; a zero cumulative delta means no new request, so differencing
+   drops them.
+3. `cached_input_tokens` is a SUBSET of `input_tokens`, not an addend.
+4. `token_count` carries NO model field and NO agent id while one session
+   mixes models, so a request's model comes from the most recent
+   `turn_context` / `thread_settings_applied` record before it.
 
-Pricing is ALWAYS computed at public API rates, even though these sessions ran
-on a ChatGPT subscription (`rate_limits.plan_type` is plus/pro, and
-`credits.has_credits` is false). The subscription is a billing arrangement, not
-a measure of what the work costs; the API rate is the comparable number. Use
-`--rates` to override the table.
+Pricing is ALWAYS at public API rates, even on a ChatGPT subscription: the API
+rate is the comparable measure of what the work costs. `--rates` overrides it.
 
 Read-only. Safe against a live rollout file being appended to.
 """
@@ -60,9 +50,8 @@ DEFAULT_ROOT = os.path.expanduser("~/.codex/sessions")
 # --------------------------------------------------------------------------
 # Pricing
 # --------------------------------------------------------------------------
-# Public OpenAI API list rates, USD per 1M tokens, as of the 2026-07-30 price
-# cut (Terra -20%, Luna -80%; Sol held at its launch rate). Cache reads keep the
-# 90% discount; explicit cache writes bill at 1.25x uncached input.
+# Public OpenAI API list rates, USD per 1M tokens, as of 2026-07-30. Cache reads
+# keep the 90% discount; explicit cache writes bill at 1.25x uncached input.
 SOL_RATES = {"input": 5.00, "cached": 0.50, "cache_write": 6.25, "output": 30.00}
 TERRA_RATES = {"input": 2.00, "cached": 0.20, "cache_write": 2.50, "output": 12.00}
 LUNA_RATES = {"input": 0.20, "cached": 0.02, "cache_write": 0.25, "output": 1.20}
@@ -568,12 +557,9 @@ def classify(rtype, payload):
 def backfill_models(events):
     """Attribute leading events in a file that precede its first model record.
 
-    A forked rollout replays the parent thread's history — including its
-    token_count records — before the new thread emits a turn_context, so the
-    first few hundred requests in a fork have no model in front of them. Where
-    the file declares EXACTLY ONE model overall there is only one answer, so
-    fill it in. Where a file mixes models the prefix stays unattributed rather
-    than guessing which side of the switch it belonged to.
+    A fork replays its parent's token_count records before its first
+    turn_context. Fill them only when the file declares EXACTLY ONE model; a
+    mixed file leaves the prefix unattributed rather than guess.
     """
     declared = defaultdict(set)
     for ev in events:
