@@ -7,7 +7,7 @@ name: release
 #
 # Two jobs, so that nothing holding a write token runs this repository's code
 # or installs a package: `build` does all of that read-only and hands over an
-# artifact; `publish` only checks, attests and uploads those bytes.
+# artifact; `publish` only checks and uploads those bytes.
 
 on:
   push:
@@ -98,10 +98,6 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
-      # Both for the provenance attestation: a Sigstore certificate is
-      # issued against the job's OIDC token.
-      id-token: write
-      attestations: write
 
     steps:
       - name: Refuse a ref that is not a tag
@@ -133,9 +129,6 @@ jobs:
           SESSION_PARSERS_REPO: ${{ github.repository }}
           SESSION_PARSERS_TAG: ${{ steps.tag.outputs.tag }}
           SESSION_PARSERS_REPLACE: ${{ inputs.replace }}
-        # Every refusal fires here, before the attestation below records a
-        # wheel this run would then not publish.
-        #
         # A release with assets is refused unless `replace` is set: assets
         # once published are what consumers already verified. A published
         # immutable release takes no new or replaced asset and its tag can
@@ -175,10 +168,6 @@ jobs:
             echo "action=clobber" >> "$GITHUB_OUTPUT"
           fi
           echo "draft=$draft" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: dist/*.whl
 
       - name: Attach the wheel and its checksums to the release
         env:
