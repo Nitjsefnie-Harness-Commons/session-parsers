@@ -403,8 +403,12 @@ def _with_queued_human_messages(events: list[dict], meta_events: list[dict]) -> 
         if m.get("type") != "attachment":
             continue
         raw = m.get("raw") or {}
-        attach = raw.get("attachment") or {}
-        origin = attach.get("origin") or {}
+        attach = raw.get("attachment")
+        if not isinstance(attach, dict):
+            continue
+        origin = attach.get("origin")
+        if not isinstance(origin, dict):
+            continue
         if (attach.get("type") != "queued_command"
                 or attach.get("commandMode") != "prompt"
                 or origin.get("kind") != "human"):

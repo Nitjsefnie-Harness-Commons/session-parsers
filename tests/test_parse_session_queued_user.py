@@ -101,6 +101,8 @@ def _mixed_fixture(tmp):
         _queued("a4", 8, "<task-notification>done too</task-notification>",
                 None, mode="task-notification"),
         _asst_rec("s2", "stopping", 9),
+        _queued("a5", 10, "typed as a shell command", "human", mode="bash",
+                humanTurn=True),
     ])
 
 
@@ -151,7 +153,19 @@ def test_peer_task_notification_and_originless_queued_stay_out(tmp):
         assert "peer says hello" not in out, (mode, out)
         assert "task-notification" not in out, (mode, out)
         assert "done too" not in out, (mode, out)
+        assert "shell command" not in out, (mode, out)
         assert "actually stop after the current step" in out, (mode, out)
+
+
+def test_a_non_dict_origin_is_skipped(tmp):
+    bad_origin = _queued("a1", 3, "origin is a string", None)
+    bad_origin["attachment"]["origin"] = "human"
+    path = _write(tmp, [_user_rec("u1", "start the task", 0), bad_origin,
+                        _human("a3", 5, "still shown")])
+    for mode in ("--user", "--conversation", "--timeline"):
+        out = _run(tmp, [path, mode])
+        assert "origin is a string" not in out, (mode, out)
+        assert "still shown" in out, (mode, out)
 
 
 def test_range_applies_to_the_queued_rows(tmp):
@@ -186,7 +200,10 @@ def test_folder_mode_orders_the_queued_row_by_timestamp(tmp):
     os.makedirs(folder)
     _write(folder, [_user_rec("u1", "first", 0), _user_rec("u2", "third", 9)],
            "a.jsonl")
-    _write(folder, [_human("a1", 5, "second")], "b.jsonl")
+    # b's queued row is line 3 at :05 while a's "third" is line 2 at :09, so a
+    # line-ordered merge would put "third" first.
+    _write(folder, [_asst_rec("s1", "one", 1), _asst_rec("s2", "two", 2),
+                    _human("a1", 5, "second")], "b.jsonl")
     out = _run(tmp, [folder, "--user", "--with-source"])
     assert [ln.split("USER: ")[1] for ln in out.splitlines()] == [
         "first", "second", "third"], out
