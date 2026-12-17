@@ -139,9 +139,9 @@ jobs:
         # A release with assets is refused unless `replace` is set: assets
         # once published are what consumers already verified. A published
         # immutable release takes no new or replaced asset and its tag can
-        # never be reused, so it is refused outright. `gh release create`
-        # drafts, uploads, then publishes, so an interrupted create leaves a
-        # draft, which gets its assets and is then published.
+        # never be reused, so it is refused outright. An interrupted create
+        # leaves a draft: with no assets it gets them and is published; with
+        # some it needs `replace`.
         run: |
           error="$RUNNER_TEMP/release-view.err"
           if ! found="$(gh release view "$SESSION_PARSERS_TAG" --repo "$SESSION_PARSERS_REPO" \
