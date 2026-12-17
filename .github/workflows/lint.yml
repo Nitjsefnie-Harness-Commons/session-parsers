@@ -38,6 +38,9 @@ jobs:
           # .git/config lets any later step reuse it.
           persist-credentials: false
 
+      # A commit whose scope names a workflow fails unless its type is `ci`.
+      - uses: Nitjsefnie-Actions/commit-scopes@8de5cf8631e2cbb0069ebf840918c07ff5f05f74 # v1.1.0
+
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"

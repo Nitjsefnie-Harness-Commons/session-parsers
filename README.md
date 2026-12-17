@@ -40,6 +40,10 @@ a brand-new module is untracked until you stage it, and pylint would
 otherwise report a clean run over every file except the one you just
 wrote.
 
+`actionlint` here is the `Nitjsefnie-OSC/actionlint` 1.7.12-queue.3 build
+the `actionlint` workflow installs: stock 1.7.12 rejects the `queue: max`
+key in `claim.yml`.
+
 Coverage:
 
 ```sh
@@ -63,10 +67,16 @@ entirely `parse_wire.py` (46.7%) and `parse_codex.py` (36.9%).
 | Workflow | What it does |
 | --- | --- |
 | `tests` | `run_tests.py` across 3 OSes × 3 Pythons, plus a single-run coverage job — the matrix would otherwise report the same coverage number nine times. |
-| `lint` / `types` | pylint + pycodestyle, and pyright. |
+| `lint` / `types` | pylint + pycodestyle, and pyright. The pycodestyle job also runs `Nitjsefnie-Actions/commit-scopes`, which fails a commit whose scope names a workflow unless its type is `ci`. |
 | `codeql` | Security analysis (Python only — no JS here). Findings go to the Security tab, never the build. Weekly cron on top of push, because a query published today would otherwise only ever run against files touched after it shipped. |
 | `audit` | `Nitjsefnie-Actions/dependency-audit`: pip-audit over both requirements files, each resolved to its full transitive tree. **Daily** cron: this answers "is a version we froze months ago still safe", and that answer changes with no commit here to hang it on. |
-| `actionlint` | `actionlint` + `zizmor` over the workflow YAML. A broken workflow does not go red, it silently stops running. |
+| `actionlint` | `actionlint` (the `Nitjsefnie-OSC` 1.7.12-queue.3 build) + `zizmor` over the workflow YAML. A broken workflow does not go red, it silently stops running. |
+| `secrets` | `Nitjsefnie-Actions/secret-scan`: gitleaks over the working tree and the whole git history. |
+| `comment share` | `Nitjsefnie-Actions/comment-ratchet`: gates the comment share of each tracked source file against a 15% target; records in `.github/comment-share.json` only tighten, and a push to `main` commits them. |
+| `size baseline` | `Nitjsefnie-Actions/size-ratchet`: gates each file's line count with a per-file ratchet that only tightens, and the `tests/` tree's total; records in `.github/size-baseline.json`, committed by a push to `main`. |
+| `pr gate` | `Nitjsefnie-Actions/pr-gate`: checks a pull request's description against `.github/PULL_REQUEST_TEMPLATE.md` and its assigned issues, and its commits for Conventional Commits subjects and author attribution. |
+| `pin test screen` | `Nitjsefnie-Actions/pin-guard`: screens a pull request's test files for assertions that pin a dependency and reports them as review comments. |
+| `claim` | `Nitjsefnie-Actions/claim`: a `/claim` comment takes an issue, `/unclaim` or `/release` drops it; claims are capped per repository role and expire after 7 days idle. |
 | `tag` | Watches `session_parsers/__init__.py`. When `__version__` changes on `main`, it waits for every other check on that commit and then pushes `v<version>`. |
 | `release` | Fires on that tag: runs every suite, builds the wheel, and publishes `SHA256SUMS` beside it. |
 
