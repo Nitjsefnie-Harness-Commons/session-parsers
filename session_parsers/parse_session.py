@@ -121,6 +121,7 @@ __version__ = "1.35.0"
 # Bump __version__ (SemVer) on every change to this module's behaviour, and in the
 # same release that changes it: `--version` is how a consumer tells builds apart.
 
+import importlib.util
 import io
 import json
 import lzma
@@ -133,6 +134,24 @@ from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from collections import Counter, defaultdict
 from typing import TextIO
+
+
+def _sibling(name: str):
+    """Module `name` from this file's own directory, never an installed copy:
+    the package's submodule, else (a by-path load, a script run) the file itself."""
+    if __package__:
+        return importlib.import_module(f"{__package__}.{name}")
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(f"{name}.py"))
+    if spec is None or spec.loader is None:
+        raise ImportError(f"no {name}.py beside {__file__}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_prompts = _sibling("_session_prompts")
+_is_prompt_text, _is_prompt_record, _prompt_lines, _ctx_turn_records = (
+    _prompts.is_prompt_text, _prompts.is_prompt_record, _prompts.prompt_lines, _prompts.ctx_turn_records)
 
 # Session JSONLs may be stored plain or transparently xz-compressed (the R2
 # bucket archives them per-object as `<name>.jsonl.xz`). xz decompression is
@@ -337,19 +356,22 @@ def _tool_call_detail(event: dict) -> str:
 
 def _parse_user_content(content, tool_use_result, line_num: int, ts: str,
                         rec_uuid: str = "",
-                        task_delivery: dict | None = None) -> list[dict]:
+                        task_delivery: dict | None = None,
+                        meta_events: list[dict] | None = None) -> list[dict]:
     """Events emitted by one user-role record's content field.
 
     ``task_delivery`` is the record's top-level ``taskDelivery`` object when
     it carries one (harness-delivered background-task completion,
     ``origin.kind: task-notification``). It rides on the emitted
     ``user_message`` event so the bg-task read detector can credit the
-    delivery as a read (issue #383).
+    delivery as a read (issue #383). A prompt record (`_is_prompt_record`)
+    flags one of its ``user_message`` events ``prompt``; an image prompt with
+    no such text books a ``prompt`` meta event in ``meta_events`` instead.
     """
     if isinstance(content, str):
         ev = {
             "line": line_num, "type": "user_message", "ts": ts, "detail": content,
-            "uuid": rec_uuid,
+            "uuid": rec_uuid, "prompt": content[:1].isalnum() or _is_prompt_text(content),
         }
         if task_delivery is not None:
             ev["taskDelivery"] = task_delivery
@@ -357,6 +379,7 @@ def _parse_user_content(content, tool_use_result, line_num: int, ts: str,
     if not isinstance(content, list):
         return []
     out: list[dict] = []
+    is_prompt = saw_image = False
     for c in content:
         ctype = c.get("type")
         if ctype == "tool_result":
@@ -378,11 +401,16 @@ def _parse_user_content(content, tool_use_result, line_num: int, ts: str,
         elif ctype == "text":
             ev = {
                 "line": line_num, "type": "user_message", "ts": ts, "detail": c["text"],
-                "uuid": rec_uuid,
+                "uuid": rec_uuid, "prompt": not is_prompt and _is_prompt_text(c["text"]),
             }
+            is_prompt = is_prompt or ev["prompt"]
             if task_delivery is not None:
                 ev["taskDelivery"] = task_delivery
             out.append(ev)
+        elif ctype == "image":
+            saw_image = True
+    if saw_image and not is_prompt and meta_events is not None:
+        meta_events.append({"type": "prompt", "line": line_num, "ts": ts})
     return out
 
 
@@ -512,8 +540,8 @@ def _merge_usage_max(a: dict, b: dict) -> dict:
       - flat int counters: input_tokens, cache_*_input_tokens, output_tokens
       - nested int dicts: cache_creation (ephemeral_*), server_tool_use
 
-    Used to consolidate multiple records for the same requestId where
-    output_tokens may differ due to streaming. Unknown keys (forward-compat
+    Used to consolidate the records of one request (requestId, else message
+    id) where output_tokens may differ due to streaming. Unknown keys (forward-compat
     for new API fields) are kept from `a` if present, else copied from `b`.
     """
     out = dict(a)
@@ -685,15 +713,16 @@ def _process_record_objs(objs, line_num, events, meta_events,
         })
         return
     for obj in objs:
+        ts = obj.get("timestamp", "")
+        msg_type = obj.get("type", "")
         if seen_uuids is not None:
             rec_uuid = obj.get("uuid")
             if rec_uuid:
                 if rec_uuid in seen_uuids:
+                    if msg_type == "user" and _is_prompt_record(obj):  # a directory sums each file's prompts
+                        meta_events.append({"type": "prompt", "line": line_num, "ts": ts})
                     continue
                 seen_uuids.add(rec_uuid)
-
-        ts = obj.get("timestamp", "")
-        msg_type = obj.get("type", "")
 
         if msg_type in _SKIP_MSG_TYPES:
             continue
@@ -710,7 +739,7 @@ def _process_record_objs(objs, line_num, events, meta_events,
         if role == "user":
             events.extend(_parse_user_content(
                 content, obj.get("toolUseResult"), line_num, ts,
-                obj.get("uuid", ""), obj.get("taskDelivery")
+                obj.get("uuid", ""), obj.get("taskDelivery"), meta_events
             ))
         elif role == "assistant":
             usage = msg.get("usage")
@@ -768,13 +797,13 @@ def extract_events(
     different wrapper (`isSidechain:true`, an `agentId`, a `slug`), so raw-
     line hashing does not catch them — but the inner `uuid` is identical.
     None disables the cross-file pass; single-file invocations rely solely
-    on per-file requestId merging (`_merge_usage_max`) and are unaffected.
+    on per-file merging by requestId, else message id (`_merge_usage_max`).
     Records without a `uuid` (e.g. legacy parse_error rows) are not deduped.
     """
     events: list[dict] = []
     meta_events: list[dict] = []
-    # One API response split into N records repeats its usage, but streaming
-    # records can lag on output_tokens: dedup by requestId and merge by max.
+    # One API response split into N records repeats its usage, but streaming records
+    # lag on output_tokens: merge by max, keyed by requestId, else message id.
     seen_request_events: dict[str, dict] = {}
     json_loads = json.loads
     # Fast path: when caller passes a pattern with no regex metacharacters
@@ -963,6 +992,7 @@ def compute_stats(events: list[dict], meta_events: list[dict] | None = None) -> 
     tool_counts = Counter()
     agent_spawns = []
     user_messages = 0
+    prompts = 0  # len(_prompt_lines(...)), counted in the walks below
     assistant_messages = 0
     tool_results = 0
     error_results = 0
@@ -986,6 +1016,8 @@ def compute_stats(events: list[dict], meta_events: list[dict] | None = None) -> 
             tool_counts["Agent"] += 1
         elif e["type"] == "user_message":
             user_messages += 1
+            if e.get("prompt"):
+                prompts += 1
         elif e["type"] == "assistant_text":
             assistant_messages += 1
         elif e["type"] == "tool_result":
@@ -1007,6 +1039,8 @@ def compute_stats(events: list[dict], meta_events: list[dict] | None = None) -> 
             dur = m["raw"].get("durationMs", 0) or 0
             turn_duration_ms_total += dur
             turn_duration_count += 1
+        elif m["type"] == "prompt":
+            prompts += 1
 
     # queue-operation breakdown
     queue_ops: Counter = Counter()
@@ -1053,6 +1087,7 @@ def compute_stats(events: list[dict], meta_events: list[dict] | None = None) -> 
             lines.append(f"Compute:    {td_str}  ({turn_duration_count} turns)")
     lines.append(f"Events:     {len(events)}")
     lines.append(f"User msgs:  {user_messages}")
+    lines.append(f"Prompts:    {prompts}")
     lines.append(f"Asst msgs:  {assistant_messages}")
     lines.append(f"Thinking:   {thinking_blocks}")
     lines.append(f"Tool calls: {sum(tool_counts.values())}")
@@ -1722,7 +1757,7 @@ _INSTRUMENTATION_USER_PREFIXES = (
     "<command-message>",
     "<command-args>",
 )
-_INTERRUPT_MARKER = "[Request interrupted by user"  # covers both "...user]" and "...user for tool use]"
+_INTERRUPT_MARKER = _prompts.INTERRUPT_MARKER  # covers both "...user]" and "...user for tool use]"
 
 
 def _is_instrumentation_user_msg(event: dict) -> bool:
@@ -3475,11 +3510,10 @@ def compute_timeline(events: list[dict], verbose: bool = False) -> str:
 def compute_context_growth(events: list[dict], meta_events: list[dict]) -> str:
     """Cumulative token count over time from assistant_usage records.
 
-    Derives turns from user text messages (turn boundaries) and
-    assistant_usage records (token snapshots).  For each turn the last
-    assistant_usage before the next user message is the representative
-    data point.  This replaces the old turn_duration join which silently
-    dropped turns that lacked a turn_duration record.
+    Derives turns from prompt records (turn boundaries, `_prompt_lines`) and
+    assistant_usage records (token snapshots), walked in line order.  For
+    each turn the last assistant_usage before the next prompt is the
+    representative data point.
 
     Shows turn number, timestamp, input tokens, output tokens, delta from
     previous input total.
@@ -3521,51 +3555,9 @@ def compute_context_growth(events: list[dict], meta_events: list[dict]) -> str:
         lines.append("(no assistant_usage records found)")
         return "\n".join(lines)
 
-    # Turn boundaries: user text messages, with compute_reply_latency's anchor
-    # filter (instrumentation and interrupt markers fire mid-turn).
-    user_lines: set[int] = set()
-    for e in events:
-        if e["type"] != "user_message":
-            continue
-        if _is_instrumentation_user_msg(e):
-            continue
-        if _is_interrupt_user_msg(e):
-            continue
-        user_lines.add(e["line"])
-
-    # Build turn records: walk usage records chronologically.
-    # When we encounter a user_message line between two usage records,
-    # that's a turn boundary — flush the previous turn's last usage.
-    usage_records.sort(key=lambda r: (r["ts"], r["line"]))
-
-    # Collect all line numbers that are turn boundaries, sorted
-    boundary_lines = sorted(user_lines)
-
-    # For each turn, find the last assistant_usage before the next
-    # turn boundary.  Strategy: walk usage records; when the next
-    # boundary is at or before the current usage line, flush.
-    turn_records: list[dict] = []
-    last_usage: dict | None = None
-    bi = 0  # boundary index
-
-    for rec in usage_records:
-        # Flush if we crossed a boundary
-        while bi < len(boundary_lines) and boundary_lines[bi] <= rec["line"]:
-            if last_usage is not None:
-                turn_records.append(last_usage)
-                last_usage = None
-            bi += 1
-        last_usage = rec
-
-    # Flush final turn
-    if last_usage is not None:
-        turn_records.append(last_usage)
-
-    # Drop turns with 0 input tokens — these are API refusals or interrupts
-    # that produced no tokens, and including them corrupts delta calculations
-    # (prev_input becomes 0, making the next real turn's delta equal to its
-    # entire cumulative context).
-    turn_records = [t for t in turn_records if t["input"] > 0]
+    # A 0-input turn (an API refusal or interrupt) is dropped: it would make the
+    # next real turn's delta its entire cumulative context.
+    turn_records = _ctx_turn_records(usage_records, _prompt_lines(events, meta_events))
 
     if not turn_records:
         lines.append("(no turns with usage data)")

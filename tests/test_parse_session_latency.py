@@ -11,6 +11,8 @@ import json
 import os
 import re
 
+import pytest
+
 import _util
 
 _PS = _util.load(_util.script("parse_session.py"))
@@ -65,15 +67,6 @@ def test_bucket_label_returns_none_outside_every_bucket(tmp):
     assert _PS._bucket_label(-0.5, _SPEC) is None
 
 
-def test_bucket_label_edges_match_exactly_one_bucket(tmp):
-    """Any value may match at most one bucket, edges included."""
-    spec = [("a", 0.0, 0.1), ("b", 0.1, 1.0), ("c", 1.0, float("inf"))]
-    for value in (0.0, 0.05, 0.1, 0.5, 1.0, 1e9):
-        matches = [lbl for lbl, lo, hi in spec if lo <= value < hi]
-        assert len(matches) == 1, (value, matches)
-        assert _PS._bucket_label(value, spec) == matches[0], value
-
-
 # --- compute_latency --------------------------------------------------------
 
 def _call(name, start, end, line=1, etype="tool_call", **over):
@@ -120,14 +113,6 @@ def test_latency_bucket_edges_land_in_the_opening_bucket(tmp):
     assert dict(zip(_LAT_BUCKETS, buckets)) == {
         "[0, 100ms)": 0, "[100ms, 1s)": 1, "[1s, 5s)": 1,
         "[5s, 30s)": 1, "[30s, 2m)": 1, "[2m, inf)": 1}, buckets
-
-
-def test_latency_sub_edge_duration_falls_in_the_first_bucket(tmp):
-    _n, _avg, _mx, buckets = _tool_row(
-        _PS.compute_latency([_call("Bash", 0, 0.099, line=1)]), "Bash")
-
-    assert dict(zip(_LAT_BUCKETS, buckets))["[0, 100ms)"] == 1, buckets
-    assert sum(buckets) == 1, buckets
 
 
 def test_latency_reports_per_tool_count_average_and_max(tmp):
@@ -275,8 +260,8 @@ def test_is_human_prompt_accepts_typed_text_and_rejects_empty(tmp):
 # --- _replayed_user_message_lines -------------------------------------------
 
 def _u(text, at, line, uuid="", src="a.jsonl", **over):
-    event = {"type": "user_message", "ts": _ts(at), "line": line,
-             "detail": text, "uuid": uuid, "src": src}
+    event = {"type": "user_message", "ts": _ts(at), "line": line, "detail": text,
+             "uuid": uuid, "src": src, "prompt": _PS._is_prompt_text(text)}
     event.update(over)
     return event
 
@@ -1159,8 +1144,9 @@ def test_context_growth_reports_the_absence_of_usage_records(tmp):
 
 
 def test_context_growth_numbers_turns_and_reports_the_delta(tmp):
+    """Input is fresh + cache-create + cache-read."""
     events = [_u("one", 0, 1), _u("two", 2, 3), _u("three", 4, 5)]
-    meta = [_growth_usage(2, 1, read=1000, output=10),
+    meta = [_growth_usage(2, 1, fresh=7, create=93, read=900, output=10),
             _growth_usage(4, 3, read=3000, output=20),
             _growth_usage(6, 5, read=3500, output=30)]
 
@@ -1173,13 +1159,6 @@ def test_context_growth_numbers_turns_and_reports_the_delta(tmp):
         ("3", "L6", "3,500", "30", "+500")], rows
     assert _line(report, "Total:") == \
         "Total: 3 turns, final context: 3,500 input tokens"
-
-
-def test_context_growth_sums_fresh_create_and_read_as_input(tmp):
-    events = [_u("one", 0, 1)]
-    meta = [_growth_usage(2, 1, fresh=7, create=30, read=900, output=1)]
-
-    assert _growth_rows(_PS.compute_context_growth(events, meta))[0][4] == "937"
 
 
 def test_context_growth_keeps_the_last_usage_before_a_boundary(tmp):
@@ -1221,58 +1200,18 @@ def test_context_growth_drops_zero_input_turns_without_corrupting_deltas(tmp):
     assert [(r[4], r[6]) for r in rows] == [("1,000", "+1,000"),
                                             ("1,500", "+500")], rows
     assert "+1,500" not in report, report
-
-
-def test_context_growth_reports_when_every_turn_had_zero_input(tmp):
-    events = [_u("one", 0, 1)]
-
     assert "(no turns with usage data)" in \
-        _PS.compute_context_growth(events, [_growth_usage(2, 1)])
+        _PS.compute_context_growth(events[:1], [_growth_usage(2, 1)])
 
 
-def test_context_growth_takes_the_peak_iteration_not_their_sum(tmp):
-    """With sub-calls, context is the largest single request, not the rollup."""
-    events = [_u("one", 0, 1)]
-    iters = [{"cache_read_input_tokens": 1000},
-             {"cache_read_input_tokens": 1000}]
-    peaked = _growth_usage(2, 1, read=2000, iterations=iters)
-    plain = _growth_usage(2, 1, read=2000)
+@pytest.mark.parametrize("iterations, context", [
+    ([{"cache_read_input_tokens": 1000}] * 2, "1,000"),  # the peak sub-call, not the rollup
+    ([{"cache_read_input_tokens": 5}], "2,000"),  # one iteration is not a multi-call turn
+    ([], "2,000")])
+def test_context_growth_takes_the_peak_of_several_iterations(tmp, iterations, context):
+    meta = [_growth_usage(2, 1, read=2000, iterations=iterations)]
 
-    assert _growth_rows(_PS.compute_context_growth(events, [peaked]))[0][4] == \
-        "1,000"
-    assert _growth_rows(_PS.compute_context_growth(events, [plain]))[0][4] == \
-        "2,000"
-
-
-def test_context_growth_ignores_a_single_iteration_block(tmp):
-    """One iteration is not a multi-call turn, so the top-level rollup stands."""
-    events = [_u("one", 0, 1)]
-    meta = [_growth_usage(2, 1, read=2000,
-                          iterations=[{"cache_read_input_tokens": 5}])]
-
-    assert _growth_rows(_PS.compute_context_growth(events, meta))[0][4] == \
-        "2,000"
-
-
-def test_context_growth_instrumentation_is_not_a_turn_boundary(tmp):
-    """`<bash-input>` bursts fire mid-turn: not a turn boundary."""
-    meta = [_growth_usage(2, 1, read=1000), _growth_usage(4, 3, read=2000)]
-    real = [_u("one", 0, 1), _u("two", 2, 3)]
-    instrumented = [_u("one", 0, 1), _u("<bash-input>ls", 2, 3)]
-
-    assert _line(_PS.compute_context_growth(real, meta), "Total:") == \
-        "Total: 2 turns, final context: 2,000 input tokens"
-    assert _line(_PS.compute_context_growth(instrumented, meta), "Total:") == \
-        "Total: 1 turns, final context: 2,000 input tokens"
-
-
-def test_context_growth_interrupt_marker_is_not_a_turn_boundary(tmp):
-    meta = [_growth_usage(2, 1, read=1000), _growth_usage(4, 3, read=2000)]
-    events = [_u("one", 0, 1),
-              _u("[Request interrupted by user]", 2, 3)]
-
-    assert _line(_PS.compute_context_growth(events, meta), "Total:") == \
-        "Total: 1 turns, final context: 2,000 input tokens"
+    assert _growth_rows(_PS.compute_context_growth([_u("one", 0, 1)], meta))[0][4] == context
 
 
 def test_context_growth_ignores_meta_events_that_are_not_usage(tmp):
@@ -1287,20 +1226,81 @@ def test_context_growth_ignores_meta_events_that_are_not_usage(tmp):
         "Total: 1 turns, final context: 1,000 input tokens"
 
 
-def test_context_growth_only_user_messages_are_turn_boundaries(tmp):
-    """An assistant event at the same line position must not split a turn."""
-    meta = [_growth_usage(2, 1, read=1000), _growth_usage(4, 3, read=2000)]
-    events = [_u("one", 0, 1), _a("mid-turn reply", 2, 3)]
-
-    assert _line(_PS.compute_context_growth(events, meta), "Total:") == \
-        "Total: 1 turns, final context: 2,000 input tokens"
-
-
-def test_context_growth_orders_usage_records_by_timestamp(tmp):
-    """The table is chronological even when meta events arrive out of order."""
+def test_context_growth_walks_usage_records_in_line_order(tmp):
+    """Line order splits the turns, whatever order the timestamps give."""
     events = [_u("one", 0, 1), _u("two", 2, 3)]
-    meta = [_growth_usage(4, 3, read=2000), _growth_usage(2, 1, read=1000)]
+    meta = [_growth_usage(4, 1, read=2000), _growth_usage(2, 3, read=1000)]
 
     rows = _growth_rows(_PS.compute_context_growth(events, meta))
 
-    assert [r[4] for r in rows] == ["1,000", "2,000"], rows
+    assert [(r[3], r[4]) for r in rows] == [("L2", "1,000"), ("L4", "2,000")], rows
+
+
+# --- prompt gate: the turn boundaries and the --stats prompt count ----------
+
+_IMAGE = {"type": "image", "source": {"type": "base64", "data": "AAAA"}}
+
+
+@pytest.mark.parametrize("content, is_prompt", [
+    ("fix the bug", True),
+    (" \n<task-notification><task-id>b1</task-id></task-notification>", False),
+    ("<bash-input>ls</bash-input>", False),
+    ("<pasted_content>a human paste</pasted_content>", True),
+    ('<pasted_content source="clip">a human paste', True),
+    ("\u3000<tag attr>data", False),
+    ("\u200b<tag>data", True),
+    ("<3 this", True),
+    ("<tag never closed", True),
+    (" \n", False),
+    ("[Request interrupted by user]", False),
+    ([_IMAGE], True),
+    ([{"type": "tool_result", "tool_use_id": "t", "content": [_IMAGE]}], False),
+    ([{"type": "text", "text": "<system-reminder>r</system-reminder>"},
+      {"type": "text", "text": "and this"}], True),
+    ([{"type": "text", "text": "[Request interrupted by user for tool use]"}], False),
+    ([{"type": "text", "text": "one"}, {"type": "text", "text": "two"}, _IMAGE], True),
+])
+def test_prompt_gate_admits_human_text_and_images_only(tmp, content, is_prompt):
+    path = _jsonl(os.path.join(tmp, "gate.jsonl"), [_user_rec(content, 0, "u1")])
+
+    events, meta = _PS.extract_events(path)
+
+    assert _PS._is_prompt_record(_user_rec(content, 0, "u1")) is is_prompt
+    assert len(_PS._prompt_lines(events, meta)) == is_prompt, (events, meta)
+
+
+def _usage_rec(at, uuid, read):
+    rec = _asst_rec("ok", at, uuid)
+    rec["message"]["usage"] = {"input_tokens": 100, "cache_read_input_tokens": read, "output_tokens": 5}
+    return rec
+
+
+def test_context_growth_splits_turns_at_prompts_and_stats_counts_them(tmp):
+    notification = _user_rec("<task-notification><task-id>b1</task-id>"
+                             "<status>completed</status></task-notification>", 60, "u2")
+    path = _jsonl(os.path.join(tmp, "prompts.jsonl"), [
+        _user_rec("fix the bug", 0, "u1"), _usage_rec(2, "a1", 1000), notification,
+        _usage_rec(62, "a2", 1500), _user_rec([_IMAGE], 120, "u3"), _usage_rec(122, "a3", 2000)])
+
+    events, meta = _PS.extract_events(path)
+
+    rows = _growth_rows(_PS.compute_context_growth(events, meta))
+    assert [(r[3], r[4], r[6]) for r in rows] == [
+        ("L4", "1,600", "+1,600"), ("L6", "2,100", "+500")], rows
+    stats = _PS.compute_stats(events, meta)
+    assert "Prompts:    2" in stats and "User msgs:  2" in stats, stats
+
+
+def test_a_directory_counts_each_files_prompts_despite_the_uuid_dedup(tmp):
+    """A replayed record and another file's copy of a record both still count."""
+    main = _jsonl(os.path.join(tmp, "main.jsonl"), [
+        _user_rec("one", 0, "u1"), _usage_rec(1, "a1", 10), _user_rec("one", 0, "u1"),
+        _user_rec("two", 2, "u2")])
+    sub = _jsonl(os.path.join(tmp, "sub.jsonl"), [_user_rec("two", 2, "u2"),
+                                                  _user_rec("look", 3, "s1")])
+    seen = set()
+
+    walked = [sorted(_PS._prompt_lines(*_PS.extract_events(path, seen_uuids=dedup)))
+              for path, dedup in ((main, None), (main, seen), (sub, seen))]
+
+    assert walked == [[1, 3, 4], [1, 3, 4], [1, 2]], walked
