@@ -458,6 +458,48 @@ def test_agent_tasks_keeps_only_the_first_read_of_an_output_file(tmp):
     assert not _has(report, "read L6"), report
 
 
+def test_agent_tasks_reports_a_result_delivered_in_the_notification(tmp):
+    """An inline <result> is the delivery: the output file need not be read."""
+    spawn = _agent(line=1, agent_bg=True, tool_use_id="tuF",
+                   paired_result={"detail": "agentId: ag5 output_file: o.md"})
+    notif = _queue_op(
+        _NOTIF.format(tu="tuF", task="ag5", status="completed", summary="ok")
+        + "<result>final answer</result>", line=6)
+
+    report = _PS.compute_agent_tasks([spawn], [notif])
+
+    assert _has(report, "result delivered in notification (12 chars)"), report
+    assert not _has(report, "never read"), report
+
+
+def test_agent_tasks_still_flags_a_notification_without_a_result(tmp):
+    spawn = _agent(line=1, agent_bg=True, tool_use_id="tuG",
+                   paired_result={"detail": "agentId: ag6 output_file: o.md"})
+    notif = _queue_op(
+        _NOTIF.format(tu="tuG", task="ag6", status="completed", summary="ok"),
+        line=6)
+
+    report = _PS.compute_agent_tasks([spawn], [notif])
+
+    assert _has(report, "(output file never read)"), report
+    assert not _has(report, "delivered in notification"), report
+
+
+def test_agent_tasks_prefers_the_read_line_over_the_inline_result(tmp):
+    spawn = _agent(line=1, agent_bg=True, tool_use_id="tuH",
+                   paired_result={"detail": "agentId: ag8 output_file: o.md"})
+    notif = _queue_op(
+        _NOTIF.format(tu="tuH", task="ag8", status="completed", summary="ok")
+        + "<result>final answer</result>", line=6)
+    read = _tool_call("Read", line=7, tool_input={"file_path": "o.md"},
+                      paired_result={"detail": "hello"})
+
+    report = _PS.compute_agent_tasks([spawn, read], [notif])
+
+    assert _has(report, "read L7"), report
+    assert not _has(report, "delivered in notification"), report
+
+
 def test_agent_tasks_ignores_meta_that_matches_no_launch(tmp):
     """Real transcripts interleave unrelated meta; none of it may bind here."""
     spawn = _agent(line=1, agent_bg=True, tool_use_id="tuE",

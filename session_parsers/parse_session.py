@@ -2313,6 +2313,7 @@ _NOTIF_TOOL_USE_RE = re.compile(r"<tool-use-id>([^<]+)</tool-use-id>")
 _NOTIF_STATUS_RE = re.compile(r"<status>([^<]+)</status>")
 _NOTIF_OUTFILE_RE = re.compile(r"<output-file>([^<]+)</output-file>")
 _NOTIF_SUMMARY_RE = re.compile(r"<summary>([\s\S]*?)</summary>")
+_NOTIF_RESULT_RE = re.compile(r"<result>([\s\S]*?)</result>")
 _AGENT_ID_RE = re.compile(r"agentId:\s*(\w+)")
 _AGENT_OUTPUT_RE = re.compile(r"output_file:\s*(\S+)")
 
@@ -2950,6 +2951,7 @@ def compute_agent_tasks(events: list[dict], meta_events: list[dict]) -> str:
             "read_line": None,
             "read_result_len": None,
             "result_len": len(detail),
+            "notif_result_len": None,
         }
         # Foreground agents complete via the synchronous tool_result itself —
         # use that timestamp as the completion signal.
@@ -2992,6 +2994,9 @@ def compute_agent_tasks(events: list[dict], meta_events: list[dict]) -> str:
         m_summary = _NOTIF_SUMMARY_RE.search(content)
         if m_summary:
             entry["summary"] = m_summary.group(1).strip()
+        m_result = _NOTIF_RESULT_RE.search(content)
+        if m_result:
+            entry["notif_result_len"] = len(m_result.group(1).strip())
 
     # Output file reads
     output_to_entry = {
@@ -3043,6 +3048,11 @@ def compute_agent_tasks(events: list[dict], meta_events: list[dict]) -> str:
             lines.append(
                 f"    read L{entry['read_line']} [{short_time(entry['read_ts'])}]  "
                 f"result={entry['read_result_len']} chars"
+            )
+        elif entry["notif_result_len"] is not None:
+            lines.append(
+                "    result delivered in notification "
+                f"({entry['notif_result_len']} chars)"
             )
         else:
             lines.append("    (output file never read)")
