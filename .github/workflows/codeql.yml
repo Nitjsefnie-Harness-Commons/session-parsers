@@ -11,7 +11,7 @@ name: codeql
 # uploads its SARIF against that same ref and SHA, so alerts always describe
 # the tree that was analysed.
 #
-# The weekly cron is not redundant with push: CodeQL's query packs are
+# The weekly cron is not a repeat of ci gate: CodeQL's query packs are
 # updated continuously, and a new query only ever runs against code that
 # has changed since it shipped. Without the cron, a rule published today
 # would never be applied to a file last touched last year.
@@ -61,7 +61,7 @@ jobs:
           persist-credentials: false
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@ff2f1c621b7f889edc0d3c761ac2e6a3f8cdb0dd # v4.37.7
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
@@ -72,6 +72,6 @@ jobs:
           queries: security-extended
 
       - name: Analyze
-        uses: github/codeql-action/analyze@ff2f1c621b7f889edc0d3c761ac2e6a3f8cdb0dd # v4.37.7
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:${{ matrix.language }}
