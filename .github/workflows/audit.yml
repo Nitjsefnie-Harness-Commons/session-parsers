@@ -22,7 +22,7 @@ jobs:
         with:
           manifests: 'requirements-dev.txt requirements-test.txt'
           pip-audit-requirements: 'requirements-pip-audit.txt'
-          python-version: '3.13'
+          python-version: '3.15'
           only-binary: 'false'
           require-hashes: 'false'
           install-retry: 'none'
