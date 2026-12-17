@@ -97,33 +97,33 @@ jobs:
         id: free
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.version.outputs.tag }}
-          REPO: ${{ github.repository }}
+          SESSION_PARSERS_TAG: ${{ steps.version.outputs.tag }}
+          SESSION_PARSERS_REPO: ${{ github.repository }}
         # On a push an existing tag is the normal case: this version shipped
         # and the push did not bump it. On a dispatch it means a mistaken
         # input or a rerun after a partial failure, which wants a human.
         run: |
           if gh api -H "Cache-Control: no-cache" \
-               "repos/$REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+               "repos/$SESSION_PARSERS_REPO/git/ref/tags/$SESSION_PARSERS_TAG" >/dev/null 2>&1; then
             if [ "$GITHUB_EVENT_NAME" = push ]; then
-              echo "$TAG already exists; nothing to tag."
+              echo "$SESSION_PARSERS_TAG already exists; nothing to tag."
               echo "free=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            echo "Tag $TAG already exists — __version__ was set to a version" >&2
+            echo "Tag $SESSION_PARSERS_TAG already exists — __version__ was set to a version" >&2
             echo "that has already shipped. Bump it further, or delete that" >&2
             echo "tag and its release if it was cut in error." >&2
             exit 1
           fi
-          echo "$TAG is free"
+          echo "$SESSION_PARSERS_TAG is free"
           echo "free=true" >> "$GITHUB_OUTPUT"
 
       - name: Wait for the other gates on this commit
         if: steps.free.outputs.free == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ inputs.sha || github.sha }}
-          REPO: ${{ github.repository }}
+          SESSION_PARSERS_SHA: ${{ inputs.sha || github.sha }}
+          SESSION_PARSERS_REPO: ${{ github.repository }}
         # Three details that are each a way this can be wrong:
         #   - it excludes ITSELF, or it would wait on a job waiting on it;
         #   - it requires the `aggregate` check to exist, so it cannot tag
@@ -135,7 +135,7 @@ jobs:
           while [ "$SECONDS" -lt "$deadline" ]; do
             runs="$(gh api --paginate \
               -H "Cache-Control: no-cache" \
-              "repos/$REPO/commits/$SHA/check-runs" \
+              "repos/$SESSION_PARSERS_REPO/commits/$SESSION_PARSERS_SHA/check-runs" \
               --jq '.check_runs[] | select(.name | startswith("tag") | not)
                     | "\(.status)\t\(.conclusion)\t\(.name)"')"
 
@@ -171,26 +171,26 @@ jobs:
             echo "Every check passed — proceeding."
             exit 0
           done
-          echo "Timed out after 45 minutes waiting for checks on $SHA" >&2
+          echo "Timed out after 45 minutes waiting for checks on $SESSION_PARSERS_SHA" >&2
           exit 1
 
       - name: Create and push the tag
         if: steps.free.outputs.free == 'true'
         env:
-          TAG: ${{ steps.version.outputs.tag }}
-          SHA: ${{ inputs.sha || github.sha }}
+          SESSION_PARSERS_TAG: ${{ steps.version.outputs.tag }}
+          SESSION_PARSERS_SHA: ${{ inputs.sha || github.sha }}
         # An annotated tag, not lightweight: it records who created it and
         # when, which a lightweight tag does not.
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "$TAG" -m "$TAG" "$SHA"
-          git push origin "$TAG"
-          echo "Pushed $TAG at $SHA."
+          git tag -a "$SESSION_PARSERS_TAG" -m "$SESSION_PARSERS_TAG" "$SESSION_PARSERS_SHA"
+          git push origin "$SESSION_PARSERS_TAG"
+          echo "Pushed $SESSION_PARSERS_TAG at $SESSION_PARSERS_SHA."
           {
-            echo "### Tagged \`$TAG\`"
+            echo "### Tagged \`$SESSION_PARSERS_TAG\`"
             echo
-            echo "Commit \`$SHA\`, after every check on it passed."
+            echo "Commit \`$SESSION_PARSERS_SHA\`, after every check on it passed."
             echo "\`release.yml\` builds and publishes the wheel from here."
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -198,8 +198,8 @@ jobs:
         if: steps.free.outputs.free == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.version.outputs.tag }}
-          REPO: ${{ github.repository }}
+          SESSION_PARSERS_TAG: ${{ steps.version.outputs.tag }}
+          SESSION_PARSERS_REPO: ${{ github.repository }}
         # release.yml also triggers on `push: tags: v*`, and that trigger
         # is what fires for a tag a HUMAN pushes. It does not fire for the
         # tag the step above just pushed, because that push was
@@ -207,9 +207,9 @@ jobs:
         # way through; a second run refuses to replace the release's
         # assets unless dispatched with `replace`.
         run: |
-          gh workflow run release.yml --repo "$REPO" --ref "$TAG"
-          echo "Dispatched release.yml against $TAG."
+          gh workflow run release.yml --repo "$SESSION_PARSERS_REPO" --ref "$SESSION_PARSERS_TAG"
+          echo "Dispatched release.yml against $SESSION_PARSERS_TAG."
           {
-            echo "\`release.yml\` dispatched against \`$TAG\`; it builds"
+            echo "\`release.yml\` dispatched against \`$SESSION_PARSERS_TAG\`; it builds"
             echo "and publishes the wheel and its checksums from there."
           } >> "$GITHUB_STEP_SUMMARY"
