@@ -388,6 +388,42 @@ def _parse_user_content(content, tool_use_result, line_num: int, ts: str,
     return out
 
 
+def _with_queued_human_messages(events: list[dict], meta_events: list[dict]) -> list[dict]:
+    """`events` plus the human messages typed while the agent was mid-turn.
+
+    Such a message is an ``attachment`` record (``queued_command``, origin
+    ``human``, commandMode ``prompt``), so it lives in ``meta_events``; the
+    display modes show it as the ``user_message`` it is. Only those modes call
+    this: stats, latency and turn boundaries keep counting real user records.
+    Order follows the JSONL line within one file and the timestamp across a
+    folder's files, as the loader sorts them.
+    """
+    extra: list[dict] = []
+    for m in meta_events:
+        if m.get("type") != "attachment":
+            continue
+        raw = m.get("raw") or {}
+        attach = raw.get("attachment") or {}
+        origin = attach.get("origin") or {}
+        if (attach.get("type") != "queued_command"
+                or attach.get("commandMode") != "prompt"
+                or origin.get("kind") != "human"):
+            continue
+        for ev in _parse_user_content(attach.get("prompt"), None, m["line"],
+                                      m["ts"], raw.get("uuid", "")):
+            if "src" in m:
+                ev["src"] = m["src"]
+            extra.append(ev)
+    if not extra:
+        return events
+    merged = events + extra
+    if len({e.get("src") for e in merged}) > 1:
+        merged.sort(key=lambda e: e.get("ts") or "￿")
+    else:
+        merged.sort(key=lambda e: e["line"])
+    return merged
+
+
 def _extract_server_result_text(raw) -> tuple[str, bool]:
     """Pull display text + an error flag from a server-tool result block's `content`.
 
@@ -4717,7 +4753,8 @@ def _run_segment(
                                       lambda a, e, m: compute_last_assistant_message(e)),
         (lambda a: a.shell_errors,    lambda a, e, m: compute_shell_errors(e)),
         (lambda a: a.tool_orphans,    lambda a, e, m: compute_tool_orphans(e)),
-        (lambda a: a.timeline,        lambda a, e, m: compute_timeline(e, verbose=a.verbose)),
+        (lambda a: a.timeline,        lambda a, e, m: compute_timeline(
+            _with_queued_human_messages(e, m), verbose=a.verbose)),
         (lambda a: a.context_growth,  lambda a, e, m: compute_context_growth(e, m)),
         (lambda a: a.pairs,           lambda a, e, m: "\n".join(
             format_pair(ev, ev.get("paired_result"), verbose=a.verbose, with_source=a.with_source)
@@ -4767,6 +4804,8 @@ def _run_segment(
             if "errors" in active_filters:
                 allowed_types.add("tool_result")
 
+            if "user_message" in allowed_types:
+                events = _with_queued_human_messages(events, meta_events)
             events = [e for e in events if e["type"] in allowed_types]
 
             if "errors" in active_filters and active_filters == {"errors"}:
