@@ -2308,6 +2308,8 @@ _TASK_OUTPUT_RE = re.compile(
     # exact-string lookup against Read/Bash file_path arguments.
     r"Output is being written to:\s*(\S+?\.output)\b"
 )
+_EXIT_CODE_RE = re.compile(r"Exit code \d+")
+_MISSING_FILE_RE = re.compile(r"No such file or directory|cannot open|cannot access", re.IGNORECASE)
 _NOTIF_TASK_ID_RE = re.compile(r"<task-id>([^<]+)</task-id>")
 _NOTIF_TOOL_USE_RE = re.compile(r"<tool-use-id>([^<]+)</tool-use-id>")
 _NOTIF_STATUS_RE = re.compile(r"<status>([^<]+)</status>")
@@ -2316,6 +2318,15 @@ _NOTIF_SUMMARY_RE = re.compile(r"<summary>([\s\S]*?)</summary>")
 _NOTIF_RESULT_RE = re.compile(r"<result>([\s\S]*?)</result>")
 _AGENT_ID_RE = re.compile(r"agentId:\s*(\w+)")
 _AGENT_OUTPUT_RE = re.compile(r"output_file:\s*(\S+)")
+
+
+def _output_reported_missing(detail: str, task_id: str, output_path: str) -> bool:
+    """True when a result line says the task's output file could not be opened."""
+    basename = output_path.rsplit("/", 1)[-1]
+    for line in detail.casefold().splitlines():
+        if _MISSING_FILE_RE.search(line) and (basename in line or task_id.casefold() in line):
+            return True
+    return False
 
 
 def _new_task_record(
@@ -2499,11 +2510,12 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
     for e in events:
         if e["type"] != "tool_call":
             continue
-        # Skip if the tool call errored (e.g. blocked by hook)
+        # Skip if the tool call errored (e.g. blocked by hook), except a shell call the harness words `Exit code N`: it ran and returned its output.
         result = e.get("paired_result") or {}
-        if result.get("is_error"):
-            continue
         tool = e.get("tool_name")
+        errored = bool(result.get("is_error"))
+        if errored and not (tool in _SHELL_TOOLS and _EXIT_CODE_RE.match(result.get("detail") or "")):
+            continue
         if tool == "Read":
             path = _norm_path((e.get("tool_input") or {}).get("file_path", ""))
             task = output_file_to_task.get(path)
@@ -2573,6 +2585,8 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
             # spells the path out literally.
             cmd_norm = _norm_path(cmd)
             for opath, task in output_file_to_task.items():
+                if errored and _output_reported_missing(result.get("detail") or "", task["task_id"], opath):
+                    continue
                 named = opath in cmd_norm or (
                     ".output" in cmd and re.search(
                         rf"(?<![\w-]){re.escape(task['task_id'])}(?![\w-])", cmd))
