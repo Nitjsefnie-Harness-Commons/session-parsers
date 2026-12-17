@@ -2,9 +2,9 @@
 
 --list names them; NAME --repeat K builds NAME's seeded transcript once, then
 runs its command's --stats K times, each in a fresh directory, so --repeat 0
-is what the gate subtracts. Each run raises unless the command exited 0 and
-printed its statistics. Every transcript is synthetic, in the record shapes
-the suites use.
+is what the gate subtracts. Each run raises unless the command exited 0 or
+None and printed its statistics. Every transcript is synthetic, in the
+record shapes the suites use.
 """
 import argparse
 import contextlib
@@ -13,6 +13,7 @@ import importlib
 import io
 import json
 import random
+import re
 import shutil
 import sys
 import tempfile
@@ -56,7 +57,7 @@ def _fixture(path, seed, head, turn):
 
 def _stats(command, module, fixture, calls):
     main = _package(module).main
-    expected = f'Tool calls: {calls}'
+    expected = re.compile(rf'^Tool calls: {calls}\b', re.M)
 
     def run(_tmp):
         saved, out, code = sys.argv, io.StringIO(), None
@@ -68,8 +69,8 @@ def _stats(command, module, fixture, calls):
             code = exit_.code
         finally:
             sys.argv = saved
-        if code not in (0, None) or expected not in out.getvalue():
-            raise RuntimeError(f'{command} --stats exited {code!r} without {expected!r}')
+        if code not in (0, None) or not expected.search(out.getvalue()):
+            raise RuntimeError(f'{command} --stats exited {code!r} without a line matching {expected.pattern!r}')
     return run
 
 
