@@ -11,12 +11,12 @@
 # then combines, because that is exactly what run_tests.py does. Running
 # them in one process would not be measuring the thing CI actually runs.
 #
-# There is deliberately NO pytest here, and no speed.yml in this repo.
-# pytest cannot run these suites: the tests are plain functions taking
-# helper arguments, which pytest reads as fixture requests. Checked in
-# every repo of this family — collection either errors outright or finds
-# nothing at all. The speed comparator needs --junitxml, which only pytest
-# emits, so there is no timing harness to build the gate on.
+# There is deliberately NO pytest here. pytest cannot run these suites:
+# the tests are plain functions taking helper arguments, which pytest
+# reads as fixture requests. Checked in every repo of this family —
+# collection either errors outright or finds nothing at all. The perf gate
+# in tests.yml counts callgrind instructions over its own workloads and
+# needs no pytest either.
 #
 # Hash-pinned and installed with --require-hashes, in a pip command of its
 # own: pip refuses a directory requirement such as `.` in hash-checking mode.

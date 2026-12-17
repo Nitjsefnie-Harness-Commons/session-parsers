@@ -44,10 +44,15 @@
 
 # ─── .github/workflows ───
 !/.github/
+!/.github/scripts/
 !/.github/workflows/
 !/.github/comment-share.json
 !/.github/dependabot.yml
+!/.github/perf-budget.json
 !/.github/size-baseline.json
+!/.github/scripts/perf_gate.py
+!/.github/scripts/perf_gate_selftest.py
+!/.github/scripts/perf_workloads.py
 !/.github/workflows/actionlint.yml
 !/.github/workflows/audit.yml
 !/.github/workflows/ci-gate.yml

@@ -148,6 +148,9 @@ jobs:
 
       - uses: Nitjsefnie-Actions/commit-scopes@8de5cf8631e2cbb0069ebf840918c07ff5f05f74 # v1.1.0
 
+      - name: Self-test the perf gate
+        run: python3 .github/scripts/perf_gate.py --self-test
+
       # Inline: a self-tested fold script would grow the budgeted tests/ tree.
       - name: Fold every leg's result
         env:
