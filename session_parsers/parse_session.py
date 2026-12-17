@@ -2337,6 +2337,48 @@ def _output_reported_missing(detail: str, task_id: str, output_path: str) -> boo
     return False
 
 
+def _notification_ids(text: str) -> set[str]:
+    """The task id and tool-use id a task-notification text names."""
+    found = (_NOTIF_TASK_ID_RE.search(text), _NOTIF_TOOL_USE_RE.search(text))
+    return {m.group(1) for m in found if m}
+
+
+def _task_notifications(meta_events: list[dict]) -> list[tuple[dict, str]]:
+    """Task notifications as (meta event, notification text), in record order.
+
+    A lead transcript records one as a ``queue-operation`` record. A subagent
+    transcript has none: its notification is a ``queued_command`` attachment
+    with ``commandMode: task-notification`` and the text in ``prompt``. A lead
+    carries such attachments too (mid-turn delivery), for tasks a
+    queue-operation record already notifies; the queue-operation record stays
+    the notification of record, so an attachment counts only for a task no
+    queue-operation notification names.
+    """
+    queued_ids: set[str] = set()
+    for m in meta_events:
+        if m["type"] == "queue-operation":
+            content = m.get("content", "") or ""
+            if "task-notification" in content:
+                queued_ids |= _notification_ids(content)
+    found: list[tuple[dict, str]] = []
+    for m in meta_events:
+        if m["type"] == "queue-operation":
+            content = m.get("content", "") or ""
+            if "task-notification" in content:
+                found.append((m, content))
+        elif m["type"] == "attachment":
+            attach = (m.get("raw") or {}).get("attachment")
+            if not isinstance(attach, dict):
+                continue
+            prompt = attach.get("prompt")
+            if (attach.get("type") == "queued_command"
+                    and attach.get("commandMode") == "task-notification"
+                    and isinstance(prompt, str) and "task-notification" in prompt
+                    and not _notification_ids(prompt) & queued_ids):
+                found.append((m, prompt))
+    return found
+
+
 def _new_task_record(
     task_id: str,
     *,
@@ -2439,13 +2481,10 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
             output_file=m_out.group(1) if m_out else None,
         )
 
-    # Pass 2: scan meta_events for task-notifications (queue-operation enqueue)
-    for m in meta_events:
-        if m["type"] != "queue-operation":
-            continue
-        content = m.get("content", "") or ""
-        if "task-notification" not in content:
-            continue
+    # Pass 2: task-notifications (queue-operation enqueue, or a subagent's
+    # queued_command attachment)
+    notified_by_attachment: dict[str, int] = {}
+    for m, content in _task_notifications(meta_events):
         # Skip Monitor event notifications — persistent Monitor tasks emit a
         # notification per stdout event, which breaks the "one read per notify"
         # lifecycle model this detector assumes.
@@ -2460,6 +2499,8 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
             # Notification without matching launch — still record it
             task = _new_task_record(task_id)
             tasks[task_id] = task
+        if m["type"] == "attachment":
+            notified_by_attachment[task_id] = m["line"]
         task["notified_ts"] = m["ts"]
         task["notified_line"] = m["line"]
         ms = _NOTIF_STATUS_RE.search(content)
@@ -2731,6 +2772,12 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
             tid = mid.group(1)
             delivered.setdefault(tid, e["line"])
 
+    # Path 4: an attachment notification is the notification entering the
+    # conversation, so it is delivery too. A lead's mid-turn attachment for an
+    # enqueue never dequeued is not: its enqueue stays the record, still in flight.
+    for tid, line in notified_by_attachment.items():
+        delivered.setdefault(tid, line)
+
     # `notified_line`/`notified_ts` on each task stays at the enqueue (or
     # the TaskStop call for Pass 2.5 cases) — that's when the notification
     # was created.  `delivered` is used only for categorization (in-flight
@@ -2993,14 +3040,9 @@ def compute_agent_tasks(events: list[dict], meta_events: list[dict]) -> str:
         if agent_id:
             agent_id_to_tool_use[agent_id] = e.get("tool_use_id") or ""
 
-    # Look up completion via queue-operation task-notification that carries
-    # the matching <tool-use-id>. Fall back to <task-id> matching agent_id.
-    for m in meta_events:
-        if m["type"] != "queue-operation":
-            continue
-        content = m.get("content", "") or ""
-        if "task-notification" not in content:
-            continue
+    # Look up completion via the task-notification that carries the matching
+    # <tool-use-id>. Fall back to <task-id> matching agent_id.
+    for m, content in _task_notifications(meta_events):
         mtool = _NOTIF_TOOL_USE_RE.search(content)
         mtask = _NOTIF_TASK_ID_RE.search(content)
         tool_use_id = mtool.group(1) if mtool else None

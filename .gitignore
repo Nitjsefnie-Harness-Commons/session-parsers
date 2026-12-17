@@ -85,4 +85,5 @@
 !/tests/test_parse_session_reports.py
 !/tests/test_parse_session_reports_extra.py
 !/tests/test_parse_session_costs.py
+!/tests/test_parse_session_task_notifications.py
 !/tests/test_parse_wire.py
