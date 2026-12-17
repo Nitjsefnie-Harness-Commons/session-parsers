@@ -7,7 +7,7 @@ name = "session-parsers"
 dynamic = ["version"]
 description = "Transcript parsers for Claude Code, Kimi, Codex and Pi agent sessions"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.14"
 license = "MIT"
 authors = [{ name = "Nitjsefnie" }]
 keywords = ["claude", "codex", "kimi", "pi", "transcript", "parser", "agents"]

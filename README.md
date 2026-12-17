@@ -67,7 +67,7 @@ entirely `parse_wire.py` (46.7%) and `parse_codex.py` (36.9%).
 | Workflow | What it does |
 | --- | --- |
 | `ci gate` | Runs on every pull request, push to `main` and manual run. A change limited to Markdown (`*.md`), the root `LICENSE` or the root `.gitignore` skips `lint`, `types`, `tests`, `audit`, `codeql` and `actionlint`. Other changes skip `actionlint` unless they touch a workflow or `.github/dependabot.yml`. The comparison uses the pull request base or the previous tip for default-branch pushes. All six checks run on a missing or empty diff or a manual run. The `aggregate` job fails on a failed, cancelled or unexpectedly skipped check, a committed merge-conflict marker, or a commit whose scope names a workflow without type `ci`. |
-| `tests` | `run_tests.py` across 3 OSes × 3 Pythons, plus a single-run coverage job — the matrix would otherwise report the same coverage number nine times. |
+| `tests` | `run_tests.py` across 3 OSes × Python 3.14 and 3.15, plus a single-run coverage job — the matrix would otherwise report the same coverage number six times. |
 | `lint` / `types` | pylint + pycodestyle, and pyright. |
 | `codeql` | Security analysis of Python and of the workflow files (`python` and `actions`), called by `ci gate`. Findings go to the Security tab, never the build. Weekly cron on top of that, because a query published today would otherwise only ever run against files touched after it shipped. |
 | `audit` | `Nitjsefnie-Actions/dependency-audit`: pip-audit over both requirements files, each resolved to its full transitive tree. Runs when `ci gate` calls it and on a **daily** cron: the cron answers "is a version we froze months ago still safe", and that answer changes with no commit here to hang it on. |
