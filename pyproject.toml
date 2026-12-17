@@ -42,3 +42,5 @@ version = { attr = "session_parsers.__version__" }
 testpaths = ["tests"]
 # A test that returns a value instead of asserting fails rather than passing with a warning.
 filterwarnings = ["error::pytest.PytestReturnNotNoneWarning"]
+# A passing test's `tmp` is deleted, as the old runner's TemporaryDirectory was; a failed one's is kept for inspection.
+tmp_path_retention_policy = "failed"

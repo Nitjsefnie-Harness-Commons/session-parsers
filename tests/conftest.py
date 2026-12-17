@@ -23,10 +23,19 @@ def _suite_process(monkeypatch):
     os.close(saved)
 
 
+def _fail_foreign_skip(report, excinfo):
+    if report.skipped and not (excinfo and excinfo.errisinstance(_util.Skipped)):
+        where = "{}:{}: {}".format(*report.longrepr) if isinstance(report.longrepr, tuple) else report.longrepr
+        report.outcome = "failed"
+        report.longrepr = f"a skip other than _util.skip: {where}"
+    return report
+
+
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_makereport(item, call):
-    report = yield
-    if report.skipped and not (call.excinfo and call.excinfo.errisinstance(_util.Skipped)):
-        report.outcome = "failed"
-        report.longrepr = f"a skip other than _util.skip: {report.longrepr}"
-    return report
+    return _fail_foreign_skip((yield), call.excinfo)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_make_collect_report(collector):
+    return _fail_foreign_skip((yield), None)
