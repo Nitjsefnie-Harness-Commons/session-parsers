@@ -53,9 +53,9 @@ python3 -m coverage report
 ```
 
 One pytest process, without `-n auto`, so a single data file covers every
-test. Gated at **70%** (`--fail-under`
-in `.github/workflows/tests.yml`), a ratchet, not a target. Raise it as coverage climbs;
-never lower it to turn a build green.
+test. Gated at **70%** (`--fail-under` in `.github/workflows/tests.yml`), a
+ratchet, not a target. Raise it as coverage climbs; never lower it to turn a
+build green.
 
 ### CI
 

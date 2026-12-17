@@ -7,8 +7,8 @@ name: tests
 # reason these moved out of the bundle at all.
 #
 # The parsers are stdlib-only on purpose, since they run inside hooks on
-# every tool call; only the test toolchain (pytest, pytest-xdist, coverage)
-# is installed, hash-pinned from requirements-test.txt.
+# every tool call; the suites job installs only the test toolchain (pytest,
+# pytest-xdist, coverage), hash-pinned from requirements-test.txt.
 
 on:
   workflow_call:
@@ -127,7 +127,7 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
         # One pytest process under coverage, without xdist, so a single
         # data file covers every test. A failing test does not fail this
-        # job: tests.yml above owns that verdict, and the gate below is
+        # job: the suites job above owns that verdict, and the gate below is
         # about how much code was reached.
         run: |
           status=0
@@ -136,11 +136,11 @@ jobs:
           # pytest exits 1 when tests failed; a test that fails still
           # executed the lines it reached. Any other status (2 interrupted
           # or a collection error, 3 internal error, 4 usage error, 5 no
-          # tests collected) means nothing ran, and the number below would
-          # describe no program at all. That is not a low coverage result
-          # to gate on, it is a broken job, and it has happened — an
-          # uninstalled runtime dependency killed every suite at import and
-          # the job reported 1%.
+          # tests collected) is not a complete measurement: the number below
+          # would describe a partial program or none. That is a broken job,
+          # not a low coverage result, and it has happened — an uninstalled
+          # runtime dependency killed every suite at import and the job
+          # reported 1%.
           case "$status" in
             0|1) ;;
             *)
