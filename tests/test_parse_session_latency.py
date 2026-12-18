@@ -1179,7 +1179,7 @@ def test_context_growth_walks_usage_records_in_line_order(tmp):
 _IMAGE = {"type": "image", "source": {"type": "base64", "data": "AAAA"}}
 
 
-@pytest.mark.parametrize("content, is_prompt", [
+@pytest.mark.parametrize("content_or_record, is_prompt", [
     ("fix the bug", True),
     (" \n<task-notification><task-id>b1</task-id></task-notification>", False),
     ("<bash-input>ls</bash-input>", False),
@@ -1200,8 +1200,8 @@ _IMAGE = {"type": "image", "source": {"type": "base64", "data": "AAAA"}}
     ({**_user_rec("hi", 0, "u1"), "type": "assistant"}, True),  # a record is a message by type,
     ({**_user_rec("hi", 0, "u1"), "type": "summary"}, False),  # a user record by role
 ])
-def test_prompt_gate_admits_human_text_and_images_only(tmp, content, is_prompt):
-    rec = content if isinstance(content, dict) else _user_rec(content, 0, "u1")
+def test_prompt_gate_admits_human_text_and_images_only(tmp, content_or_record, is_prompt):
+    rec = content_or_record if isinstance(content_or_record, dict) else _user_rec(content_or_record, 0, "u1")
     path = _jsonl(os.path.join(tmp, "gate.jsonl"), [rec])
 
     events, meta = _PS.extract_events(path)
