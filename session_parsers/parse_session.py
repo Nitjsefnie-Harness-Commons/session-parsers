@@ -900,6 +900,11 @@ def link_pairs(events: list[dict]) -> None:
                 call["paired_result"] = e
 
 
+def call_errored(call: dict) -> bool:
+    """True when the call's paired result is an error: a Write/Edit then wrote nothing."""
+    return bool((call.get("paired_result") or {}).get("is_error"))
+
+
 def format_event(event: dict, verbose: bool = False, with_source: bool = False) -> str:
     """Format a single event for display."""
     line = event["line"]
@@ -1182,10 +1187,9 @@ def compute_files(events: list[dict]) -> str:
 
         if name == "Read":
             files[inp.get("file_path", "?")]["read"].append(line)
-        elif name == "Write":
-            files[inp.get("file_path", "?")]["write"].append(line)
-        elif name == "Edit":
-            files[inp.get("file_path", "?")]["edit"].append(line)
+        elif name in ("Write", "Edit"):
+            op = name.lower() + ("-failed" if call_errored(e) else "")
+            files[inp.get("file_path", "?")][op].append(line)
         elif name == "Grep":
             path = inp.get("path", "(cwd)")
             files[path]["grep"].append(line)
@@ -1630,24 +1634,20 @@ def compute_cache(meta_events: list[dict]) -> str:
 
 
 def compute_writes(events: list[dict], verbose: bool = False) -> str:
-    """Summarize all Write calls."""
-    lines = ["WRITES", "=" * 40]
-    count = 0
-    for e in events:
-        if e["type"] == "tool_call" and e.get("tool_name") == "Write":
-            inp = e["tool_input"]
-            path = inp.get("file_path", "?")
-            content = inp.get("content", "")
-            count += 1
-
-            lines.append(f"L{e['line']:<4} [{short_time(e['ts'])}] {path} ({len(content)} chars)")
-            if verbose:
-                lines.append(content)
-            else:
-                preview = content[:200] + ("..." if len(content) > 200 else "")
-                lines.append(f"  {preview}")
-            lines.append("")
-    lines.append(f"Total: {count} files written")
+    """Summarize all Write calls; a call whose result errored is listed apart."""
+    calls = [e for e in events if e["type"] == "tool_call" and e.get("tool_name") == "Write"]
+    lines: list[str] = []
+    for failed, title, noun in ((False, "WRITES", "files written"),
+                                (True, "NOT WRITTEN (call failed)", "calls not written")):
+        group = [e for e in calls if call_errored(e) == failed]
+        if failed and not group:
+            continue
+        lines += [""] * failed + [title, "=" * 40]
+        for e in group:
+            path, content = e["tool_input"].get("file_path", "?"), e["tool_input"].get("content", "")
+            lines += [f"L{e['line']:<4} [{short_time(e['ts'])}] {path} ({len(content)} chars)",
+                      content if verbose else f"  {content[:200]}{'...' * (len(content) > 200)}", ""]
+        lines.append(f"Total: {len(group)} {noun}")
     return "\n".join(lines)
 
 

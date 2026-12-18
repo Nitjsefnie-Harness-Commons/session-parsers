@@ -175,27 +175,16 @@ def test_files_keys_a_glob_by_path_and_pattern(tmp):
     assert _has(report, "Total: 2 files/paths"), report
 
 
-def test_files_ignores_paths_named_inside_shell_commands(tmp):
-    """Shell text is deliberately not scanned for paths — too unreliable."""
-    report = _PS.compute_files(
-        [_tool_call("Bash", line=1, tool_input={"command": "cat secret.py"})])
-
-    assert _has(report, "Total: 0 files/paths"), report
-    assert not _has(report, "secret.py"), report
-
-
-def test_files_falls_back_to_a_placeholder_path(tmp):
-    """A Read with no file_path still counts as a path touched."""
-    report = _PS.compute_files([_tool_call("Read", line=1, tool_input={})])
-
-    assert _row(report, "[").endswith("]  ?  (L1)"), report
-    assert _has(report, "Total: 1 files/paths"), report
-
-
-def test_files_survives_an_empty_session(tmp):
-    report = _PS.compute_files([])
-
-    assert _has(report, "Total: 0 files/paths"), report
+def test_files_counts_only_the_paths_a_tool_names(tmp):
+    """Shell text is not scanned for paths (too unreliable); a pathless Read is still a path."""
+    for events, total in (
+            ([_tool_call("Bash", line=1, tool_input={"command": "cat secret.py"})], 0),
+            ([], 0),
+            ([_tool_call("Read", line=1, tool_input={})], 1)):
+        report = _PS.compute_files(events)
+        assert _has(report, f"Total: {total} files/paths"), report
+        assert not _has(report, "secret.py"), report
+        assert not total or _row(report, "[").endswith("]  ?  (L1)"), report
 
 
 # --- compute_commands -------------------------------------------------------
@@ -275,10 +264,30 @@ def test_writes_truncates_the_preview_unless_verbose(tmp):
     assert body not in terse
 
 
-def test_writes_reports_zero_for_a_session_with_no_writes(tmp):
-    report = _PS.compute_writes([_tool_call("Read", line=1)])
+def test_writes_and_files_keep_an_errored_call_apart_from_written_files(tmp):
+    """An errored Write/Edit wrote nothing; no result yet, or a clean one, still counts."""
+    def call(name, n, path, result):
+        return _tool_call(name, line=n, tool_input={"file_path": path, "content": "x"},
+                          paired_result=result)
 
-    assert _has(report, "Total: 0 files written"), report
+    events = [call("Write", 1, "/w/denied.txt", {"is_error": True}),
+              call("Write", 2, "/w/ok.txt", {"is_error": False}),
+              call("Write", 3, "/w/open.txt", None),
+              call("Edit", 4, "/w/bad.txt", {"is_error": True}),
+              call("Edit", 5, "/w/fine.txt", {})]
+
+    writes, files = _PS.compute_writes(events), _PS.compute_files(events)
+
+    written, failed = writes.split("NOT WRITTEN (call failed)")
+    assert "/w/ok.txt" in written and "/w/open.txt" in written, writes
+    assert "denied" not in written and "Total: 2 files written" in written, writes
+    assert "/w/denied.txt" in failed and "Total: 1 calls not written" in failed, writes
+    for want in ("write-failed(1)]  /w/denied.txt  (L1)", "edit-failed(1)]  /w/bad.txt  (L4)",
+                 "write(1)]  /w/ok.txt  (L2)", "edit(1)]  /w/fine.txt  (L5)"):
+        assert want in files, files
+    assert _has(files, "Total: 5 files/paths"), files
+    quiet = _PS.compute_writes([_tool_call("Read", line=1)])
+    assert "Total: 0 files written" in quiet and "NOT WRITTEN" not in quiet, quiet
 
 
 # --- _tool_call_excerpt -----------------------------------------------------
@@ -668,27 +677,15 @@ def test_slash_reports_the_command_and_its_args(tmp):
     assert _row(report, "L4").endswith("/clear"), report
 
 
-def test_slash_ignores_a_local_command_with_no_command_name(tmp):
-    report = _PS.compute_slash(
-        [_system("local_command", line=1, content="just some stdout")])
-
-    assert _has(report, "(no slash commands found)"), report
-
-
-def test_slash_ignores_meta_of_another_subtype(tmp):
-    report = _PS.compute_slash([
-        _system("api_error", line=1,
-                content="<command-name>/nope</command-name>"),
-        _queue_op("<command-name>/also-nope</command-name>", line=2),
-    ])
-
-    assert _has(report, "(no slash commands found)"), report
-
-
-def test_slash_reports_a_session_with_none(tmp):
-    report = _PS.compute_slash([])
-
-    assert _has(report, "(no slash commands found)"), report
+def test_slash_reports_no_command_for_a_session_with_none_to_name(tmp):
+    """A local command with no name, meta of another subtype, and an empty session."""
+    for events in (
+            [_system("local_command", line=1, content="just some stdout")],
+            [_system("api_error", line=1, content="<command-name>/nope</command-name>"),
+             _queue_op("<command-name>/also-nope</command-name>", line=2)],
+            []):
+        report = _PS.compute_slash(events)
+        assert _has(report, "(no slash commands found)"), report
 
 
 # --- compute_last_assistant_message -----------------------------------------
