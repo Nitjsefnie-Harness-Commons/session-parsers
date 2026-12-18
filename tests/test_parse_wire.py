@@ -336,8 +336,8 @@ def test_a_mid_session_model_switch_reconciles_with_the_total(tmp):
     assert "PER TURN" in report and "(2 turns)" in report
 
 
-def test_legacy_status_updates_price_through_the_session_default(tmp):
-    """Legacy StatusUpdate carries no model, so the date heuristic decides."""
+def test_a_legacy_status_update_is_priced_by_its_own_time(tmp):
+    """Legacy StatusUpdate carries no model, so its timestamp picks the model."""
     ts = "2026-08-01T00:00:00Z"          # past the k3 cutoff
     path = _write(tmp, [
         _legacy(ts, "StatusUpdate",
@@ -358,7 +358,9 @@ def test_explicit_rates_override_every_other_source(tmp):
     _events, meta = _PW.extract_events(path)
     rates = {"fresh": 1.0, "cache_read": 0.0,
              "cache_create": 0.0, "output": 2.0}
-    assert _total(_PW.compute_cache(meta, rates=rates)) == 3.00
+    report = _PW.compute_cache(meta, rates=rates)
+    assert _total(report) == 3.00 and "Detected model: kimi-k3" in report
+    assert "fresh=$1.00  cache_read=$0.00  cache_create=$0.00  output=$2.00" in report
 
 
 def test_a_session_with_no_usage_records_says_so(tmp):

@@ -44,12 +44,13 @@ LEGACY_EDGES = [LEGACY[0], *_turn(0, "a", (4, "billed"), (6, "text")), *_turn(10
     (LEGACY, 1, [("10.00", "explain")]),
     (LEGACY[:5] + LEGACY[6:], 1, []),
     (LEGACY_EDGES, 1, [("4.00", "a"), ("3.00", "c"), ("2.00", "b"), ("2.00", "q2")]),
+    ([KIMI[0], _prompt("one", 1000), _part(3000, "a") | {"time": 0}, _part(4000, "b")], 1, [("3.00", "one")]),
     (TWO_PROMPTS, 1, [("5.00", "two"), ("2.00", "one")]),
     (TWO_PROMPTS, 2, [("5.00", "two"), ("5.00", "two"), ("2.00", "one"), ("2.00", "one")]),
 ], ids=["prompt-and-steer-delivery", "delivery-without-steer", "steer-without-delivery", "replaced-anchors-and-fifo-steers",
-        "legacy-billed-turn-only", "legacy-turn-end-clears", "legacy-first-stamped-output", "kimi-turn-end-keeps-window", "directory-of-two"])
+        "legacy-billed-turn-only", "legacy-turn-end-clears", "legacy-first-stamped-output", "kimi-first-stamped-output", "kimi-turn-end-keeps-window", "directory-of-two"])
 def test_reply_latency_windows(tmp, records, files, rows):
-    for name in ("a", "b")[:files] if files > 1 else ("",):  # a directory's wires are merged by time
+    for name in ("a", "b") if files == 2 else ("",):  # a directory's wires are merged by time
         os.makedirs(os.path.join(tmp, name), exist_ok=True)
         path = _util.write_jsonl(os.path.join(tmp, name, "wire.jsonl"), records)
     out = _util.run_main(_PW, tmp, [tmp if files > 1 else path, "--reply-latency"])[1]

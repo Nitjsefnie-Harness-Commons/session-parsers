@@ -43,21 +43,16 @@ def _turn(ts):
     return {"timestamp": ts, "message": {"type": "TurnBegin", "payload": {"user_input": "hi"}}}
 
 
-def test_a_kimi_code_record_after_the_cutover_bills_k2_7_code(tmp):
-    meta = {"type": "metadata", "protocol_version": "1.4", "created_at": 1782000000000}
-    usage = {"inputOther": 0, "output": 0, "inputCacheRead": 10_000_000, "inputCacheCreation": 0}
-    report = _cache(tmp, [meta, {"type": "usage.record", "model": "kimi-code/kimi-for-coding",
-                                 "usage": usage, "usageScope": "turn", "time": 1782000003000}])
-    assert "Detected model: kimi-k2-7-code" in report and "cache_read=$0.19" in report
-    assert _total(report) == 1.90
+_META = {"type": "metadata", "protocol_version": "1.10"}
+_RECORD = {"type": "usage.record", "model": "kimi-code/kimi-for-coding", "usageScope": "turn", "time": 1782000003000,
+           "usage": {"inputOther": 0, "output": 0, "inputCacheRead": 10_000_000, "inputCacheCreation": 0}}
 
 
-def test_legacy_records_on_both_sides_of_the_cutover_each_bill_at_their_own_time(tmp):
-    report = _cache(tmp, [{"type": "metadata", "protocol_version": "1.10"}, _turn(CUT - 60),
-                          _status(CUT - 40, "m1"), _status(CUT + 70, "m2")])
-    assert "Detected model: kimi-k2-6" in report and _total(report) == 3.50
-
-
-def test_a_record_without_a_timestamp_uses_the_sessions_first_event_time(tmp):
-    report = _cache(tmp, [{"type": "metadata", "protocol_version": "1.10"}, _turn(CUT - 60), _status(None, "m1")])
-    assert "Detected model: kimi-k2-6" in report and _total(report) == 1.60
+@pytest.mark.parametrize("records, model, cache_read, total", [
+    ([_META | {"protocol_version": "1.4", "created_at": 1782000000000}, _RECORD], "kimi-k2-7-code", "0.19", 1.90),
+    ([_META, _turn(CUT - 60), _status(CUT - 40, "m1"), _status(CUT + 70, "m2")], "kimi-k2-6", "0.16", 3.50),
+    ([_META, _turn(CUT - 60), _status(None, "m1")], "kimi-k2-6", "0.16", 1.60),
+], ids=["kimi-code-after-the-cutover", "legacy-either-side-of-the-cutover", "legacy-without-a-timestamp"])
+def test_each_record_bills_at_its_own_time_by_the_ladder(tmp, records, model, cache_read, total):
+    report = _cache(tmp, records)
+    assert f"Detected model: {model}" in report and f"cache_read=${cache_read}" in report and _total(report) == total

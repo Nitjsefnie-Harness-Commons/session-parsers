@@ -547,7 +547,8 @@ _TORN = "_torn_truncated"  # consumers key off this marker to know a record is p
     ('{"a": {"b', None), ('{"a": 12, "b":', None), ('{"a": "x\\', None), ('', None),
 ])
 def test_close_torn_prefix_closes_what_is_open_or_gives_up(tmp, text, expected):
-    assert _PS._close_torn_prefix(text) == expected
+    got = _PS._close_torn_prefix(text)
+    assert got == expected and (not isinstance(got, dict) or got[_TORN] is True)
 
 
 @pytest.mark.parametrize("line, expected", [

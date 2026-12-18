@@ -106,7 +106,7 @@ def skip(reason):
     raise Skipped(reason)
 
 
-WIRE_T, WIRE_NOTE = 1785000000000, "<task-notification>done</task-notification>"  # Kimi wire builders for the parse_wire suites
+WIRE_T, WIRE_NOTE = 1785000000000, "<task-notification>done</task-notification>"
 
 
 def wire_text(text):

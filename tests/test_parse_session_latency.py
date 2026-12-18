@@ -381,7 +381,7 @@ def test_reply_latency_times_each_reply_from_its_last_user_text(tmp, monkeypatch
         return rec
     stub = asst(5, "", {"type": "text", "text": "You've hit your session limit"}, isApiErrorMessage=True)
     stub["message"]["model"] = "<synthetic>"
-    path = _jsonl(os.path.join(tmp, "s.jsonl"), [
+    path = _util.write_jsonl(os.path.join(tmp, "s.jsonl"), [
         _user_rec("first question", 0, "u1"), stub, _user_rec("third question", 120, "u4"),
         asst(123, "r1", {"type": "thinking", "thinking": "", "signature": "sig"}),
         asst(130, "r1", {"type": "text", "text": "answer"}), _user_rec("<bash-input>ls</bash-input>", 200, "u5"),
@@ -408,7 +408,7 @@ def test_reply_latency_reads_images_and_usage_free_lines_from_the_file(tmp):
     """An image anchors unless replayed; a line with no usage or of an open request ends a wait untimed."""
     image, bare = _user_rec([_IMAGE], 0, "u1"), _asst_rec("", 30, "a2")
     del bare["message"]["usage"]
-    path = _jsonl(os.path.join(tmp, "s.jsonl"), [
+    path = _util.write_jsonl(os.path.join(tmp, "s.jsonl"), [
         image, _asst_rec("seen", 2, "a1"), _user_rec("next", 20, "u2"), bare, _asst_rec("late", 40, "a3"),
         _user_rec("mid", 45, "u3"), _asst_rec("more", 50, "a3"), _asst_rec("new", 55, "a5"),
         image, _asst_rec("after the replay", 60, "a4")])
@@ -421,7 +421,7 @@ def test_reply_latency_reads_images_and_usage_free_lines_from_the_file(tmp):
 
 def test_reply_latency_ends_at_an_assistant_rate_limit_record_whatever_its_message_role(tmp):
     limit = {**_asst_rec("", 5, "a1", isApiErrorMessage=True, error="rate_limit"), "message": {"content": "x"}}
-    path = _jsonl(os.path.join(tmp, "s.jsonl"), [_user_rec("p", 0, "u1"), limit, _asst_rec("ok", 7, "a2")])
+    path = _util.write_jsonl(os.path.join(tmp, "s.jsonl"), [_user_rec("p", 0, "u1"), limit, _asst_rec("ok", 7, "a2")])
     events, meta = _PS.extract_events(path)
 
     assert _PS._collect_reply_latency_pairs(events, None, None, None, meta) == []
@@ -793,9 +793,6 @@ def test_reply_latency_word_caps_examples_at_three(tmp):
 
 # --- src_paths / after / before ---------------------------------------------
 
-_jsonl = _util.write_jsonl
-
-
 def _user_rec(text, at, uuid):
     return {"type": "user", "uuid": uuid, "timestamp": _ts(at),
             "message": {"role": "user", "content": text}}
@@ -813,7 +810,7 @@ def _pair_file(tmp, name, prompts):
     for i, (prompt, at, dur) in enumerate(prompts):
         records.append(_user_rec(prompt, at, f"{name}-u{i}"))
         records.append(_asst_rec("ok", at + dur, f"{name}-a{i}"))
-    return _jsonl(os.path.join(tmp, name), records)
+    return _util.write_jsonl(os.path.join(tmp, name), records)
 
 
 def test_reply_latency_reads_multiple_src_paths(tmp):
@@ -830,10 +827,10 @@ def test_reply_latency_reads_multiple_src_paths(tmp):
 
 def test_reply_latency_never_bridges_across_session_files(tmp):
     """A's unanswered prompt never pairs with B's assistant event an hour later."""
-    file_a = _jsonl(os.path.join(tmp, "a.jsonl"),
-                    [_user_rec("dangling prompt", 0, "a-u0")])
-    file_b = _jsonl(os.path.join(tmp, "b.jsonl"),
-                    [_asst_rec("unrelated", 3600, "b-a0")])
+    file_a = _util.write_jsonl(os.path.join(tmp, "a.jsonl"),
+                               [_user_rec("dangling prompt", 0, "a-u0")])
+    file_b = _util.write_jsonl(os.path.join(tmp, "b.jsonl"),
+                               [_asst_rec("unrelated", 3600, "b-a0")])
 
     report = _PS.compute_reply_latency([], src_paths=[file_a, file_b])
 
@@ -1205,7 +1202,7 @@ _IMAGE = {"type": "image", "source": {"type": "base64", "data": "AAAA"}}
 ])
 def test_prompt_gate_admits_human_text_and_images_only(tmp, content_or_record, is_prompt):
     rec = content_or_record if isinstance(content_or_record, dict) else _user_rec(content_or_record, 0, "u1")
-    path = _jsonl(os.path.join(tmp, "gate.jsonl"), [rec])
+    path = _util.write_jsonl(os.path.join(tmp, "gate.jsonl"), [rec])
 
     events, meta = _PS.extract_events(path)
 
@@ -1223,7 +1220,7 @@ def test_context_growth_splits_turns_at_prompts_and_stats_counts_them(tmp):
     """A turn's size is its last call before the next prompt: L4, not L2."""
     notification = _user_rec("<task-notification><task-id>b1</task-id>"
                              "<status>completed</status></task-notification>", 60, "u2")
-    path = _jsonl(os.path.join(tmp, "prompts.jsonl"), [
+    path = _util.write_jsonl(os.path.join(tmp, "prompts.jsonl"), [
         _user_rec("fix the bug", 0, "u1"), _usage_rec(2, "a1", 1000), notification,
         _usage_rec(62, "a2", 1500), _user_rec([_IMAGE], 120, "u3"), _usage_rec(122, "a3", 2000)])
 
@@ -1238,11 +1235,11 @@ def test_context_growth_splits_turns_at_prompts_and_stats_counts_them(tmp):
 
 def test_a_directory_counts_each_files_prompts_despite_the_uuid_dedup(tmp):
     """A replayed record and another file's copy of a record both still count."""
-    main = _jsonl(os.path.join(tmp, "main.jsonl"), [
+    main = _util.write_jsonl(os.path.join(tmp, "main.jsonl"), [
         _user_rec("one", 0, "u1"), _usage_rec(1, "a1", 10), _user_rec("one", 0, "u1"),
         _user_rec("two", 2, "u2")])
-    sub = _jsonl(os.path.join(tmp, "sub.jsonl"), [_user_rec("two", 2, "u2"),
-                                                  _user_rec("look", 3, "s1")])
+    sub = _util.write_jsonl(os.path.join(tmp, "sub.jsonl"), [_user_rec("two", 2, "u2"),
+                                                             _user_rec("look", 3, "s1")])
     seen = set()
 
     walked = [sorted(_PS._prompt_lines(*_PS.extract_events(path, seen_uuids=dedup)))
@@ -1252,8 +1249,8 @@ def test_a_directory_counts_each_files_prompts_despite_the_uuid_dedup(tmp):
 
 
 def test_a_directory_scopes_each_files_context_growth_by_time(tmp):
-    path = _jsonl(os.path.join(tmp, "s.jsonl"), [_user_rec("one", 0, "u1"), _usage_rec(2, "a1", 1000),
-                                                 _user_rec("two", 60, "u2"), _usage_rec(62, "a2", 3000)])
+    path = _util.write_jsonl(os.path.join(tmp, "s.jsonl"), [_user_rec("one", 0, "u1"), _usage_rec(2, "a1", 1000),
+                                                            _user_rec("two", 60, "u2"), _usage_rec(62, "a2", 3000)])
 
     rows = _growth_rows(_PS._context_growth_per_file([path], _ts(30), None))
 
@@ -1275,7 +1272,7 @@ def test_a_directory_scopes_each_files_context_growth_by_time(tmp):
     ([_asst_rec("stub", 5, "a1", model="<synthetic>")], None),
 ])
 def test_stats_reports_the_request_span_beside_the_event_span(tmp, records, span):
-    path = _jsonl(os.path.join(tmp, "span.jsonl"), [_user_rec("start", 0, "u1"), *records, _user_rec("thanks", 300, "u2")])
+    path = _util.write_jsonl(os.path.join(tmp, "span.jsonl"), [_user_rec("start", 0, "u1"), *records, _user_rec("thanks", 300, "u2")])
 
     stats = _PS.compute_stats(*_PS.extract_events(path))
 

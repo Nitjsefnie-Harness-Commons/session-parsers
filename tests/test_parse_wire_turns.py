@@ -25,7 +25,7 @@ KIMI_TOTAL, LEGACY_TOTAL = "Total: 2 turns (3 incl. unbilled)", "Total: 1 turns 
 ], ids=["background-steer", "user-steer", "steer-without-origin", "directory-of-two", "legacy", "legacy-status-without-usage",
         "legacy-empty-usage", "zero-input-unbilled", "turn-begin-without-turn-end"])
 def test_turns_and_user_messages(tmp, records, files, rows, total, users):
-    for name in ("a", "b")[:files] if files > 1 else ("",):  # a directory's wires are merged by time
+    for name in ("a", "b") if files == 2 else ("",):  # a directory's wires are merged by time
         os.makedirs(os.path.join(tmp, name), exist_ok=True)
         path = _util.write_jsonl(os.path.join(tmp, name, "wire.jsonl"), records)
     turns, stats = (_util.run_main(_PW, tmp, [tmp if files > 1 else path, mode])[1] for mode in ("--turns", "--stats"))
@@ -43,14 +43,22 @@ def test_echoes_stay_user_messages_marked_as_deliveries(tmp):
         ("steer_input", "background_task", False), ("user_message", "background_task", True)]
 
 
-_LEGACY_START = "Start:      2026-06-21 00:00:00 UTC  (event span)"
+_LEGACY_SPAN = ["Start:      2026-06-21 00:00:00 UTC  (event span)", "End:        2026-06-21 00:01:50 UTC  (event span)", "Duration:   1m 50s  (wall, event span)"]
+_REQUEST = [_legacy(120, "StatusUpdate", token_usage=TOKENS), _legacy(105, "StatusUpdate", token_usage=TOKENS)]  # a request span is earliest to latest, not first to last in the file
 
 
 @pytest.mark.parametrize("records, span", [
-    (_kimi_code({}), ["Start:      2026-07-25 17:20:01 UTC  (event span)", "Duration:   0m 8s  (wall, event span)", "Req span:   0m 4s  (wall, request span)"]),
-    (LEGACY, [_LEGACY_START, "Duration:   1m 50s  (wall, event span)", "Req span:   0m 0s  (wall, request span)"]),
-    (LEGACY[:8] + LEGACY[9:], [_LEGACY_START, "Duration:   1m 50s  (wall, event span)"]),
-], ids=["kimi-code-gap-rounds-up", "legacy-single-request", "no-billed-request"])
+    (_kimi_code({}), ["Start:      2026-07-25 17:20:01 UTC  (event span)", "End:        2026-07-25 17:20:09 UTC  (event span)", "Duration:   0m 8s  (wall, event span)", "Req span:   0m 4s  (wall, request span)"]),
+    (LEGACY, [*_LEGACY_SPAN, "Req span:   0m 0s  (wall, request span)"]),
+    (LEGACY[:9] + _REQUEST + LEGACY[9:], [*_LEGACY_SPAN, "Req span:   0m 15s  (wall, request span)"]),
+    (LEGACY[:8] + LEGACY[9:], _LEGACY_SPAN),
+], ids=["kimi-code-gap-rounds-up", "legacy-single-request", "earliest-to-latest-request", "no-billed-request"])
 def test_stats_reports_the_request_span_beside_the_event_span(tmp, records, span):
     stats = _util.run_main(_PW, tmp, [_util.write_jsonl(f"{tmp}/wire.jsonl", records), "--stats"])[1]
-    assert [ln for ln in stats.splitlines() if ln.startswith(("Start:", "Duration:", "Req span:"))] == span, stats
+    assert [ln for ln in stats.splitlines() if ln.startswith(("Start:", "End:", "Duration:", "Req span:"))] == span, stats
+
+
+def test_a_timezone_less_iso_stamp_among_epoch_stamps_works_in_stats_and_cache(tmp):
+    path = _util.write_jsonl(f"{tmp}/wire.jsonl", LEGACY[:9] + [_legacy(0, "StatusUpdate", token_usage=TOKENS) | {"timestamp": "2026-06-21T00:02:11"}] + LEGACY[9:])
+    assert "Req span:   0m 20s  (wall, request span)" in _util.run_main(_PW, tmp, [path, "--stats"])[1]
+    assert "Detected model: kimi-k2-7-code" in _util.run_main(_PW, tmp, [path, "--cache"])[1]
