@@ -1832,6 +1832,12 @@ ERROR_PATTERNS = re.compile(
 )
 
 
+def _merge_order(record: dict) -> tuple[bool, float]:
+    """Directory merge key: stamped records by time, then unstamped ones (stable sort keeps file/line order)."""
+    stamp = parse_timestamp(record["ts"])
+    return stamp is None, stamp.timestamp() if stamp else 0.0
+
+
 def main():
     for stream in (sys.stdout, sys.stderr):
         reconfigure = getattr(stream, "reconfigure", None)
@@ -2071,8 +2077,8 @@ def main():
         _tick(
             f"extract_events ({len(events):,} ev / {len(meta_events):,} meta)", t0)
         t0 = time.perf_counter()
-        events.sort(key=lambda e: e.get("ts") or "￿")
-        meta_events.sort(key=lambda m: m.get("ts") or "￿")
+        events.sort(key=_merge_order)
+        meta_events.sort(key=_merge_order)
         _tick("sort by ts", t0)
     else:
         t0 = time.perf_counter()

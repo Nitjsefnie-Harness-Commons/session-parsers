@@ -11,6 +11,7 @@ import lzma
 import os
 
 import _util
+import pytest
 
 _PW = _util.load(_util.script("parse_wire.py"))
 
@@ -20,11 +21,7 @@ T0_MS = 1_784_300_000_000
 
 def _write(tmp, records, name="wire.jsonl"):
     """Write records as one JSON object per line and return the path."""
-    path = os.path.join(tmp, name)
-    with open(path, "w", encoding="utf-8") as fh:
-        for rec in records:
-            fh.write(json.dumps(rec) + "\n")
-    return path
+    return _util.write_jsonl(os.path.join(tmp, name), records)
 
 
 def _write_raw(tmp, text, name="wire.jsonl"):
@@ -73,28 +70,13 @@ def _category_cost(report, label):
 
 
 # ------------------------------------------------- kimi-code tool results
-def test_missing_result_renders_empty_not_the_word_none(tmp):
-    """A tool.result with no `result` key is an absence, not the text None."""
-    assert _PW._kc_result_detail(None) == ""
-
-
-def test_result_without_output_renders_empty(tmp):
-    assert _PW._kc_result_detail({}) == ""
-    assert _PW._kc_result_detail({"isError": True}) == ""
-
-
-def test_result_output_string_and_list_shapes(tmp):
-    assert _PW._kc_result_detail({"output": "txt"}) == "txt"
-    assert _PW._kc_result_detail(
-        {"output": [{"text": "a"}, {"text": "b"}]}) == "a\nb"
-    # A non-dict element is shown rather than dropped.
-    assert _PW._kc_result_detail({"output": ["a", 7]}) == "a\n7"
-
-
-def test_unexpected_non_dict_result_is_still_shown(tmp):
-    """The stringify branch stays for shapes that are genuinely unexpected."""
-    assert _PW._kc_result_detail("boom") == "boom"
-    assert _PW._kc_result_detail(7) == "7"
+@pytest.mark.parametrize("result, text", [
+    (None, ""), ({}, ""), ({"isError": True}, ""),  # an absent result or output is empty, not the text None
+    ({"output": "txt"}, "txt"), ({"output": [{"text": "a"}, {"text": "b"}]}, "a\nb"),
+    ({"output": ["a", 7]}, "a\n7"),  # a non-dict element is shown rather than dropped
+    ("boom", "boom"), (7, "7")])  # the stringify branch stays for unexpected shapes
+def test_a_tool_result_renders_by_its_shape(result, text):
+    assert _PW._kc_result_detail(result) == text
 
 
 # ------------------------------------------------------ format detection
@@ -445,6 +427,16 @@ def test_an_unsalvageable_line_becomes_a_parse_error_event(tmp):
     events, _meta = _PW.extract_events(path)
     assert _types(events) == ["parse_error"]
     assert "line 2" in events[0]["detail"]
+
+
+@pytest.mark.parametrize("line", ["not json at all", json.dumps({"message": {"type": "TurnEnd", "payload": {}}})],
+                         ids=["unparseable-line", "record-without-timestamp"])
+def test_a_directory_reports_what_its_wire_file_reports(tmp, line):
+    os.makedirs(f"{tmp}/d/a")
+    legacy = [{"type": "metadata", "protocol_version": "1.10"}, _legacy(1782000000.0, "TurnBegin", {"user_input": "hi"}), line,
+              _legacy(1782000002.0, "TurnEnd", {})]
+    path = _util.write_jsonl(f"{tmp}/d/a/wire.jsonl", legacy)
+    assert _util.run_main(_PW, tmp, [f"{tmp}/d", "--stats"]) == _util.run_main(_PW, tmp, [path, "--stats"])
 
 
 def _decoded(loads, line):
