@@ -40,7 +40,7 @@ Analysis modes:
     --edits             summary of all Edit calls (file, old/new snippets, structuredPatch)
     --files             summary of all files touched (read, edited, written, grepped, globbed)
     --latency           rank tool calls by wall-clock latency (result_ts - use_ts)
-    --reply-latency     gap between each user message and the assistant's first response event
+    --reply-latency     gap from the user text each reply answers to the reply's first line
     --reply-latency-words  words in user prompts ranked by their effect (slower/faster) on reply latency
     --reply-latency-word WORD  with-vs-without reply latency for ONE specific word, split by model
     --rulecheck         find Bash tool_uses missing or with mismatched HR0
@@ -1891,14 +1891,14 @@ def compute_reply_latency(
     first event.
     """
     lines = ["REPLY LATENCY", "=" * 40]
-    lines.append("(gap from each user message to the assistant's first response event)")
+    lines.append("(gap from the user text each reply answers to the reply's first line)")
     lines.append("")
 
     pairs, interrupted = _reply.split(
         _collect_reply_latency_pairs(events, src_paths, after, before, meta_events), short_time)
 
     if not pairs:
-        lines.append("(no user messages with following assistant events)")
+        lines.append("(no timed replies)")
         return "\n".join(lines + interrupted)
 
     # Summary statistics.
@@ -2078,7 +2078,10 @@ def compute_reply_latency_words(
     return "\n".join(lines + interrupted)
 
 
-def _human_prompt_waits(events, src_paths, after, before, meta_events):
+def _human_prompt_waits(
+    events: list[dict], src_paths: "list[str] | None", after: "str | None", before: "str | None",
+    meta_events: "list[dict] | None",
+) -> tuple[list[tuple[float, dict, str]], list[str]]:
     """The word modes' timed human-prompt waits, and the lines listing the interrupted ones."""
     return _reply.split([t for t in _collect_reply_latency_pairs(events, src_paths, after, before, meta_events)
                          if _is_human_prompt(t[1])], short_time)
@@ -5019,7 +5022,7 @@ def main():
     analysis_group.add_argument("--edits", action="store_true", help="All Edit summaries")
     analysis_group.add_argument("--files", action="store_true", help="All files touched")
     analysis_group.add_argument("--latency", action="store_true", help="Rank tool calls by wall-clock latency")
-    analysis_group.add_argument("--reply-latency", action="store_true", help="Gap from each user message to the assistant's first response event")
+    analysis_group.add_argument("--reply-latency", action="store_true", help="Gap from the user text each reply answers to the reply's first line")
     analysis_group.add_argument("--reply-latency-words", action="store_true", help="Words in user prompts ranked by their effect (slower/faster) on reply latency")
     analysis_group.add_argument("--reply-latency-word", metavar="WORD", help="With-vs-without reply latency for ONE specific word, split by model")
     analysis_group.add_argument("--script-churn", action="store_true", help="Detect /tmp/<base>_*.{sh,py,js} write churn — N+ distinct paths in same family")

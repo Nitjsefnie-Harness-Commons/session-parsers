@@ -6,6 +6,7 @@ INTERRUPTED = "(interrupted)"
 LINE = "assistant_line"
 _ENDS = frozenset({"assistant_usage", "api_error_message", LINE})
 _ITEMS = _ENDS | {"user_message", "prompt", "system"}
+_RANK = {"user_message": 0, "prompt": 0, "api_error_message": 1}
 Pair = tuple[float, dict, str]
 ParseTs = Callable[[str], Optional[datetime]]
 
@@ -23,11 +24,11 @@ def _end(out: list[Pair], anchor: tuple[dict, datetime], end: dict, label: str, 
 def pairs(events: list[dict], meta_events: list[dict], parse_ts: ParseTs, interrupt: str) -> list[Pair]:
     """(seconds, user event, model or INTERRUPTED) per wait, per file in line order.
 
-    Unreplayed user text or image restarts it; an interrupt ends it as INTERRUPTED, a
-    system/api_error drops it, and the next assistant line ends it: timed when that
-    line opens a request with a real model."""
+    Unreplayed user text or image restarts it; an interrupt (once per record) or a
+    system/api_error ends it; the next assistant line ends it, timed when it opens a
+    request with a real model. A line's user items sort first, then a rate-limit error."""
     items = sorted((x for x in (*meta_events, *events) if x["type"] in _ITEMS),
-                   key=lambda x: (x.get("src") or "", x["line"]))
+                   key=lambda x: (x.get("src") or "", x["line"], _RANK.get(x["type"], 2)))
     out: list[Pair] = []
     src, anchor, seen = None, None, {}
     for it in items:
@@ -38,6 +39,8 @@ def pairs(events: list[dict], meta_events: list[dict], parse_ts: ParseTs, interr
             if it.get("subtype") == "api_error":
                 anchor = None
         elif kind in _ENDS:
+            if kind == "api_error_message" and it.get("error") != "rate_limit":
+                continue
             if anchor is not None and kind == "assistant_usage" and it.get("model") != "<synthetic>":
                 _end(out, anchor, it, it.get("model") or "(unknown)", parse_ts)
             anchor = None
@@ -46,12 +49,13 @@ def pairs(events: list[dict], meta_events: list[dict], parse_ts: ParseTs, interr
             text = (it.get("detail") or "").lstrip() if kind == "user_message" else "image"
             if (uuid and seen.setdefault(uuid, it["line"]) != it["line"]) or not text:
                 continue
-            if text.startswith(interrupt):
+            if not text.startswith(interrupt):
+                if (at := parse_ts(it["ts"])) is not None:
+                    anchor = (it, at)
+            elif anchor is None or anchor[0]["line"] != it["line"]:
                 if anchor is not None:
                     _end(out, anchor, it, INTERRUPTED, parse_ts)
                 anchor = None
-            elif (at := parse_ts(it["ts"])) is not None:
-                anchor = (it, at)
     return out
 
 

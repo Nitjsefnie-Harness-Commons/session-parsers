@@ -224,6 +224,9 @@ def test_is_human_prompt_accepts_typed_text_and_rejects_empty(tmp):
 
 # --- reply-latency pairs ----------------------------------------------------
 
+_INT = "[Request interrupted by user]"
+
+
 def _u(text, at, line, uuid="", src="a.jsonl", **over):
     event = {"type": "user_message", "ts": _ts(at), "line": line, "detail": text,
              "uuid": uuid, "src": src, "prompt": _PS._is_prompt_text(text)}
@@ -251,14 +254,20 @@ def _a(text, at, line, model="m1", src="a.jsonl", **over):
     ([_m("prompt", 0, 1, image=True, uuid="i1"), _a("ok", 2, 2), _m("prompt", 5, 3), _a("ok", 9, 4)],
      [(2.0, 1, "m1")]),
     # A record's blocks share its uuid and line, and another file may reuse it: no replay.
-    ([_u("one", 0, 1, uuid="A"), _u("two", 0, 1, uuid="A"), _a("ok", 2, 2),
+    # The interrupt is settled per record: the record's other text still anchors.
+    ([_u("p", 0, 1), _u(_INT, 4, 2, uuid="A"), _u("new", 4, 2, uuid="A"), _a("ok", 8, 3),
       _u("three", 0, 3, uuid="A", src="b.jsonl"), _a("ok", 3, 4, src="b.jsonl")],
-     [(2.0, 1, "m1"), (3.0, 3, "m1")]),
+     [(4.0, 1, "(interrupted)"), (4.0, 2, "m1"), (3.0, 3, "m1")]),
+    ([_u("p", 0, 1), _u("new", 4, 2, uuid="B"), _u(_INT, 4, 2, uuid="B"), _a("ok", 8, 3)], [(4.0, 2, "m1")]),
+    # Records torn onto one line keep the user's first, whatever the list order.
+    ([_a("ok", 3, 1), _u("p", 0, 1)], [(3.0, 1, "m1")]),
     # The walk keeps to the anchor's file, and its first assistant line ends the wait.
     ([_u("prompt", 0, 1), _a("other", 55, 1, src="b.jsonl"), _a("ok", 30, 2), _a("ok", 40, 3),
       _u("dangling", 50, 4)], [(30.0, 1, "m1")]),
-    # An API-error line, a <synthetic> stub or a line of an open request ends it untimed.
-    ([_u("p", 0, 1), _m("api_error_message", 5, 2), _a("x", 5, 2), _a("ok", 7, 3)], []),
+    # A rate-limit line (in either list order), a <synthetic> stub or a line of an open
+    # request ends it untimed; another API-error line with a real model is timed.
+    ([_u("p", 0, 1), _a("x", 5, 2), _m("api_error_message", 5, 2, error="rate_limit"), _a("ok", 7, 3)], []),
+    ([_u("p", 0, 1), _m("api_error_message", 5, 2, error="overloaded"), _a("x", 5, 2)], [(5.0, 1, "m1")]),
     ([_u("p", 0, 1), _a("x", 5, 2, model="<synthetic>"), _a("ok", 7, 3)], []),
     ([_u("p", 0, 1), _m("assistant_line", 5, 2), _a("ok", 7, 3)], []),
     # A system/api_error cancels the attempt; another system record does not.
@@ -482,7 +491,7 @@ def test_reply_latency_walk_steps_over_a_replayed_prompt(tmp):
 def test_reply_latency_reports_nothing_for_an_empty_session(tmp):
     report = _PS.compute_reply_latency([])
 
-    assert "(no user messages with following assistant events)" in report
+    assert "(no timed replies)" in report
     assert report.startswith("REPLY LATENCY")
 
 
@@ -824,7 +833,7 @@ def test_reply_latency_never_bridges_across_session_files(tmp):
 
     report = _PS.compute_reply_latency([], src_paths=[file_a, file_b])
 
-    assert "(no user messages with following assistant events)" in report
+    assert "(no timed replies)" in report
     assert "3600.00s" not in report
 
 
