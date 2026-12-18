@@ -158,18 +158,12 @@ def test_edits_aggregates_per_file(tmp):
     report = _PS.compute_edits([
         _edit("same.py", added=1, removed=0, line=1),
         _edit("same.py", added=1, removed=0, line=2),
-        _edit("same.py", added=1, removed=0, line=3),
+        _edit("same.py", added=1, removed=0, line=3, replace_all=True),
     ])
 
     # One row for the file, carrying three edits — not three rows.
     assert report.count("same.py") >= 1, report
     assert "3" in report, report
-
-
-def test_edits_marks_replace_all(tmp):
-    report = _PS.compute_edits(
-        [_edit("a.py", added=1, removed=0, line=1, replace_all=True)])
-
     assert "replace_all" in report, report
 
 
@@ -185,21 +179,25 @@ def test_edits_truncates_long_strings_unless_verbose(tmp):
     assert len(verbose) > len(terse), "verbose was not longer than terse"
 
 
-def test_edits_ignores_non_edit_tools(tmp):
-    report = _PS.compute_edits([_tool_call("Read", line=1)])
-
-    assert "Read" not in report, report
-
-
-def test_edits_survives_a_non_dict_tool_result(tmp):
+def test_edits_ignores_non_edit_tools_and_survives_a_non_dict_tool_result(tmp):
     """toolUseResult is not always a dict; a string must not crash the pass."""
     event = _tool_call("Edit", line=1,
                        tool_input={"file_path": "a.py"},
                        paired_result={"toolUseResult": "just a string"})
 
-    report = _PS.compute_edits([event])
+    report = _PS.compute_edits([_tool_call("Read", line=2, tool_input={"file_path": "r.py"}), event])
 
-    assert "a.py" in report, report
+    assert "a.py" in report and "r.py" not in report, report
+
+
+def test_edits_count_lines_from_the_call_unless_a_patch_or_an_error_says_otherwise(tmp):
+    patch = {"toolUseResult": {"structuredPatch": [{"lines": ["+a", "+b", "+c"]}]}}
+    err = {"is_error": True, "detail": "String to replace not found"}
+    for result, counted in (({}, "+1/-1"), ({"detail": "updated"}, "+1/-1"), (patch, "+3/-0"), (err, "+0/-0"),
+                            ({**err, **patch}, "+0/-0")):
+        edit = {"file_path": "a.py", "old_string": "x = 1\n", "new_string": "x = 2\n", "replace_all": True}
+        report = _PS.compute_edits([_tool_call("Edit", tool_input=edit, paired_result=result)])
+        assert f"{counted} lines across 1 files" in report and f"{counted} lines)" in report, (result, report)
 
 
 # --- compute_shell_errors ---------------------------------------------------

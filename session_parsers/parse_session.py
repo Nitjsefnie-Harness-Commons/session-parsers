@@ -37,7 +37,7 @@ Analysis modes:
     --compact           compact events (system/compact_boundary)
     --context-growth    context size per turn (timestamp, input and output tokens,
                         delta from previous turn); a directory: one section per file
-    --edits             summary of all Edit calls (file, old/new snippets, structuredPatch)
+    --edits             summary of all Edit calls (file, old/new snippets, changed lines)
     --files             summary of all files touched (read, edited, written, grepped, globbed)
     --latency           rank tool calls by wall-clock latency (result_ts - use_ts)
     --reply-latency     gap from the user text each reply answers to the reply's first line
@@ -156,6 +156,7 @@ _is_prompt_text, _is_prompt_record, _prompt_lines, _ctx_turn_records, _MESSAGE_T
 _api_errors = _sibling("_session_api_errors")
 _api_error_marker = _api_errors.marker
 _reply = _sibling("_session_reply_latency")
+_edit_churn = _sibling("_session_edit_churn")
 
 # Session JSONLs may be stored plain or transparently xz-compressed (the R2
 # bucket archives them per-object as `<name>.jsonl.xz`). xz decompression is
@@ -234,11 +235,15 @@ Almost-clean (filter loses some annotations but core data matches):
                                                     covers both shells; use
                                                     no filter on a mixed
                                                     session)
-  --edits                 '"name":"Edit"'           +N/-N line stats from
-                                                    paired tool_result
+  --edits                 '"name":"Edit"'           patch-based +N/-N and
+                                                    the zero for an errored
+                                                    edit (paired tool_result);
+                                                    the argument count stays
   --writes                '"name":"Write"'          the NOT WRITTEN split of
                                                     errored calls (their
-                                                    paired tool_result)
+                                                    paired tool_result): a
+                                                    failed Write counts as
+                                                    written
 
 Not recommended (mode consumes events broadly; filter breaks output):
 
@@ -1259,23 +1264,13 @@ def compute_edits(events: list[dict], verbose: bool = False) -> str:
         new = inp.get("new_string", "")
         replace_all = inp.get("replace_all", False)
 
-        # Pull structuredPatch / userModified from paired result
+        # userModified and the structuredPatch come from the paired result
         result = e.get("paired_result") or {}
         tur = result.get("toolUseResult") or {}
         if not isinstance(tur, dict):
             tur = {}
         user_modified = bool(tur.get("userModified"))
-        structured_patch = tur.get("structuredPatch") or []
-        added = 0
-        removed = 0
-        for hunk in structured_patch:
-            for patch_line in hunk.get("lines") or []:
-                if not patch_line:
-                    continue
-                if patch_line[0] == "+":
-                    added += 1
-                elif patch_line[0] == "-":
-                    removed += 1
+        added, removed = (0, 0) if call_errored(e) else _edit_churn.edit_lines(inp, tur.get("structuredPatch") or [])
 
         stat = per_file[path]
         stat["count"] += 1
