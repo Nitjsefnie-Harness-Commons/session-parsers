@@ -51,7 +51,7 @@ Analysis modes:
                         `L<n>\\ttool_use=<id>\\tmiss=<reason>\\tcmd=<cmd>`.
     --script-churn      detect /tmp/<base>_*.{sh,py,js} write churn — N+
                         distinct paths in the same family (default N=3).
-                        Mirrors the goonbot tmp-script-churn.py hook.
+                        Mirrors a tmp-script-churn hook.
     --shell-errors      Bash calls with stderr, interrupted, or non-zero exit
     --slash             slash commands invoked (system/local_command)
     --last-assistant-message  last turn's assistant text, verbatim (raw)
@@ -3651,7 +3651,7 @@ def compute_script_churn(events: list[dict], threshold: int = 3) -> str:
 
     Family key: (first _-separated token of stem, ext). Counts DISTINCT paths
     per family — overwriting the same file doesn't count, new siblings do.
-    Mirrors the goonbot Stop hook's detection logic so analyses and the hook
+    Mirrors a Stop hook's detection logic so analyses and that hook
     surface the same families.
     """
     families: dict[tuple[str, str], list[tuple[int, str, str]]] = defaultdict(list)
