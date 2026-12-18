@@ -496,36 +496,30 @@ def test_calls_pair_with_results_and_unpaired_calls_are_orphans(tmp):
 def test_stats_counts_each_event_class(tmp):
     path = _write(tmp, [
         _kc_meta(),
-        {"type": "turn.prompt", "time": T0_MS,
-         "input": [{"type": "text", "text": "hi"}]},
+        {"type": "turn.prompt", "time": T0_MS, "input": [{"type": "text", "text": "hi"}]},
         _loop(T0_MS + 1000, {"type": "step.begin", "turnId": "t1", "step": 1}),
-        _loop(T0_MS + 2000, {"type": "content.part", "turnId": "t1",
-                             "part": {"type": "text", "text": "sure"}}),
-        _loop(T0_MS + 3000, {"type": "tool.call", "name": "Shell",
-                             "toolCallId": "c1", "args": {"command": "ls"}}),
-        _loop(T0_MS + 4000, {"type": "tool.result", "toolCallId": "c1",
-                             "result": {"isError": True, "output": "boom"}}),
+        _loop(T0_MS + 2000, {"type": "content.part", "turnId": "t1", "part": {"type": "text", "text": "sure"}}),
+        _loop(T0_MS + 3000, {"type": "tool.call", "name": "Shell", "toolCallId": "c1", "args": {"command": "ls"}}),
+        _loop(T0_MS + 4000, {"type": "tool.result", "toolCallId": "c1", "result": {"isError": True, "output": "boom"}}),
     ])
-    events, meta = _PW.extract_events(path)
-    report = _PW.compute_stats(events, meta)
-
-    assert "User msgs:  1" in report
-    assert "Asst msgs:  1" in report
-    assert "Tool calls: 1" in report
-    assert "Results:    1 (1 errors)" in report
-    assert "Turns:      0" in report     # no turn billed a request
-    assert "Steps:      1" in report
-    assert "Shell                   1" in report
+    report = _PW.compute_stats(*_PW.extract_events(path))
+    for expected in ("User msgs:  1", "Asst msgs:  1", "Tool calls: 1", "Results:    1 (1 errors)", "Turns:      0", "Steps:      1", "Shell                   1"):
+        assert expected in report
 
 
 def test_timestamps_parse_from_every_form_the_formats_use(tmp):
     epoch = _PW.parse_timestamp(1_784_300_000)
     iso_z = _PW.parse_timestamp("2026-07-16T14:45:55Z")
-    numeric_string = _PW.parse_timestamp("1784300000")
-
     assert epoch is not None and epoch.tzinfo is not None
     assert iso_z is not None and iso_z.hour == 14
-    assert numeric_string == epoch
-    assert _PW.parse_timestamp("") is None
-    assert _PW.parse_timestamp("not a time") is None
-    assert _PW.short_time("") == "????-??-?? ??:??:??"
+    assert _PW.parse_timestamp("1784300000") == epoch
+    for bad in ("", "not a time", 1e18, 1e20, -1e20, float("inf"), float("-inf"), float("nan"), "1e18", "1e20", "inf", "nan"):
+        assert _PW.parse_timestamp(bad) is None
+    assert _PW.short_time("") == "????-??-?? ??:??:??" and _PW.short_time(1e20) == "????-??-?? ??:??:??"
+    path = _write(tmp, [
+        {"type": "metadata", "protocol_version": "1.10"},
+        {"timestamp": 1e20, "message": {"type": "TurnBegin", "payload": {"user_input": "hi"}}},
+        {"timestamp": 1782000002.0, "message": {"type": "TurnEnd", "payload": {}}},
+    ])
+    report = _PW.compute_stats(*_PW.extract_events(path))
+    assert "User msgs:  1" in report
