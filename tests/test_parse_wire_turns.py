@@ -41,3 +41,16 @@ def test_echoes_stay_user_messages_marked_as_deliveries(tmp):
     assert [(e["type"], e["origin"], e.get("delivery", False)) for e in events if "origin" in e] == [
         ("user_message", "user", False), ("user_message", "user", True), ("user_message", "injection", True),
         ("steer_input", "background_task", False), ("user_message", "background_task", True)]
+
+
+_LEGACY_START = "Start:      2026-06-21 00:00:00 UTC  (event span)"
+
+
+@pytest.mark.parametrize("records, span", [
+    (_kimi_code({}), ["Start:      2026-07-25 17:20:01 UTC  (event span)", "Duration:   0m 8s  (wall, event span)", "Req span:   0m 4s  (wall, request span)"]),
+    (LEGACY, [_LEGACY_START, "Duration:   1m 50s  (wall, event span)", "Req span:   0m 0s  (wall, request span)"]),
+    (LEGACY[:8] + LEGACY[9:], [_LEGACY_START, "Duration:   1m 50s  (wall, event span)"]),
+], ids=["kimi-code-gap-rounds-up", "legacy-single-request", "no-billed-request"])
+def test_stats_reports_the_request_span_beside_the_event_span(tmp, records, span):
+    stats = _util.run_main(_PW, tmp, [_util.write_jsonl(f"{tmp}/wire.jsonl", records), "--stats"])[1]
+    assert [ln for ln in stats.splitlines() if ln.startswith(("Start:", "Duration:", "Req span:"))] == span, stats

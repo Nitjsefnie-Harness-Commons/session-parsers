@@ -77,6 +77,7 @@ import time
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from collections import Counter, defaultdict
+from itertools import compress, repeat
 from operator import itemgetter
 from typing import TextIO
 
@@ -1005,6 +1006,16 @@ def format_pair(call: dict, result: dict | None,
 
 # --- Analysis modes ---
 
+def _request_span(meta_events: list[dict]) -> int | None:
+    """Seconds between the first and last billed request, halves up as claudit's duration_s casts to bigint."""
+    usages = map(dict.get, meta_events, repeat("token_usage"))  # in C: only a status update carries one, and is_request vets it
+    stamps = [m["ts"] for m in filter(_turns.is_request, compress(meta_events, usages)) if m["ts"]]
+    # Numbers order as they are; only the two ends are parsed, any other stamp is parsed to be ordered.
+    ends = (min(stamps), max(stamps)) if stamps and all(map(isinstance, stamps, repeat((int, float)))) else stamps
+    times = [t for t in map(parse_timestamp, ends) if t]
+    return (max(times) - min(times) + timedelta(seconds=0.5)) // timedelta(seconds=1) if times else None
+
+
 def compute_stats(events: list[dict],
                   meta_events: list[dict] | None = None) -> str:
     """Compute session statistics."""
@@ -1065,12 +1076,15 @@ def compute_stats(events: list[dict],
     lines.append("=" * 40)
     if first_ts:
         lines.append(
-            f"Start:      {first_ts.strftime('%Y-%m-%d %H:%M:%S UTC')}")
+            f"Start:      {first_ts.strftime('%Y-%m-%d %H:%M:%S UTC')}  (event span)")
     if last_ts:
         lines.append(
-            f"End:        {last_ts.strftime('%Y-%m-%d %H:%M:%S UTC')}")
+            f"End:        {last_ts.strftime('%Y-%m-%d %H:%M:%S UTC')}  (event span)")
     if duration:
-        lines.append(f"Duration:   {duration}  (wall)")
+        lines.append(f"Duration:   {duration}  (wall, event span)")
+    span = _request_span(meta_events)
+    if span is not None:
+        lines.append(f"Req span:   {span // 60}m {span % 60}s  (wall, request span)")
     lines.append(f"Events:     {len(events)}")
     lines.append(f"User msgs:  {user_messages}")
     lines.append(f"Asst msgs:  {assistant_messages}")
