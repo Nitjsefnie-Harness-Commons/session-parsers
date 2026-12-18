@@ -55,7 +55,7 @@ Analysis modes:
     --shell-errors      Bash calls with stderr, interrupted, or non-zero exit
     --slash             slash commands invoked (system/local_command)
     --last-assistant-message  last turn's assistant text, verbatim (raw)
-    --stats             session statistics overview (incl. compute time, gaps, queue ops)
+    --stats             session statistics overview (incl. event and request spans, compute time, gaps, queue ops)
     --timeline          chronological interleave of ALL events with compact one-line formatting.
                         Works with --after, --before, --grep filters
     --tool-orphans      tool_use events without a matching tool_result (crashed/dropped calls)
@@ -1031,13 +1031,24 @@ def compute_stats(events: list[dict], meta_events: list[dict] | None = None) -> 
     # Total turn compute time from system/turn_duration records
     turn_duration_ms_total = 0
     turn_duration_count = 0
+    # The request span, as claudit's duration_s: each merged request's first line, but no
+    # <synthetic> stub and no rate-limit error record (its marker precedes its usage).
+    request_ts: list[str] = []
+    rate_limited: set[tuple] = set()
     for m in meta_events:
-        if m["type"] == "system" and m.get("subtype") == "turn_duration":
+        kind = m["type"]
+        if kind == "system" and m.get("subtype") == "turn_duration":
             dur = m["raw"].get("durationMs", 0) or 0
             turn_duration_ms_total += dur
             turn_duration_count += 1
-        elif m["type"] == "prompt":
+        elif kind == "prompt":
             prompts += 1
+        elif kind == "assistant_usage":
+            if m.get("model") != "<synthetic>" and (m.get("src"), m["line"]) not in rate_limited:
+                request_ts.append(m["ts"])
+        elif kind == "api_error_message" and m.get("error") == "rate_limit":
+            rate_limited.add((m.get("src"), m["line"]))
+    request_times = [t for t in map(parse_timestamp, request_ts) if t]
 
     # queue-operation breakdown
     queue_ops: Counter = Counter()
@@ -1064,11 +1075,18 @@ def compute_stats(events: list[dict], meta_events: list[dict] | None = None) -> 
     lines.append("SESSION STATISTICS")
     lines.append("=" * 40)
     if first_ts:
-        lines.append(f"Start:      {first_ts.strftime('%Y-%m-%d %H:%M:%S UTC')}")
+        lines.append(f"Start:      {first_ts.strftime('%Y-%m-%d %H:%M:%S UTC')}  (event span)")
     if last_ts:
-        lines.append(f"End:        {last_ts.strftime('%Y-%m-%d %H:%M:%S UTC')}")
+        lines.append(f"End:        {last_ts.strftime('%Y-%m-%d %H:%M:%S UTC')}  (event span)")
     if duration:
-        lines.append(f"Duration:   {duration}  (wall)")
+        lines.append(f"Duration:   {duration}  (wall, event span)")
+    if request_times:
+        req_first, req_last = min(request_times), max(request_times)
+        # Whole seconds, half away from zero, as Postgres casts numeric to bigint.
+        req_secs = (req_last - req_first + timedelta(seconds=0.5)) // timedelta(seconds=1)
+        lines.append(f"Req start:  {req_first.strftime('%Y-%m-%d %H:%M:%S UTC')}")
+        lines.append(f"Req end:    {req_last.strftime('%Y-%m-%d %H:%M:%S UTC')}")
+        lines.append(f"Req span:   {req_secs // 60}m {req_secs % 60}s  (wall, request span)")
     if turn_duration_count:
         td_secs = turn_duration_ms_total / 1000.0
         td_m = int(td_secs // 60)

@@ -101,8 +101,9 @@ def test_stats_spans_the_first_and_the_last_timestamped_event(tmp):
 
     report = _PS.compute_stats(events)
 
-    assert report.splitlines()[2:5] == ["Start:      2026-07-30 12:00:05 UTC", "End:        2026-07-30 12:00:50 UTC",
-                                        "Duration:   0m 45s  (wall)"], report
+    assert report.splitlines()[2:5] == ["Start:      2026-07-30 12:00:05 UTC  (event span)",
+                                        "End:        2026-07-30 12:00:50 UTC  (event span)",
+                                        "Duration:   0m 45s  (wall, event span)"], report
 
 
 def test_stats_survives_an_empty_session(tmp):

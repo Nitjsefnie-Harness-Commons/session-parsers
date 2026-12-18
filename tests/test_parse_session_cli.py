@@ -930,7 +930,7 @@ def test_main_walks_a_directory_and_follows_a_symlinked_subdirectory(tmp):
     assert err == "", err
 
 
-def test_main_directory_context_growth_is_one_section_per_file(tmp):
+def test_main_directory_context_growth_is_per_file_and_the_request_span_is_not(tmp):
     """agent-y's every record is agent-x's too, yet it keeps its turn."""
     folder, sub = os.path.join(tmp, "dirmode"), os.path.join(tmp, "dirmode", "s1", "subagents")
     os.makedirs(sub)
@@ -947,6 +947,8 @@ def test_main_directory_context_growth_is_one_section_per_file(tmp):
     assert [re.findall(r"L(\d+) +([\d,]+)", s) for s in singles] == [
         [("4", "2,010")], [("2", "50,010")], [("1", "50,010")]], singles
     assert out == "\n".join(f"===== {p} =====\n{s}" for p, s in zip(paths, singles)), out
+    spans = [re.findall(r"Req span: +(\d+m \d+s)", _run_main(tmp, [p, "--stats"])[1]) for p in (folder, paths[0])]
+    assert spans == [["0m 4s"], ["0m 2s"]], spans  # every file's requests, else the one file's
 
 
 def test_main_rejects_a_directory_with_no_jsonl(tmp):

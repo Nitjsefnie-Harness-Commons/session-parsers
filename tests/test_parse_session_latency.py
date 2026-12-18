@@ -1254,3 +1254,28 @@ def test_a_directory_scopes_each_files_context_growth_by_time(tmp):
     rows = _growth_rows(_PS._context_growth_per_file([path], _ts(30), None))
 
     assert [(r[3], r[4], r[6]) for r in rows] == [("L4", "3,100", "+3,100")], rows
+
+
+# --- --stats: the request span ----------------------------------------------
+
+@pytest.mark.parametrize("records, span", [
+    ([_asst_rec("one", 5, "a1"), _asst_rec("two", 65, "a2")], ("12:00:05", "12:01:05", "1m 0s")),
+    ([_asst_rec("one", 5, "a1"), _asst_rec("two", 20, "a2"), _asst_rec("more", 70, "a3", requestId="req-a1")],
+     ("12:00:05", "12:00:20", "0m 15s")),  # a merged request carries its first line's time
+    ([_asst_rec("one", 5, "a1"), _asst_rec("busy", 65, "a2", isApiErrorMessage=True, error="overloaded"),
+      _asst_rec("No response requested.", 200, "a3", model="<synthetic>"),
+      _asst_rec("limit", 250, "a4", isApiErrorMessage=True, error="rate_limit")], ("12:00:05", "12:01:05", "1m 0s")),
+    ([_asst_rec("one", 5, "a1"), _asst_rec("two", 65.5, "a2")], ("12:00:05", "12:01:05", "1m 1s")),  # half rounds up
+    ([_asst_rec("late", 65.4, "a1"), _asst_rec("early", 5, "a2"), {**_asst_rec("no ts", 99, "a3"), "timestamp": ""}],
+     ("12:00:05", "12:01:05", "1m 0s")),
+    ([_asst_rec("stub", 5, "a1", model="<synthetic>")], None),
+])
+def test_stats_reports_the_request_span_beside_the_event_span(tmp, records, span):
+    path = _jsonl(os.path.join(tmp, "span.jsonl"), [_user_rec("start", 0, "u1"), *records, _user_rec("thanks", 300, "u2")])
+
+    stats = _PS.compute_stats(*_PS.extract_events(path))
+
+    assert "\nDuration:   5m 0s  (wall, event span)\n" in stats, stats
+    want = [f"Req start:  2026-07-30 {span[0]} UTC", f"Req end:    2026-07-30 {span[1]} UTC",
+            f"Req span:   {span[2]}  (wall, request span)"] if span else []
+    assert [line for line in stats.splitlines() if line.startswith("Req ")] == want, stats
