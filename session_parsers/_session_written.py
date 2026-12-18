@@ -24,8 +24,7 @@ def _sibling(name: str):
 
 
 _shell = _sibling("_shell_writes")
-_FILE_TOOLS = {"Edit": "file_path", "MultiEdit": "file_path", "Write": "file_path", "NotebookEdit": "notebook_path"}
-_SHELL_TOOLS = ("Bash", "PowerShell")
+_FILE_TOOLS = {"Edit": "file_path", "Write": "file_path", "NotebookEdit": "notebook_path"}
 _EXIT_CODE = re.compile(r"\s*Exit code \d+")
 _SUFFIXES = (".jsonl", ".jsonl.xz")
 
@@ -62,7 +61,7 @@ def _call_paths(name: str, args: dict, cwd: str) -> list[str]:
         path = args.get(_FILE_TOOLS[name])
         return [path] if isinstance(path, str) and path else []
     command = args.get("command")
-    return _shell.write_paths(command, cwd) if name in _SHELL_TOOLS and isinstance(command, str) else []
+    return _shell.write_paths(command, cwd) if name == "Bash" and isinstance(command, str) else []
 
 
 def file_paths(path: str, open_text: Callable) -> set[str]:
@@ -85,7 +84,7 @@ def file_paths(path: str, open_text: Callable) -> set[str]:
                 calls[ident] = (block["name"], block["input"], cwd)
     written: set[str] = set()
     for ident, (name, args, cwd) in calls.items():
-        if ident in errored and not (name in _SHELL_TOOLS and _EXIT_CODE.match(errored[ident])):
+        if ident in errored and not (name == "Bash" and _EXIT_CODE.match(errored[ident])):
             continue
         written.update(_call_paths(name, args, cwd))
     return written
