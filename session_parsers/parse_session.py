@@ -1001,16 +1001,11 @@ def compute_stats(events: list[dict], meta_events: list[dict] | None = None) -> 
     thinking_blocks = 0
     parallel_batches = 0
     parallel_calls = 0
-    first_ts = None
-    last_ts = None
+    # The first and the last event with a timestamp, scanned for from each end.
+    first_ts = next(filter(None, map(parse_timestamp, (e["ts"] for e in events))), None)
+    last_ts = next(filter(None, map(parse_timestamp, (e["ts"] for e in reversed(events)))), None)
 
     for e in events:
-        ts = parse_timestamp(e["ts"])
-        if ts:
-            if first_ts is None:
-                first_ts = ts
-            last_ts = ts
-
         if e["type"] == "tool_call":
             tool_counts[e["tool_name"]] += 1
         elif e["type"] == "agent_spawn":

@@ -95,6 +95,16 @@ def test_stats_counts_a_parallel_batch_once(tmp):
     assert _has(report, "3"), report
 
 
+def test_stats_spans_the_first_and_the_last_timestamped_event(tmp):
+    events = [_result(line=1), _user("hi", line=2, second=5), _result(line=3, second=50), _result(line=4)]
+    events[0]["ts"] = events[3]["ts"] = ""
+
+    report = _PS.compute_stats(events)
+
+    assert report.splitlines()[2:5] == ["Start:      2026-07-30 12:00:05 UTC", "End:        2026-07-30 12:00:50 UTC",
+                                        "Duration:   0m 45s  (wall)"], report
+
+
 def test_stats_survives_an_empty_session(tmp):
     """A session with nothing in it must report, not divide by zero."""
     report = _PS.compute_stats([])
