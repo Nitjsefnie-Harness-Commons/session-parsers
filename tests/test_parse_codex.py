@@ -6,7 +6,6 @@ with hand-computed values, on synthetic records in the real schema.
 import json
 import os
 import re
-import tempfile
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -50,6 +49,18 @@ def _meta_line(ts, session_id, forked_from=None):
     return {"timestamp": ts, "type": "session_meta", "payload": payload}
 
 
+def _ts(sec):
+    return (datetime(2026, 9, 1, 10, tzinfo=timezone.utc) + timedelta(seconds=sec)).isoformat()
+
+
+def _at(sec, ptype, rtype="event_msg", **payload):
+    return {"timestamp": _ts(sec), "type": rtype, "payload": {"type": ptype, **payload}}
+
+
+def _tok(sec, total, last=(1000, 0, 100)):
+    return _token_line(_ts(sec), _usage(*total), _usage(*last))
+
+
 def _write(tmpdir, name, records):
     path = os.path.join(tmpdir, name)
     with open(path, "w", encoding="utf-8") as fh:
@@ -75,7 +86,6 @@ _ONE = (100_000, 90_000, 0, 1_000)
 _FORK = [("2026-09-01T10:00:00Z", None, *_ONE)] * 2 + [("2026-09-01T10:00:05Z", "gpt-5.6-luna", *_ONE), ("2026-09-01T10:01:05Z", "gpt-5.6-terra", *_ONE)]
 _SEARCH = {"timestamp": "2026-12-01T10:00:03Z", "type": "response_item", "payload": {"type": "web_search_call", "action": {"query": "q"}}}
 _SEARCH_END = {"timestamp": "2026-12-01T10:00:03Z", "type": "event_msg", "payload": {"type": "web_search_end", "query": "q"}}
-_TOK = ("2026-12-01T10:00:05Z", _usage(1000, 0, 100), _usage(1000, 0, 100))
 _LUNA, _IDLE = ("2026-12-01T10:00:05Z", "gpt-5.6-luna", *_ONE), ("2026-12-01T10:00:09Z", "gpt-5.6-luna", 0, 0, 0, 0)
 _COST_ROWS = [  # (requests, extra argv, expected costs, lines shown, estimate notes)
     (_SNIPPET, [], {"gpt-6.1-sol": 0.039, "gpt-6-astra": 0.24, "gpt-5.6-sol": 0.116, "TOTAL": 0.395}, [], 0),
@@ -139,30 +149,16 @@ def test_verbose_is_a_real_alias_for_full():
 
 
 # ------------------------------------------------- cumulative counter math
-def test_forked_baseline_is_excluded_from_this_sessions_cost():
+def test_forked_baseline_is_excluded_from_this_sessions_cost(tmp):
     """A fork inherits the parent's cumulative total; it is not our spend."""
-    with tempfile.TemporaryDirectory() as tmp:
-        # Opens at 5,000,000 input tokens from a parent; its first request added 2,000.
-        first_total = _usage(5_002_000, 4_000_000, 700)
-        first_last = _usage(2_000, 1_500, 100)
-        second_total = _usage(5_005_000, 4_002_000, 750)
-        second_last = _usage(3_000, 2_000, 50)
-        path = _write(tmp, "rollout-fork.jsonl", [
-            _meta_line("2026-08-05T10:00:00.000Z", "sess-b", forked_from="sess-a"),
-            _model_line("2026-08-05T10:00:01.000Z", "gpt-5.6-sol"),
-            _token_line("2026-08-05T10:00:02.000Z", first_total, first_last),
-            _token_line("2026-08-05T10:00:03.000Z", second_total, second_last),
-            # A repeat of the same reading, so a naive last_token_usage sum fails.
-            _token_line("2026-08-05T10:00:04.000Z", second_total, second_last),
-        ])
-        evs = _events(path)
-        reqs = _PC.request_usage(evs)
-    own_input = sum(r["usage"]["input_tokens"] for r in reqs)
-    # 2,000 for the first request + 3,000 for the second. NOT 5,005,000 (the
-    # cumulative counter) and NOT 8,000 (last_token_usage summed with the dupe).
-    assert own_input == 5_000, own_input
-    own_output = sum(r["usage"]["output_tokens"] for r in reqs)
-    assert own_output == 150, own_output
+    # Opens at 5,000,000 input tokens from a parent; its first request added 2,000; the last line repeats a reading.
+    second = ("2026-08-05T10:00:03Z", _usage(5_005_000, 4_002_000, 750), _usage(3_000, 2_000, 50))
+    reqs = _PC.request_usage(_events(_write(tmp, "rollout-fork.jsonl", [
+        _meta_line("2026-08-05T10:00:00Z", "sess-b", forked_from="sess-a"), _model_line("2026-08-05T10:00:01Z", "gpt-5.6-sol"),
+        _token_line("2026-08-05T10:00:02Z", _usage(5_002_000, 4_000_000, 700), _usage(2_000, 1_500, 100)),
+        _token_line(*second), _token_line(*second)])))
+    # NOT 5,005,000 (the cumulative counter) and NOT 8,000 (last_token_usage summed with the repeat).
+    assert [sum(r["usage"][k] for r in reqs) for k in ("input_tokens", "output_tokens")] == [5_000, 150]
     # And the inherited baseline really is in the file, unspent by us.
     assert reqs[-1]["cumulative"]["input_tokens"] == 5_005_000
 
@@ -192,7 +188,7 @@ def test_a_replayed_request_counts_once_across_files(tmp, capsys, meta, child_mo
 def test_websearch_lists_a_search_end_without_calls_and_a_replayed_call_once(tmp, capsys):
     _write(tmp, "calls.jsonl", [_SEARCH, _SEARCH, _SEARCH_END])
     _write(tmp, "ends.jsonl", [_SEARCH_END])
-    meta, model, tok = _meta_line("2026-12-01T10:00:00Z", "s-1"), _model_line("2026-12-01T10:00:00Z", "gpt-5.6-luna"), _token_line(*_TOK)
+    meta, model, tok = _meta_line("2026-12-01T10:00:00Z", "s-1"), _model_line("2026-12-01T10:00:00Z", "gpt-5.6-luna"), _tok(5, (1000, 0, 100))
     _write(tmp, "parent.jsonl", [meta, model, _SEARCH, tok])
     _write(tmp, "fork.jsonl", [{**meta, "payload": {**meta["payload"], "forked_from_id": "t-0"}}, _SEARCH, tok, model])
     assert _PC.main([tmp, "--websearch"]) == 0
@@ -200,18 +196,6 @@ def test_websearch_lists_a_search_end_without_calls_and_a_replayed_call_once(tmp
 
 
 # ------------------------------------------------------------------ turns
-def _ts(sec):
-    return (datetime(2026, 9, 1, 10, tzinfo=timezone.utc) + timedelta(seconds=sec)).isoformat()
-
-
-def _at(sec, ptype, rtype="event_msg", **payload):
-    return {"timestamp": _ts(sec), "type": rtype, "payload": {"type": ptype, **payload}}
-
-
-def _tok(sec, total, last=(1000, 0, 100)):
-    return _token_line(_ts(sec), _usage(*total), _usage(*last))
-
-
 _ST, _DONE = "task_started", "task_complete"
 _TURNS = [_meta_line(_ts(0), "s-1"), _at(0.05, _DONE, turn_id="u0", duration_ms=4000), _model_line(_ts(0.1), "gpt-5.6-luna"),
           _at(1, _ST, turn_id="u1"), _tok(5, (1000, 0, 100)), _at(6, _DONE, turn_id="u1", duration_ms=5000),
@@ -284,74 +268,35 @@ def test_exec_apis_lists_every_tool_in_first_seen_order():
 
 
 def test_failed_script_output_is_classified_as_an_error():
-    ok = _PC.classify("response_item",
-                      {"type": "custom_tool_call_output", "call_id": "c1",
-                       "output": [{"type": "input_text", "text": "Script completed\nfine"}]})
-    bad = _PC.classify("response_item",
-                       {"type": "custom_tool_call_output", "call_id": "c2",
-                        "output": [{"type": "input_text", "text": "Script failed\nboom"}]})
-    bg = _PC.classify("response_item",
-                      {"type": "custom_tool_call_output", "call_id": "c3",
-                       "output": [{"type": "input_text",
-                                   "text": "Script running with cell ID 15"}]})
-    assert ok[1]["ok"] is True and bad[1]["ok"] is False
-    assert bg[1]["bg"] is True
+    got = [_PC.classify("response_item", {"type": "custom_tool_call_output", "output": [{"type": "input_text", "text": text}]})[1]
+           for text in ("Script completed\nfine", "Script failed\nboom", "Script running with cell ID 15")]
+    assert [(g["ok"], g["bg"]) for g in got] == [(True, False), (False, False), (True, True)]
 
 
-def test_tool_calls_pair_with_their_outputs_by_call_id():
-    with tempfile.TemporaryDirectory() as tmp:
-        path = _write(tmp, "rollout-pairs.jsonl", [
-            {"timestamp": "2026-08-05T10:00:00.000Z", "type": "response_item",
-             "payload": {"type": "custom_tool_call", "name": "exec",
-                         "call_id": "call_1",
-                         "input": 'tools.exec_command({cmd:"ls"})'}},
-            {"timestamp": "2026-08-05T10:00:01.000Z", "type": "response_item",
-             "payload": {"type": "custom_tool_call_output", "call_id": "call_1",
-                         "output": [{"type": "input_text",
-                                     "text": "Script completed"}]}},
-            {"timestamp": "2026-08-05T10:00:02.000Z", "type": "response_item",
-             "payload": {"type": "custom_tool_call", "name": "exec",
-                         "call_id": "call_2",
-                         "input": 'tools.exec_command({cmd:"pwd"})'}},
-        ])
-        evs = _events(path)
+def test_tool_calls_pair_with_their_outputs_by_call_id(tmp):
+    evs = _events(_write(tmp, "rollout-pairs.jsonl", [
+        _at(0, "custom_tool_call", "response_item", name="exec", call_id="call_1", input='tools.exec_command({cmd:"ls"})'),
+        _at(1, "custom_tool_call_output", "response_item", call_id="call_1", output=[{"type": "input_text", "text": "Script completed"}]),
+        _at(2, "custom_tool_call", "response_item", name="exec", call_id="call_2", input='tools.exec_command({cmd:"pwd"})')]))
     calls = [e for e in evs if e["kind"] == "tool_call"]
     assert len(calls) == 2, len(calls)
-    assert calls[0].get("result") is not None
+    assert calls[0].get("result") is not None and calls[0]["cmd"] == "ls"
     assert calls[1].get("result") is None  # orphan: --tool-orphans finds this
-    assert calls[0]["cmd"] == "ls"
 
 
-def test_same_basename_files_do_not_merge_usage_or_tool_pairs():
-    with tempfile.TemporaryDirectory() as tmp:
-        paths = []
-        for index, model in enumerate(("gpt-5.6-sol", "gpt-5.6-terra")):
-            directory = os.path.join(tmp, str(index))
-            os.makedirs(directory)
-            path = _write(directory, "rollout-same.jsonl", [
-                _meta_line("2026-08-05T1%d:00:00.000Z" % index, "s%d" % index),
-                _model_line("2026-08-05T1%d:00:01.000Z" % index, model),
-                _token_line("2026-08-05T1%d:00:02.000Z" % index,
-                            _usage(1000 + index, 0, 10),
-                            _usage(1000 + index, 0, 10)),
-                {"timestamp": "2026-08-05T1%d:00:03.000Z" % index,
-                 "type": "response_item",
-                 "payload": {"type": "custom_tool_call", "name": "exec",
-                             "call_id": "reused",
-                             "input": 'tools.exec_command({cmd:"cmd%d"})' % index}},
-                {"timestamp": "2026-08-05T1%d:00:04.000Z" % index,
-                 "type": "response_item",
-                 "payload": {"type": "custom_tool_call_output",
-                             "call_id": "reused", "output": "result%d" % index}},
-            ])
-            paths.append(path)
-        evs = _PC.extract_events(paths)
-        _PC.backfill_models(evs)
-        _PC.link_pairs(evs)
-        reqs = _PC.request_usage(evs)
-    assert {r["model"] for r in reqs} == {"gpt-5.6-sol", "gpt-5.6-terra"}
-    calls = [e for e in evs if e["kind"] == "tool_call"]
-    assert [c["result"]["text"] for c in calls] == ["result0", "result1"]
+def test_same_basename_files_do_not_merge_usage_or_tool_pairs(tmp):
+    paths = []
+    for index, model in enumerate(("gpt-5.6-sol", "gpt-5.6-terra")):
+        os.makedirs(os.path.join(tmp, str(index)))
+        paths.append(_write(os.path.join(tmp, str(index)), "rollout-same.jsonl", [
+            _meta_line(_ts(index), "s%d" % index), _model_line(_ts(index), model), _tok(index, (1000 + index, 0, 10), (1000 + index, 0, 10)),
+            _at(index, "custom_tool_call", "response_item", name="exec", call_id="reused", input='tools.exec_command({cmd:"cmd%d"})' % index),
+            _at(index, "custom_tool_call_output", "response_item", call_id="reused", output="result%d" % index)]))
+    evs = _PC.extract_events(paths)
+    _PC.backfill_models(evs)
+    _PC.link_pairs(evs)
+    assert {r["model"] for r in _PC.request_usage(evs)} == {"gpt-5.6-sol", "gpt-5.6-terra"}
+    assert [c["result"]["text"] for c in evs if c["kind"] == "tool_call"] == ["result0", "result1"]
 
 
 def test_stats_tool_usage_counts_one_entry_per_call():
@@ -369,33 +314,20 @@ def test_stats_tool_usage_counts_one_entry_per_call():
         "exec_command", "1", "apply_patch", "1", "shell", "1"], text
 
 
-def test_session_id_glob_characters_are_literal():
-    with tempfile.TemporaryDirectory() as tmp:
-        literal = _write(tmp, "rollout-id[1].jsonl", [_meta_line(
-            "2026-08-05T10:00:00.000Z", "literal")])
-        _write(tmp, "rollout-id1.jsonl", [_meta_line(
-            "2026-08-05T10:00:00.000Z", "wildcard")])
-        old_root = _PC.DEFAULT_ROOT
-        _PC.DEFAULT_ROOT = tmp
-        try:
-            assert _PC.resolve_target("id[1]") == [literal]
-        finally:
-            _PC.DEFAULT_ROOT = old_root
+def test_session_id_glob_characters_are_literal(tmp, monkeypatch):
+    literal = _write(tmp, "rollout-id[1].jsonl", [_meta_line("2026-08-05T10:00:00.000Z", "literal")])
+    _write(tmp, "rollout-id1.jsonl", [_meta_line("2026-08-05T10:00:00.000Z", "wildcard")])
+    monkeypatch.setattr(_PC, "DEFAULT_ROOT", tmp)
+    assert _PC.resolve_target("id[1]") == [literal]
 
 
-def test_malformed_lines_are_skipped_not_fatal():
+def test_malformed_lines_are_skipped_not_fatal(tmp):
     """Rollouts are appended to live; a torn final line must not crash a read."""
-    with tempfile.TemporaryDirectory() as tmp:
-        path = os.path.join(tmp, "rollout-torn.jsonl")
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(json.dumps(_meta_line("2026-08-05T10:00:00.000Z", "s")) + "\n")
-            fh.write("\n")
-            fh.write("{not json at all\n")
-            fh.write('{"timestamp": "2026-08-05T10:00:01.000Z", "type": "event_msg",'
-                     ' "payload": {"type": "user_message", "message": "hi"}}\n')
-            fh.write('{"timestamp": "2026-08-05T10:00:02.0')  # torn write
-        evs = _events(path)
-    kinds = [e["kind"] for e in evs]
+    path = os.path.join(tmp, "rollout-torn.jsonl")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("\n".join([json.dumps(_meta_line(_ts(0), "s")), "", "{not json at all", json.dumps(_at(1, "user_message", message="hi")),
+                            '{"timestamp": "2026-08-05T10:00:02.0']))  # the last a torn write
+    kinds = [e["kind"] for e in _events(path)]
     assert "meta" in kinds and "user" in kinds, kinds
 
 
@@ -407,29 +339,17 @@ def test_timestamps_normalize_to_utc():
     assert _PC.parse_ts("not a time") is None
 
 
-def test_forks_mode_reports_shared_ids_and_inherited_baselines():
-    with tempfile.TemporaryDirectory() as tmp:
-        base = _usage(4_000_000, 3_000_000, 500)
-        _write(tmp, "rollout-parent.jsonl", [
-            _meta_line("2026-08-05T10:00:00.000Z", "shared-id"),
-            _model_line("2026-08-05T10:00:01.000Z", "gpt-5.6-sol"),
-            _token_line("2026-08-05T10:00:02.000Z", _usage(1000, 0, 10),
-                        _usage(1000, 0, 10)),
-        ])
-        _write(tmp, "rollout-child.jsonl", [
-            # A fork keeps the PARENT's session_id.
-            _meta_line("2026-08-05T11:00:00.000Z", "shared-id",
-                       forked_from="shared-id"),
-            _model_line("2026-08-05T11:00:01.000Z", "gpt-5.6-sol"),
-            _token_line("2026-08-05T11:00:02.000Z", base, _usage(500, 200, 5)),
-        ])
-        evs = _PC.extract_events(_PC.resolve_target(tmp))
-        _PC.backfill_models(evs)
-        lines = []
-        _PC.mode_forks(evs, None, lines.append)
+def test_forks_mode_reports_shared_ids_and_inherited_baselines(tmp):
+    first = _usage(1000, 0, 10)
+    _write(tmp, "rollout-parent.jsonl", [_meta_line(_ts(0), "shared-id"), _model_line(_ts(1), "gpt-5.6-sol"), _token_line(_ts(2), first, first)])
+    # A fork keeps the PARENT's session_id.
+    _write(tmp, "rollout-child.jsonl", [_meta_line(_ts(3600), "shared-id", forked_from="shared-id"), _model_line(_ts(3601), "gpt-5.6-sol"),
+                                        _token_line(_ts(3602), _usage(4_000_000, 3_000_000, 500), _usage(500, 200, 5))])
+    evs = _PC.extract_events(_PC.resolve_target(tmp))
+    _PC.backfill_models(evs)
+    lines = []
+    _PC.mode_forks(evs, None, lines.append)
     text = "\n".join(lines)
-    assert "shared-id" in text
-    assert "in 2 files" in text, text
-    assert "inherited from parent" in text, text
+    assert "shared-id" in text and "in 2 files" in text and "inherited from parent" in text, text
     # total_tokens 4,000,500 at the first snapshot, less its own 505.
     assert "3,999,995" in text, text
