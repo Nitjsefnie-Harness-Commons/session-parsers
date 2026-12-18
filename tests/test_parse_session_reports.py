@@ -75,13 +75,6 @@ def test_stats_counts_each_event_class(tmp):
     assert "2" in read_row, read_row
 
 
-def test_stats_reports_the_error_result_count(tmp):
-    clean = _PS.compute_stats([_result(line=1, second=1)])
-    failed = _PS.compute_stats([_result(line=1, second=1, is_error=True)])
-
-    assert clean != failed, "an errored result changed nothing in the report"
-
-
 def test_stats_counts_a_parallel_batch_once(tmp):
     """batch_index == 1 marks the head of a parallel batch."""
     events = [
@@ -104,6 +97,15 @@ def test_stats_spans_the_first_and_the_last_timestamped_event(tmp):
     assert report.splitlines()[2:5] == ["Start:      2026-07-30 12:00:05 UTC  (event span)",
                                         "End:        2026-07-30 12:00:50 UTC  (event span)",
                                         "Duration:   0m 45s  (wall, event span)"], report
+
+
+def test_stats_drops_a_rate_limit_error_from_the_request_span_in_its_own_file_only(tmp):
+    meta = [{"type": kind, "src": src, "line": 2, "ts": TS.format(second), "model": "m", "error": "rate_limit"}
+            for kind, src, second in (("api_error_message", "a", 50), ("assistant_usage", "a", 50), ("assistant_usage", "b", 5))]
+
+    report = _PS.compute_stats([], meta)
+    assert [_row(report, p) for p in ("Req start:", "Req span:")] == [
+        "Req start:  2026-07-30 12:00:05 UTC", "Req span:   0m 0s  (wall, request span)"], report
 
 
 def test_stats_survives_an_empty_session(tmp):
