@@ -5,7 +5,10 @@ with hand-computed values, on synthetic records in the real schema.
 """
 import json
 import os
+import re
 import tempfile
+
+import pytest
 
 import _util
 
@@ -62,43 +65,40 @@ def _events(path):
 
 
 # ---------------------------------------------------------------- pricing
-def test_cached_tokens_are_subtracted_not_added():
-    """cached_input_tokens is a subset of input_tokens, not an addend."""
-    # 100k prompt, 90k of it a cache hit, 1k output, on Sol.
-    cost, fresh, long_ctx = _PC.price_request(_usage(100_000, 90_000, 1_000),
-                                              _PC.SOL_RATES)
-    assert fresh == 10_000, fresh
-    # 10k fresh @ $5/M + 90k cached @ $0.50/M + 1k output @ $30/M
-    expected = (10_000 * 5.00 + 90_000 * 0.50 + 1_000 * 30.00) / 1e6
-    assert abs(cost - expected) < 1e-12, (cost, expected)
-    assert long_ctx is False
+# Each block's cost is claudit's: its dated per-model rate, long-context meter, --rates override.
+_SNIPPET = [("2026-12-01T10:00:05Z", "gpt-6.1-sol", 100_000, 90_000, 0, 1_000),
+            ("2026-12-01T10:01:05Z", "gpt-6-astra", 100_000, 90_000, 0, 1_000),
+            ("2026-12-01T10:02:05Z", "gpt-5.6-sol", 100_000, 90_000, 0, 2_000)]
+_LATE = ("2026-12-05T10:02:05Z", "gpt-5.6-sol", 100_000, 90_000, 0, 2_000)
+_COST_ROWS = [  # (requests, extra argv, expected costs, lines shown, estimate notes)
+    (_SNIPPET, [], {"gpt-6.1-sol": 0.039, "gpt-6-astra": 0.24, "gpt-5.6-sol": 0.116, "TOTAL": 0.395}, [], 0),
+    (_SNIPPET[:2] + [_LATE], [], {"gpt-5.6-sol": 0.155, "TOTAL": 0.434}, [], 0),
+    ([_SNIPPET[2], _LATE], [], {"gpt-5.6-sol": 0.271},
+     ["in=4.00 cached=0.40 write=5.00 out=20.00", "in=5.00 cached=0.50 write=6.25 out=30.00"], 0),
+    ([("2026-10-01T00:00:00Z", "gpt-6.1-terra", 100_000, 90_000, 0, 1_000), ("2026-12-01T00:00:00Z", "gpt-9-zeta", 100_000, 90_000, 0, 1_000)],
+     [], {"gpt-6.1-terra": 0.12, "gpt-9-zeta": 0.12}, ["in=5.00 cached=0.50 write=10.00 out=25.00"], 2),
+    ([("2026-12-01T00:00:00Z", "gpt-6.1-sol", 100_000, 60_000, 20_000, 0)], [], {"gpt-6.1-sol": 0.096}, [], 0),
+    ([("2026-12-01T00:00:00Z", "gpt-6.1-sol", 272_000, 0, 0, 0), ("2026-12-01T00:01:00Z", "GPT6.1-Sol", 300_000, 0, 0, 1_000),
+      ("2026-12-01T00:02:00Z", "gpt-9-zeta", 300_000, 0, 0, 1_000)], [], {"gpt-6.1-sol": 0.544, "GPT6.1-Sol": 1.215, "gpt-9-zeta": 3.0375}, [], 1),
+    (_SNIPPET[:1], ["--rates", "output=100"], {"gpt-6.1-sol": 0.129}, ["in=2.00 cached=0.10 write=2.50 out=100.00  [--rates override]"], 0),
+]
 
 
-def test_cache_write_is_its_own_subset_and_rate():
-    cost, fresh, _ = _PC.price_request(_usage(100_000, 60_000, 0, write=20_000),
-                                       _PC.SOL_RATES)
-    assert fresh == 20_000, fresh
-    expected = (20_000 * 5.00 + 60_000 * 0.50 + 20_000 * 6.25) / 1e6
-    assert abs(cost - expected) < 1e-12, (cost, expected)
-
-
-def test_long_context_multiplier_applies_to_whole_request():
-    below = _usage(_PC.LONG_CONTEXT_THRESHOLD, 0, 1_000)
-    above = _usage(_PC.LONG_CONTEXT_THRESHOLD + 1, 0, 1_000)
-    cost_below, _, flag_below = _PC.price_request(below, _PC.SOL_RATES)
-    cost_above, _, flag_above = _PC.price_request(above, _PC.SOL_RATES)
-    assert flag_below is False and flag_above is True
-    # The multiplier applies to the ENTIRE request, not the overflow portion.
-    assert cost_above > cost_below * 1.9, (cost_below, cost_above)
-
-
-def test_model_variants_map_to_distinct_rates():
-    assert _PC.rates_for_model("gpt-5.6-sol") is _PC.SOL_RATES
-    assert _PC.rates_for_model("gpt-5.6-terra") is _PC.TERRA_RATES
-    assert _PC.rates_for_model("gpt-5.6-luna") is _PC.LUNA_RATES
-    # An unknown variant must not silently price as the cheapest tier.
-    assert _PC.rates_for_model("gpt-5.7-unknown") is _PC.FALLBACK_RATES
-    assert _PC.rates_for_model(None) is _PC.FALLBACK_RATES
+@pytest.mark.parametrize("requests,argv,costs,shown,notes", _COST_ROWS)
+def test_cache_prices_each_request_at_its_dated_rate(tmp, requests, argv, costs, shown, notes):
+    records, total = [], _usage(0, 0, 0)
+    for ts, model, inp, cached, write, out in requests:
+        last = _usage(inp, cached, out, write=write)
+        total = {k: v + last[k] for k, v in total.items()}
+        records += [_model_line(ts, model), _token_line(ts, total, last)]
+    path = _write(tmp, "rollout-cost.jsonl", records)
+    lines = []
+    _PC.mode_cache(_events(path), _PC.build_parser().parse_args([path, "--cache", *argv]), lines.append)
+    text = "\n".join(lines)
+    got = dict(re.findall(r"MODEL (\S+) .*?\n  COST: +\$([\d.]+)", text, re.S))
+    got["TOTAL"] = re.search(r"TOTAL COST .*: \$([\d.]+)", text).group(1)
+    assert {k: got[k] for k in costs} == {k: "%.4f" % v for k, v in costs.items()}, text
+    assert all(line in text for line in shown) and text.count("is an estimate") == notes, text
 
 
 def test_rates_override_parses_and_rejects_junk():

@@ -76,6 +76,7 @@
 # ─── session_parsers ───
 !/session_parsers/
 !/session_parsers/__init__.py
+!/session_parsers/_codex_pricing.py
 !/session_parsers/_session_api_errors.py
 !/session_parsers/_session_edit_churn.py
 !/session_parsers/_session_pricing.py

@@ -28,12 +28,17 @@ Four properties of this format make the naive token sum wrong:
    `turn_context` / `thread_settings_applied` record before it.
 
 Pricing is ALWAYS at public API rates, even on a ChatGPT subscription: the API
-rate is the comparable measure of what the work costs. `--rates` overrides it.
+rate is the comparable measure of what the work costs. Each request is priced at
+claudit's rate for its model at its own timestamp (`_codex_pricing`, over the
+pricing.json parse_session reads). `--rates` overrides it.
 
 Read-only. Safe against a live rollout file being appended to.
 """
 import argparse
+import functools
 import glob as _glob
+import importlib
+import importlib.util
 import json
 import math
 import os
@@ -42,52 +47,27 @@ import sys
 import time
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 __version__ = "1.2.0"
 
 DEFAULT_ROOT = os.path.expanduser("~/.codex/sessions")
 
+
 # --------------------------------------------------------------------------
 # Pricing
 # --------------------------------------------------------------------------
-# Public OpenAI API list rates, USD per 1M tokens, as of 2026-07-30. Cache reads
-# keep the 90% discount; explicit cache writes bill at 1.25x uncached input.
-SOL_RATES = {"input": 5.00, "cached": 0.50, "cache_write": 6.25, "output": 30.00}
-TERRA_RATES = {"input": 2.00, "cached": 0.20, "cache_write": 2.50, "output": 12.00}
-LUNA_RATES = {"input": 0.20, "cached": 0.02, "cache_write": 0.25, "output": 1.20}
-
-# Requests whose input exceeds this threshold bill the WHOLE request at the
-# long-context meter: 2x input, 1.5x output.
-LONG_CONTEXT_THRESHOLD = 272_000
-LONG_CONTEXT_INPUT_MULT = 2.0
-LONG_CONTEXT_OUTPUT_MULT = 1.5
-
-# Unknown gpt-5.6-* variants bill at the flagship rate. A wrong overcount is
-# visible and arguable; a wrong undercount silently understates the bill.
-FALLBACK_RATES = SOL_RATES
-
-_RATE_LABELS = ((SOL_RATES, "gpt-5.6-sol"),
-                (TERRA_RATES, "gpt-5.6-terra"),
-                (LUNA_RATES, "gpt-5.6-luna"))
-
-
-def rates_for_model(model):
-    """Map a turn_context/thread_settings model string onto a rate table."""
-    m = (model or "").lower()
-    if "terra" in m:
-        return TERRA_RATES
-    if "luna" in m:
-        return LUNA_RATES
-    if "sol" in m:
-        return SOL_RATES
-    return FALLBACK_RATES
-
-
-def rate_label(rates):
-    for known, label in _RATE_LABELS:
-        if rates is known:
-            return label
-    return "(custom rates)"
+# Loaded on first priced request: only --cache needs the rate table.
+@functools.cache
+def _pricing():
+    if __package__:
+        return importlib.import_module(f"{__package__}._codex_pricing")
+    spec = importlib.util.spec_from_file_location("_codex_pricing", Path(__file__).with_name("_codex_pricing.py"))
+    if spec is None or spec.loader is None:
+        raise ImportError(f"no _codex_pricing.py beside {__file__}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def parse_rates(spec):
@@ -110,26 +90,6 @@ def parse_rates(spec):
     if not out:
         raise ValueError("--rates given but empty")
     return out
-
-
-def price_request(usage, rates):
-    """Cost in USD for ONE request's usage delta.
-
-    `usage` keys mirror the transcript: input_tokens is the TOTAL prompt size,
-    with cached_input_tokens and cache_write_input_tokens as subsets of it.
-    """
-    total_in = max(0, usage.get("input_tokens", 0))
-    cached = max(0, usage.get("cached_input_tokens", 0))
-    written = max(0, usage.get("cache_write_input_tokens", 0))
-    out = max(0, usage.get("output_tokens", 0))
-    fresh = max(0, total_in - cached - written)
-    in_mult = LONG_CONTEXT_INPUT_MULT if total_in > LONG_CONTEXT_THRESHOLD else 1.0
-    out_mult = LONG_CONTEXT_OUTPUT_MULT if total_in > LONG_CONTEXT_THRESHOLD else 1.0
-    cost = (fresh * rates["input"] * in_mult
-            + cached * rates["cached"] * in_mult
-            + written * rates["cache_write"] * in_mult
-            + out * rates["output"] * out_mult) / 1_000_000.0
-    return cost, fresh, total_in > LONG_CONTEXT_THRESHOLD
 
 
 # --------------------------------------------------------------------------
@@ -952,15 +912,21 @@ def mode_cache(events, args, emit):
         return 0
     override = parse_rates(args.rates) if args.rates else None
 
+    pricing = _pricing()
     counts = defaultdict(Counter)   # model -> token/request tallies (ints)
     costs = defaultdict(float)      # model -> USD
+    applied = defaultdict(dict)     # model -> each distinct rate, in first-use order
+    defaulted = {}                  # model -> the default rate's key, when no row priced a request
     for req in reqs:
         model = req.get("model") or "(unattributed)"
-        rates = dict(rates_for_model(req.get("model")))
-        if override:
-            rates.update(override)
-        cost, fresh, long_ctx = price_request(req["usage"], rates)
+        rates, fallback = pricing.request_rates(req.get("model"), req["ts"])
+        rates.update(override or {})
+        cost, fresh, long_ctx = pricing.price_request(req["usage"], rates, req.get("model"))
+        applied[model][tuple(rates[key] for key in pricing.RATE_KEYS)] = None
         tally = counts[model]
+        if fallback:
+            defaulted[model] = fallback
+            tally["defaulted"] += 1
         tally["n"] += 1
         tally["fresh"] += fresh
         tally["long"] += 1 if long_ctx else 0
@@ -987,15 +953,14 @@ def mode_cache(events, args, emit):
             emit("  cache hit rate:      %13.1f%%"
                  % (100.0 * tally["cached_input_tokens"] / total_in))
         if tally["long"]:
-            emit("  long-context requests (>%s input): %d"
-                 % (f"{LONG_CONTEXT_THRESHOLD:,}", tally["long"]))
-        base = rates_for_model(None if model == "(unattributed)" else model)
-        rates = dict(base)
-        if override:
-            rates.update(override)
-        emit("  rates USD/1M: in=%.2f cached=%.2f write=%.2f out=%.2f  [%s]" % (
-            rates["input"], rates["cached"], rates["cache_write"], rates["output"],
-            "--rates override" if override else rate_label(base)))
+            emit("  long-context metered requests: %d" % tally["long"])
+        for index, rate in enumerate(applied[model]):
+            emit("%s in=%.2f cached=%.2f write=%.2f out=%.2f%s" % (
+                "  rates USD/1M:" if index == 0 else " " * 15, *rate,
+                "  [--rates override]" if override and index == 0 else ""))
+        if model in defaulted:
+            emit("  NOTE: no rate row priced %d request(s): billed at the %s default, so this cost is an estimate."
+                 % (tally["defaulted"], defaulted[model]))
         emit("  COST:                %14s" % ("$%.4f" % costs[model]))
         total_cost += costs[model]
         grand.update(tally)
@@ -1458,9 +1423,12 @@ COST
     events repeat the previous reading, so both a per-file sum and a
     last_token_usage sum overstate the bill.
 
-    Rates default by model (Sol / Terra / Luna, post-2026-07-30 pricing);
-    requests over 272,000 input tokens bill the whole request at the
-    long-context meter (2x input, 1.5x output). Override with --rates.
+    Each request bills at claudit's dated list rate for its model at its own
+    timestamp; a model with no rate row then takes claudit's default rate,
+    and its block says the cost is an estimate. A request over its model's
+    long-context threshold (272,000 input tokens unless pricing.json's meter
+    bands say otherwise) bills whole at the meter (2x input, 1.5x output by
+    default). --rates overrides any of the four rates.
 
     Model attribution comes from the most recent turn_context, because
     token_count records carry no model of their own.

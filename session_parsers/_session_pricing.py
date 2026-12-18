@@ -1,5 +1,5 @@
-"""parse_session --cache pricing: claudit 0676dceb's rate resolver over its src/pricing.json,
-shipped verbatim beside this module and read on the first priced request."""
+"""parse_session and parse_codex --cache pricing: claudit 0676dceb's rate resolver over its
+src/pricing.json, shipped verbatim beside this module and read on the first priced request."""
 import functools
 import json
 import re
@@ -262,9 +262,11 @@ def resolve(model: str | None, ts: datetime | None, provider: str | None) -> tup
     return rates, _DEFAULT_KEY
 
 
-def _long_context_factors(model: str | None, window: int) -> tuple[float, ...] | None:
-    """The highest exceeded band's factors; a cache component defaults to the input factor."""
-    bands = _tables().meters.get(_normalise(model))
+def long_context_factors(model: str | None, window: int,
+                         bandless: tuple[dict, ...] = ()) -> tuple[float, ...] | None:
+    """The highest exceeded band's factors; a cache component defaults to the input factor.
+    `bandless` stands in for a model the meters table omits: no band, or ({},) for claudit's default one."""
+    bands = _tables().meters.get(_normalise(model)) or bandless
     if not bands or window <= bands[0].get("threshold", _LONG_CONTEXT_THRESHOLD):
         return None
     band = bands[0]
@@ -293,7 +295,7 @@ def request_cost(model: str | None, ts: datetime | None, provider: str | None, *
     if ts is not None and ts.tzinfo is None:
         ts = ts.replace(tzinfo=timezone.utc)
     rates, fallback = resolve(model, ts, provider)
-    f = _long_context_factors(model, fresh + create + read) or (1.0,) * 5
+    f = long_context_factors(model, fresh + create + read) or (1.0,) * 5
     unsplit = max(0, create - eph5 - eph1h)
     return {
         "fresh": fresh * rates["fresh"] * f[0] / 1_000_000,
