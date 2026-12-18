@@ -1463,7 +1463,7 @@ def compute_reply_latency(events: list[dict], meta_events: list[dict], top_n: in
     lines.append("")
 
     pairs: list[tuple[float, dict]] = []
-    for anchor, end in _wire_reply_latency().windows(events, meta_events):
+    for anchor, end in _wire_reply_latency().windows(events, meta_events, parse_timestamp):
         t_user, t_reply = parse_timestamp(anchor["ts"]), parse_timestamp(end["ts"])
         if t_user and t_reply and (dur := (t_reply - t_user).total_seconds()) >= 0:
             pairs.append((dur, anchor))

@@ -3,7 +3,7 @@ from collections.abc import Iterable
 from itertools import groupby
 from operator import itemgetter
 
-_SRC, _FILE_LINE = itemgetter("src"), itemgetter("src", "line")
+SRC, FILE_LINE = itemgetter("src"), itemgetter("src", "line")
 
 
 def is_request(meta: dict) -> bool:
@@ -18,12 +18,12 @@ def request_input(usage: dict) -> int:
 
 def delimit(meta_events: list[dict]) -> list[tuple[dict, dict | None, int, dict | None]]:
     """(turn_begin, turn_end or None, steps, last request's token_usage or None) per turn."""
-    files = groupby(meta_events, _SRC)
+    files = groupby(meta_events, SRC)
     per_file: Iterable[Iterable[dict]]
     if next(files, None) is None or next(files, None) is None:
         per_file = [meta_events]
     else:  # a directory's files arrive merged by time
-        per_file = (marks for _src, marks in groupby(sorted(meta_events, key=_FILE_LINE), _SRC))
+        per_file = (marks for _src, marks in groupby(sorted(meta_events, key=FILE_LINE), SRC))
     turns: list[tuple[dict, dict | None, int, dict | None]] = []
     for marks in per_file:
         _file_turns(marks, turns)
