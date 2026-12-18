@@ -137,16 +137,16 @@ def parse_timestamp(ts: float | str) -> datetime | None:
     """Parse Unix timestamp or ISO string."""
     if not ts:
         return None
-    if isinstance(ts, (int, float)):
-        return datetime.fromtimestamp(ts, tz=timezone.utc)
     try:
-        dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)  # a naive stamp is UTC, so it orders against epochs
-    except (ValueError, TypeError):
+        if isinstance(ts, (int, float)):
+            return datetime.fromtimestamp(ts, tz=timezone.utc)
         try:
-            return datetime.fromtimestamp(float(ts), tz=timezone.utc)
+            dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+            return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)  # a naive stamp is UTC, so it orders against epochs
         except (ValueError, TypeError):
-            return None
+            return datetime.fromtimestamp(float(ts), tz=timezone.utc)
+    except (ValueError, TypeError, OverflowError, OSError):
+        return None
 
 
 def short_time(ts: float | str) -> str:
