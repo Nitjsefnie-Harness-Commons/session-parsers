@@ -121,6 +121,7 @@ __version__ = "1.37.0"
 # Bump __version__ (SemVer) on every change to this module's behaviour, and in the
 # same release that changes it: `--version` is how a consumer tells builds apart.
 
+import functools
 import importlib.util
 import io
 import json
@@ -156,8 +157,18 @@ _is_prompt_text, _is_prompt_record, _prompt_lines, _ctx_turn_records, _MESSAGE_T
 _api_errors = _sibling("_session_api_errors")
 _api_error_marker = _api_errors.marker
 _reply = _sibling("_session_reply_latency")
-_edit_churn = _sibling("_session_edit_churn")
-_pricing = _sibling("_session_pricing")
+
+
+# Loaded on first use: most modes need neither, and the hooks pay import time on every run.
+@functools.cache
+def _edit_churn():
+    return _sibling("_session_edit_churn")
+
+
+@functools.cache
+def _pricing():
+    return _sibling("_session_pricing")
+
 
 # Session JSONLs may be stored plain or transparently xz-compressed (the R2
 # bucket archives them per-object as `<name>.jsonl.xz`). xz decompression is
@@ -759,7 +770,8 @@ def _process_record_objs(objs, line_num, events, meta_events,
                 if key in seen_request_events:
                     ev = seen_request_events[key]
                     ev["usage"] = _merge_usage_max(ev["usage"], usage)
-                    if not _pricing.request_provider(ev["provider"]):
+                    # Inline, not _pricing().request_provider: a merge happens in every mode.
+                    if not (isinstance(ev["provider"], str) and ev["provider"].strip()):
                         ev["provider"] = msg.get("provider")
                     ev.setdefault("alias_uuids", []).append(uuid)
                     meta_events.append(_reply.marker(line_num, ts))
@@ -1274,7 +1286,7 @@ def compute_edits(events: list[dict], verbose: bool = False) -> str:
         if not isinstance(tur, dict):
             tur = {}
         user_modified = bool(tur.get("userModified"))
-        added, removed = (0, 0) if call_errored(e) else _edit_churn.edit_lines(inp, tur.get("structuredPatch") or [])
+        added, removed = (0, 0) if call_errored(e) else _edit_churn().edit_lines(inp, tur.get("structuredPatch") or [])
 
         stat = per_file[path]
         stat["count"] += 1
@@ -1456,14 +1468,14 @@ def compute_cache(meta_events: list[dict]) -> str:
                 "searches": 0,
             },
         )
-        pr["provider"] = pr["provider"] or _pricing.request_provider(m.get("provider"))
+        pr["provider"] = pr["provider"] or _pricing().request_provider(m.get("provider"))
         pr["fresh"] += fresh
         pr["create"] += create
         pr["read"] += read
         pr["output"] += output
         pr["eph5"] += eph.get("ephemeral_5m_input_tokens", 0) or 0
         pr["eph1h"] += eph.get("ephemeral_1h_input_tokens", 0) or 0
-        pr["searches"] += _pricing.web_searches(usage)
+        pr["searches"] += _pricing().web_searches(usage)
 
     lines = ["CACHE / TOKEN USAGE", "=" * 40]
 
@@ -1516,7 +1528,7 @@ def compute_cache(meta_events: list[dict]) -> str:
     cost_totals: dict[str, float] = dict.fromkeys(("fresh", "create_5m", "create_1h", "read", "output", "web_search"), 0.0)
     fallback_models: dict[str, str] = {}
     for r in per_request.values():
-        costs, fallback = _pricing.request_cost(
+        costs, fallback = _pricing().request_cost(
             r["model"], parse_timestamp(r["first_ts"]), r["provider"], fresh=r["fresh"], create=r["create"],
             read=r["read"], output=r["output"], eph5=r["eph5"], eph1h=r["eph1h"], searches=r["searches"])
         if fallback:
