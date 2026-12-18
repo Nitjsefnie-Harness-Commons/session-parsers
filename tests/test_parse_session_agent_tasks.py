@@ -59,15 +59,17 @@ def test_agent_tasks_reports_a_result_delivered_in_the_notification(tmp):
         _check(report, present, absent)
 
 
-def test_agent_tasks_reports_a_foreground_result_as_delivered(tmp):
-    """A foreground tool_result is the result; an error or empty one is not."""
-    for detail, is_error, present, absent in (
+def test_agent_tasks_reports_a_foreground_result_as_delivered_and_an_errored_launch_as_failed(tmp):
+    """A foreground tool_result is the result; an error is no launch, background or not; an empty one is not delivered."""
+    failure = ["status=error", "summary: PreToolUse:Agent hook error"]
+    gone = ["delivered in tool result", "never read", "no completion notification", "completed", "more"]
+    for detail, is_error, bg, present, absent in (
             # One measure per entry: the completion summary counts the stripped text too.
-            ("\n final answer \n", False, ["result delivered in tool result (12 chars)",
-                                           "(FG result, 12 chars)"], ["never read"]),
-            ("PreToolUse:Agent hook error\nmore", True, ["status=error", "summary: PreToolUse:Agent hook error"],
-             ["delivered in tool result", "never read", "completed", "more"]),
-            (" \n", False, ["(output file never read)"], ["delivered in tool result"])):
-        spawn = _agent(False, {"detail": detail, "is_error": is_error,
-                               "ts": _ts(3), "line": 2})
+            ("\n final answer \n", False, False, ["result delivered in tool result (12 chars)",
+                                                  "(FG result, 12 chars)"], ["never read"]),
+            ("PreToolUse:Agent hook error\nmore", True, False, failure, gone),
+            ("PreToolUse:Agent hook error\nmore", True, True, failure, gone),
+            (" \n", False, False, ["(output file never read)"], ["delivered in tool result"])):
+        spawn = _agent(bg, {"detail": detail, "is_error": is_error,
+                            "ts": _ts(3), "line": 2})
         _check(_PS.compute_agent_tasks([spawn], []), present, absent)

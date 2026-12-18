@@ -2787,13 +2787,13 @@ def compute_agent_tasks(events: list[dict], meta_events: list[dict]) -> str:
             "fg_result_len": None,
             "fg_error": False,
         }
-        # Foreground agents complete via the synchronous tool_result itself —
-        # use that timestamp as the completion signal.
-        if not is_bg and result:
+        # A foreground agent completes via the synchronous tool_result itself, and a blocked or
+        # rejected launch (error result, either mode) ends there too: no agent ran.
+        failed = bool(result.get("is_error"))
+        if result and (failed or not is_bg):
             entry["notify_ts"], entry["notify_line"] = result.get("ts"), result.get("line")
             body = detail.strip()
-            # A blocked or rejected launch returns an error: no agent ran.
-            failed = entry["fg_error"] = bool(result.get("is_error"))
+            entry["fg_error"] = failed
             entry["status"] = "error" if failed else "completed"
             entry["summary"] = body.partition("\n")[0] if failed else f"(FG result, {len(body)} chars)"
             entry["fg_result_len"] = None if failed or not body else len(body)
