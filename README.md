@@ -31,8 +31,17 @@ no `ephemeral_5m`/`ephemeral_1h` split bill at the 1-hour rate, and each web
 search adds its per-search fee. A model no rate row matches is priced at a
 fallback rate that a `NOTE` line names. `parse-codex --cache` prices from
 the same file the same way, at each request's model and timestamp, with the
-per-search fee for each `web_search_call`. Updating the rates means copying
-claudit's file over that one.
+per-search fee for each `web_search_call`, and `parse-wire --cache` does the
+same at each request's model and timestamp, cache writes at the 1-hour rate.
+Updating the rates means copying claudit's file over that one.
+
+`parse-wire --stats` follows claudit's session duration: `Start`, `End` and
+`Duration` span every event and are labelled the event span, and `Req span`
+spans the billed requests only, to the whole second with halves up (omitted
+with no billed request). `--turns` and `--reply-latency` use claudit's turn
+boundaries and reply anchors, `--stats` counts typed prompts as `User msgs`
+and billed turns as `Turns`, and `--edits` counts lines the way claudit does
+and marks an errored edit `[ERROR]`.
 
 ## Development
 
