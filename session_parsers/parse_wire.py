@@ -1246,7 +1246,7 @@ def compute_cache(meta_events: list[dict], rates: dict | None = None,
 
         label, rec_rates = _wire_pricing().request_rates(
             m.get("model"), parse_timestamp(m["ts"]) or first_ts)
-        rec_rates = override_rates or rec_rates
+        rec_rates = rec_rates | override_rates
         if count == 1:
             detected_model, detected_rates = label, rec_rates
 
@@ -1929,8 +1929,8 @@ def main():
         help="Token totals from StatusUpdate + billing estimate")
     parser.add_argument("--rates", metavar="SPEC", help=(
         "Override pricing rates for --cache billing estimate. "
-        'Format: "fresh=N,cache_read=N,cache_create=N,output=N" (USD per 1M tokens). '
-        "Default: each record's own Kimi model rates."
+        'Format: "fresh=N,cache_read=N,cache_create=N,output=N" (USD per 1M tokens); '
+        "a key left out keeps each record's own Kimi model rate."
     ))
     analysis_group.add_argument(
         "--context-growth",

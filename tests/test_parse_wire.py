@@ -345,6 +345,15 @@ def test_explicit_rates_override_every_other_source(tmp):
     assert "fresh=$1.00  cache_read=$0.00  cache_create=$0.00  output=$2.00" in report
 
 
+def test_rates_naming_some_keys_replace_only_those_of_the_records_own_rates(tmp):
+    path = _write(tmp, [_kc_meta(), _usage_record(T0_MS, "k3", inputOther=1_000_000, output=1_000_000)])
+    report = _util.run_main(_PW, tmp, [path, "--cache", "--rates", "fresh=1"])[1]
+    own = _PW.compute_cache(_PW.extract_events(path)[1])
+    rest = own.split("  cache_read=", 1)[1].split("\n")[0]  # the model's own cache_read, cache_create and output rates
+    assert f"fresh=$1.00  cache_read={rest}" in report
+    assert _total(report) == _total(own) - _category_cost(own, "Fresh input") + 1.00
+
+
 def test_a_session_with_no_usage_records_says_so(tmp):
     assert "(no StatusUpdate with token_usage found)" in _PW.compute_cache([])
     assert "(no StatusUpdate with token_usage found)" in \
