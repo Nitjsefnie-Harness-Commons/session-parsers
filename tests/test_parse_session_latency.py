@@ -1295,3 +1295,12 @@ def test_a_directory_counts_each_files_prompts_despite_the_uuid_dedup(tmp):
               for path, dedup in ((main, None), (main, seen), (sub, seen))]
 
     assert walked == [[1, 3, 4], [1, 3, 4], [1, 2]], walked
+
+
+def test_a_directory_scopes_each_files_context_growth_by_time(tmp):
+    path = _jsonl(os.path.join(tmp, "s.jsonl"), [_user_rec("one", 0, "u1"), _usage_rec(2, "a1", 1000),
+                                                 _user_rec("two", 60, "u2"), _usage_rec(62, "a2", 3000)])
+
+    rows = _growth_rows(_PS._context_growth_per_file([path], _ts(30), None))
+
+    assert [(r[3], r[4], r[6]) for r in rows] == [("L4", "3,100", "+3,100")], rows

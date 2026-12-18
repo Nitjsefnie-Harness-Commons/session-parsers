@@ -35,8 +35,8 @@ Analysis modes:
                         output >=5k tokens
     --commands          extract Bash command strings only
     --compact           compact events (system/compact_boundary)
-    --context-growth    context size over time (turn number, timestamp, input
-                        tokens, output tokens, delta from previous turn)
+    --context-growth    context size per turn (timestamp, input and output tokens,
+                        delta from previous turn); a directory: one section per file
     --edits             summary of all Edit calls (file, old/new snippets, structuredPatch)
     --files             summary of all files touched (read, edited, written, grepped, globbed)
     --latency           rank tool calls by wall-clock latency (result_ts - use_ts)
@@ -3585,6 +3585,13 @@ def compute_context_growth(events: list[dict], meta_events: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def _context_growth_per_file(paths: list[str], after: "str | None", before: "str | None") -> str:
+    """One --context-growth section per file, headed by its path: each file is its
+    own conversation, read on its complete records as in _reply_latency_pairs_for_paths."""
+    return "\n\n".join(f"===== {path} =====\n" + compute_context_growth(
+        *(filter_time(found, after, before) for found in extract_events(path))) for path in paths)
+
+
 def filter_by_path(events: list[dict], pattern: str) -> list[dict]:
     """Filter events to only those touching a file path matching pattern."""
     pattern_lower = pattern.lower()
@@ -4632,6 +4639,7 @@ def _run_segment(
     args: argparse.Namespace,
     events: list[dict],
     meta_events: list[dict],
+    src_files: "list[str] | None" = None,  # a directory's walk: --context-growth reports each file
 ) -> str:
     """Apply this segment's filters, dispatch its mode, return formatted output.
 
@@ -4707,7 +4715,8 @@ def _run_segment(
         (lambda a: a.tool_orphans,    lambda a, e, m: compute_tool_orphans(e)),
         (lambda a: a.timeline,        lambda a, e, m: compute_timeline(
             _with_queued_human_messages(e, m), verbose=a.verbose)),
-        (lambda a: a.context_growth,  lambda a, e, m: compute_context_growth(e, m)),
+        (lambda a: a.context_growth,  lambda a, e, m: compute_context_growth(e, m) if src_files is None
+                                      else _context_growth_per_file(src_files, a.after, a.before)),
         (lambda a: a.pairs,           lambda a, e, m: "\n".join(
             format_pair(ev, ev.get("paired_result"), verbose=a.verbose, with_source=a.with_source)
             for ev in e if ev["type"] in ("tool_call", "agent_spawn")
@@ -5182,7 +5191,7 @@ def main():
     analysis_group.add_argument("--cache-anomalies", action="store_true", help="Flag single-turn cache outliers (>=25%% of session cache_create, >=1M cache_read, >=5k output)")
     analysis_group.add_argument("--commands", action="store_true", help="All Bash commands")
     analysis_group.add_argument("--compact", action="store_true", help="Compact events (system/compact_boundary)")
-    analysis_group.add_argument("--context-growth", action="store_true", help="Context size over time (per-turn input, output, delta)")
+    analysis_group.add_argument("--context-growth", action="store_true", help="Context size over time (per-turn input, output, delta); per file for a directory")
     analysis_group.add_argument("--edits", action="store_true", help="All Edit summaries")
     analysis_group.add_argument("--files", action="store_true", help="All files touched")
     analysis_group.add_argument("--latency", action="store_true", help="Rank tool calls by wall-clock latency")
@@ -5314,6 +5323,7 @@ def main():
 
     events: list[dict] = []
     meta_events: list[dict] = []
+    files: "list[str] | None" = None  # a directory's walk, every file even when deduplicated away
 
     if needs_load:
         # Resolve JSONL path. Argument may be a file, a session ID (probe
@@ -5390,7 +5400,7 @@ def main():
         label = _segment_label(seg)
         t0 = time.perf_counter()
         try:
-            output = _run_segment(seg, events, meta_events)
+            output = _run_segment(seg, events, meta_events, src_files=files)
         except Exception as exc:
             failures.append((i, label, str(exc)))
             print(f"[--and segment {i} ({label}) failed: {exc}]", file=sys.stderr)

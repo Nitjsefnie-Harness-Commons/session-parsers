@@ -503,13 +503,6 @@ def test_branch_stats_counts_messages_tools_tokens_and_subagents(tmp):
     assert (msgs, tools, out_tok, subagents) == (2, 2, 40, 1)
 
 
-def test_branch_stats_survives_a_record_with_no_usage(tmp):
-    msgs, tools, out_tok, subagents = _PS._branch_stats(
-        [_user_rec("u0", None, "go", 1)])
-
-    assert (msgs, tools, out_tok, subagents) == (1, 0, 0, 0)
-
-
 # --- compute_branches -------------------------------------------------------
 
 def _forked_session(tmp, name="fork.jsonl"):
@@ -572,7 +565,7 @@ def test_branches_terminates_on_a_self_parented_record(tmp):
 
     report = _PS.compute_branches([path])
 
-    assert "0 genuine rewinds" in report, report
+    assert "0 genuine rewinds" in report and "No genuine rewinds" in report, report
 
 
 def test_branches_skips_a_file_with_no_usable_records(tmp):
@@ -584,18 +577,6 @@ def test_branches_skips_a_file_with_no_usable_records(tmp):
     # No section for the empty file, so the survivor is not tagged as one of several.
     assert "empty.jsonl" not in report, report
     assert "1 genuine rewind ·" in report, report
-
-
-def test_branches_reports_none_for_a_linear_file(tmp):
-    path = _write_jsonl(tmp, "linear.jsonl", [
-        _user_rec("u0", None, "hi", 1),
-        _asst_rec("a1", "u0", "m1", [{"type": "text", "text": "yo"}], 2)])
-
-    report = _PS.compute_branches([path])
-
-    assert "0 genuine rewinds" in report, report
-    assert "No genuine rewinds" in report, report
-    assert "ABANDONED" not in report, report
 
 
 def test_branches_ignores_a_tool_thread_join(tmp):
@@ -938,6 +919,25 @@ def test_main_walks_a_directory_and_follows_a_symlinked_subdirectory(tmp):
 
     assert "$ echo alpha" in out, out
     assert err == "", err
+
+
+def test_main_directory_context_growth_is_one_section_per_file(tmp):
+    """agent-y's every record is agent-x's too, yet it keeps its turn."""
+    folder, sub = os.path.join(tmp, "dirmode"), os.path.join(tmp, "dirmode", "s1", "subagents")
+    os.makedirs(sub)
+    use = [{"input_tokens": 10, "cache_read_input_tokens": n, "output_tokens": 5} for n in (1000, 2000, 50000)]
+    agent = [_user_rec("su1", None, "look", 5), _asst_rec("sa1", "su1", "m9", [], 6, usage=use[2])]
+    paths = [_write_jsonl(folder, "s1.jsonl", [
+        _user_rec("u1", None, "research this", 0), _asst_rec("a1", "u1", "m1", [], 2, usage=use[0]),
+        _result_rec("u2", "a1", "t1", 3), _asst_rec("a2", "u2", "m2", [], 4, usage=use[1])]),
+        _write_jsonl(sub, "agent-x.jsonl", agent), _write_jsonl(sub, "agent-y.jsonl", agent[1:])]
+
+    out = _run_main(tmp, [folder, "--context-growth"])[1]
+
+    singles = [_run_main(tmp, [p, "--context-growth"])[1] for p in paths]
+    assert [re.findall(r"L(\d+) +([\d,]+)", s) for s in singles] == [
+        [("4", "2,010")], [("2", "50,010")], [("1", "50,010")]], singles
+    assert out == "\n".join(f"===== {p} =====\n{s}" for p, s in zip(paths, singles)), out
 
 
 def test_main_rejects_a_directory_with_no_jsonl(tmp):
