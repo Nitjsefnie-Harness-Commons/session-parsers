@@ -38,10 +38,15 @@ Updating the rates means copying claudit's file over that one.
 `parse-wire --stats` follows claudit's session duration: `Start`, `End` and
 `Duration` span every event and are labelled the event span, and `Req span`
 spans the billed requests only, to the whole second with halves up (omitted
-with no billed request). `--turns` and `--reply-latency` use claudit's turn
-boundaries and reply anchors, `--stats` counts typed prompts as `User msgs`
-and billed turns as `Turns`, and `--edits` counts lines the way claudit does
-and marks an errored edit `[ERROR]`.
+with no billed request) and counts typed prompts as `User msgs` and billed
+turns as `Turns`. `--turns` lists a turn that billed no request as `unbilled`
+and ends with `Total: N turns (M incl. unbilled)`. `--reply-latency` times a
+reply from its prompt, steer delivery or turn's user message to the first
+stamped assistant output (a legacy turn with none ends at its billed
+request). `--cache` prints the canonical model label (`kimi-k3`,
+`kimi-k2-7-code` or `kimi-k2-6`) as `Detected model`. `--edits` counts lines
+the way claudit does; an errored edit of either shape counts 0 lines and is
+marked `[ERROR]`.
 
 ## Development
 
