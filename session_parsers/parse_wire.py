@@ -61,7 +61,7 @@ Examples:
     parse_wire.py <wire.jsonl> --path web/browse.py           # all events touching file
 """
 
-__version__ = "1.4.1"
+__version__ = "1.5.0"
 
 import functools
 import importlib
