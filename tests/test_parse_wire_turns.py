@@ -2,50 +2,10 @@
 import os
 
 import _util
+from _util import WIRE_LEGACY as LEGACY, WIRE_TOKENS as TOKENS, wire_kimi_code as _kimi_code, wire_legacy as _legacy
 import pytest
 
 _PW = _util.load(_util.script("parse_wire.py"))
-T, NOTE = 1785000000000, "<task-notification>done</task-notification>"
-
-
-def _text(text):
-    return [{"type": "text", "text": text}]
-
-
-def _context(text, kind, time):
-    msg = {"role": "user", "content": _text(text), "toolCalls": [], "origin": {"kind": kind}}
-    return {"type": "context.append_message", "message": msg, "time": time}
-
-
-def _loop(time, step, **event):
-    return {"type": "context.append_loop_event", "event": {"type": "step.begin", "turnId": "0", "step": step, **event}, "time": time}
-
-
-def _usage(time, fresh, output, read):
-    return {"type": "usage.record", "model": "kimi-code/k3", "usageScope": "turn", "time": time,
-            "usage": {"inputOther": fresh, "output": output, "inputCacheRead": read, "inputCacheCreation": 0}}
-
-
-def _kimi_code(steer_origin):
-    return [{"type": "metadata", "protocol_version": "1.4", "created_at": T},
-            {"type": "turn.prompt", "input": _text("fix the bug"), "origin": {"kind": "user"}, "time": T + 1000},
-            _context("fix the bug", "user", T + 1100), _context("<system-reminder>note</system-reminder>", "injection", T + 1200),
-            _loop(T + 1300, 1), _loop(T + 5000, 1, type="content.part", part={"type": "text", "text": "looking"}),
-            _usage(T + 6000, 1000, 10, 0), {"type": "turn.steer", "input": _text(NOTE), "time": T + 7000} | steer_origin,
-            _context(NOTE, "background_task", T + 7100), _loop(T + 7200, 2),
-            _loop(T + 9000, 2, type="content.part", part={"type": "text", "text": "done"}), _usage(T + 9500, 50, 5, 1000)]
-
-
-def _legacy(ts, typ, **payload):
-    return {"timestamp": 1782000000 + ts, "message": {"type": typ, "payload": payload}}
-
-
-TOKENS = {"input_other": 500, "output": 20, "input_cache_read": 0, "input_cache_creation": 0}
-LEGACY = [{"type": "metadata", "protocol_version": "1.10"}, _legacy(0, "TurnBegin", user_input="/status"),
-          _legacy(0.02, "ContentPart", type="text", text="local reply"), _legacy(0.05, "TurnEnd"),
-          _legacy(100, "TurnBegin", user_input="explain"), _legacy(100.5, "StepBegin", n=1),
-          _legacy(103, "SteerInput", user_input=_text("briefly")), _legacy(110, "ContentPart", type="text", text="answer"),
-          _legacy(111, "StatusUpdate", context_tokens=500, token_usage=TOKENS, message_id="m1"), _legacy(112, "TurnEnd")]
 KIMI_ROWS, LEGACY_ROWS = [("unbilled", "0"), ("1", "1,000"), ("2", "1,050")], [("unbilled", "0"), ("1", "500")]
 KIMI_TOTAL, LEGACY_TOTAL = "Total: 2 turns (3 incl. unbilled)", "Total: 1 turns (2 incl. unbilled)"
 
