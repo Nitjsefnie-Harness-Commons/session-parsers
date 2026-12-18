@@ -63,7 +63,7 @@ def test_file_change_items_report_as_patches(tmp):
     assert "1 file creations" in writes and "[PATCH FAILED]" not in writes, writes
     for needle in ("UPDATE  /workspace/toy/old.txt  (+1/-1)", "+b",
                    "DELETE  /workspace/toy/gone.txt  (+0/-0)  [PATCH FAILED]",
-                   "UPDATE  /workspace/toy/bad.txt  (+1/-1)  [PATCH FAILED]",
+                   "UPDATE  /workspace/toy/bad.txt  (+0/-0)  [PATCH FAILED]",
                    "3 file edits/deletes"):
         assert needle in edits, edits
 
@@ -87,14 +87,22 @@ def test_file_change_items_tolerate_missing_or_malformed_changes(tmp):
     assert "0 file edits/deletes" in "\n".join(_mode("edits", evs))
 
 
-def test_patch_apply_end_still_reports_as_a_patch(tmp):
+def test_patch_rows_count_their_own_change_and_zero_a_failed_patch(tmp):
+    diff = "@@ -1 +1 @@\n-a\n+b\n"
     evs = _events(tmp, [
         {"timestamp": "2026-08-05T10:00:01.000Z", "type": "event_msg",
-         "payload": {"type": "patch_apply_end", "call_id": "c1",
-                     "turn_id": "t1", "success": False, "stderr": "boom",
-                     "changes": {"/workspace/toy/a.txt": {
-                         "type": "update",
-                         "unified_diff": "@@ -1 +1 @@\n-a\n+b\n"}}}},
-    ])
-    text = "\n".join(_mode("edits", evs))
-    assert "UPDATE  /workspace/toy/a.txt  (+1/-1)  [PATCH FAILED]" in text, text
+         "payload": {"type": "patch_apply_end", "call_id": call_id,
+                     "turn_id": "t1", "success": ok, "changes": changes}}
+        for call_id, ok, changes in (
+            ("p1", True, {"/w/new.txt": {"type": "add", "content": "1\n2\n3\n"},
+                          "/w/old.txt": {"type": "delete", "content": "x\ny\n"},
+                          "/w/mod.txt": {"type": "update",
+                                         "unified_diff": "--- a\n+++ b\n" + diff},
+                          "/w/ren.txt": {"type": "update"}}),
+            ("p2", False, {"/w/bad.txt": {"type": "update", "unified_diff": diff}}))])
+    assert "ADD  /w/new.txt  (+3/-0)" in "\n".join(_mode("writes", evs))
+    text = "\n".join(_mode("edits", evs)) + "\n"
+    for row in ("UPDATE  /w/mod.txt  (+1/-1)\n", "DELETE  /w/old.txt  (+0/-2)\n",
+                "UPDATE  /w/ren.txt  (+0/-0)\n",
+                "UPDATE  /w/bad.txt  (+0/-0)  [PATCH FAILED]\n@@ -1 +1 @@"):
+        assert row in text, (row, text)

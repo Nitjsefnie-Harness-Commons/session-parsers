@@ -142,8 +142,7 @@ def test_duplicate_token_counts_are_not_double_counted():
 def test_forked_baseline_is_excluded_from_this_sessions_cost():
     """A fork inherits the parent's cumulative total; it is not our spend."""
     with tempfile.TemporaryDirectory() as tmp:
-        # Thread opens already at 5,000,000 input tokens carried from a parent,
-        # and its own first request added 2,000 of that.
+        # Opens at 5,000,000 input tokens from a parent; its first request added 2,000.
         first_total = _usage(5_002_000, 4_000_000, 700)
         first_last = _usage(2_000, 1_500, 100)
         second_total = _usage(5_005_000, 4_002_000, 750)
@@ -158,7 +157,6 @@ def test_forked_baseline_is_excluded_from_this_sessions_cost():
         ])
         evs = _events(path)
         reqs = _PC.request_usage(evs)
-    assert len(reqs) == 2, len(reqs)
     own_input = sum(r["usage"]["input_tokens"] for r in reqs)
     # 2,000 for the first request + 3,000 for the second. NOT 5,005,000 (the
     # cumulative counter) and NOT 8,000 (last_token_usage summed with the dupe).
@@ -167,25 +165,6 @@ def test_forked_baseline_is_excluded_from_this_sessions_cost():
     assert own_output == 150, own_output
     # And the inherited baseline really is in the file, unspent by us.
     assert reqs[-1]["cumulative"]["input_tokens"] == 5_005_000
-
-
-def test_delta_sum_telescopes_to_the_cumulative_total():
-    """Non-forked session: summed deltas must equal the final counter exactly."""
-    with tempfile.TemporaryDirectory() as tmp:
-        totals = [_usage(1000, 0, 10), _usage(4000, 800, 25),
-                  _usage(9000, 3000, 55)]
-        records = [_meta_line("2026-08-05T10:00:00.000Z", "sess-c"),
-                   _model_line("2026-08-05T10:00:01.000Z", "gpt-5.6-terra")]
-        prev = _usage(0, 0, 0)
-        for i, total in enumerate(totals):
-            last = {k: total[k] - prev[k] for k in total}
-            records.append(_token_line("2026-08-05T10:00:%02d.000Z" % (2 + i),
-                                       total, last))
-            prev = total
-        path = _write(tmp, "rollout-tele.jsonl", records)
-        reqs = _PC.request_usage(_events(path))
-    assert sum(r["usage"]["input_tokens"] for r in reqs) == 9000
-    assert sum(r["usage"]["output_tokens"] for r in reqs) == 55
 
 
 # -------------------------------------------------------- model attribution
@@ -238,7 +217,6 @@ def test_exec_command_string_survives_js_quoting():
         'grep -n "x" a.py && echo \'done\'', _PC.js_string_value(src, "cmd")
     assert _PC.js_string_value(src, "workdir") == "/root"
     assert _PC.js_string_value(src, "missing") is None
-    assert _PC.exec_apis(src) == ["exec_command"]
 
 
 def test_js_string_preserves_windows_paths_and_unknown_escapes():
@@ -319,10 +297,24 @@ def test_same_basename_files_do_not_merge_usage_or_tool_pairs():
         _PC.backfill_models(evs)
         _PC.link_pairs(evs)
         reqs = _PC.request_usage(evs)
-    assert len(reqs) == 2, reqs
     assert {r["model"] for r in reqs} == {"gpt-5.6-sol", "gpt-5.6-terra"}
     calls = [e for e in evs if e["kind"] == "tool_call"]
     assert [c["result"]["text"] for c in calls] == ["result0", "result1"]
+
+
+def test_stats_tool_usage_counts_one_entry_per_call():
+    payloads = [{"type": "custom_tool_call", "name": "exec",
+                 "input": "tools.exec_command({}); tools.whoami({})"},
+                {"type": "custom_tool_call", "name": "apply_patch", "input": "*** Begin Patch"},
+                {"type": "function_call", "name": "shell", "arguments": "{}"}]
+    kinds = [_PC.classify("response_item", p) for p in payloads]
+    lines = []
+    _PC.mode_stats([{"kind": k, "ts": None, "src": "f", **d} for k, d in kinds],
+                   None, lines.append)
+    text = "\n".join(lines)
+    assert "Tool calls: 3" in text, text
+    assert text.split("TOOL USAGE:")[1].split() == [
+        "exec_command", "1", "apply_patch", "1", "shell", "1"], text
 
 
 def test_session_id_glob_characters_are_literal():

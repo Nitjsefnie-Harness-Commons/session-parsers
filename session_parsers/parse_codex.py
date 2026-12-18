@@ -43,7 +43,7 @@ import time
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 DEFAULT_ROOT = os.path.expanduser("~/.codex/sessions")
 
@@ -841,8 +841,7 @@ def mode_stats(events, args, emit):
     apis = Counter()
     for ev in events:
         if ev["kind"] == "tool_call":
-            for api in ev.get("apis") or [ev.get("tool")]:
-                apis[api] += 1
+            apis[ev.get("api")] += 1
     if apis:
         emit("")
         emit("TOOL USAGE:")
@@ -888,14 +887,13 @@ def mode_commands(events, args, emit):
     return 0
 
 
-def _patch_stats(diff):
-    plus = minus = 0
-    for line in (diff or "").splitlines():
-        if line.startswith("+") and not line.startswith("+++"):
-            plus += 1
-        elif line.startswith("-") and not line.startswith("---"):
-            minus += 1
-    return plus, minus
+def _patch_stats(change):
+    kind, content = change.get("type"), (change.get("content") or "").splitlines()
+    if kind in ("add", "delete"):
+        return (len(content), 0) if kind == "add" else (0, len(content))
+    diff = (change.get("unified_diff") or "").splitlines()
+    return (sum(1 for x in diff if x.startswith("+") and not x.startswith("+++")),
+            sum(1 for x in diff if x.startswith("-") and not x.startswith("---")))
 
 
 def mode_files(events, args, emit):
@@ -928,7 +926,7 @@ def _patch_mode(events, args, emit, wanted, title):
                 continue
             n += 1
             diff = change.get("unified_diff") or ""
-            plus, minus = _patch_stats(diff)
+            plus, minus = _patch_stats(change) if ev.get("ok") else (0, 0)
             emit("%s  %s  %s  (+%d/-%d)%s" % (
                 label(ev, args), (change.get("type") or "?").upper(), path, plus, minus,
                 "" if ev.get("ok") else "  [PATCH FAILED]"))
