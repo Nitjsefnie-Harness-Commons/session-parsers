@@ -45,8 +45,9 @@ def compute(events: list[dict], short_time: Callable[[float | str], str], verbos
         edits = _call_edits(inp)
         errored = bool((e.get("paired_result") or {}).get("is_error"))
 
-        total_count += len(edits)
-        per_file[path]["count"] += len(edits)
+        if edits:
+            total_count += len(edits)
+            per_file[path]["count"] += len(edits)
 
         for edit in edits:
             if not isinstance(edit, dict):

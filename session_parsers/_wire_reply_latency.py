@@ -18,7 +18,7 @@ def _sibling(name: str):
 
 
 _turns = _sibling("_wire_turns")
-_ASSISTANT = frozenset(("assistant_text", "thinking", "tool_call"))
+_ASSISTANT = frozenset(("assistant_text", "thinking", "tool_call", "media"))
 
 
 def windows(events: list[dict], meta_events: list[dict], stamped: Callable[[float | str], object]) -> list[tuple[dict, dict]]:

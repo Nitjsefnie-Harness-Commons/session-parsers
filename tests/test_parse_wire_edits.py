@@ -47,8 +47,9 @@ KIMI = {"path": "/w/a.py", "old_string": "x = 1\ny = 2\n", "new_string": "x = 1\
     (_legacy([ONE, {"old": "q", "new": "r\ns"}]), [_row(2, 4, 3)], [], 0),
     (_legacy({"old": "missing", "new": "replacement"}, is_error=True), ["L3    [2026-06-21 00:00:01] /w/a.py [ERROR]\n", _row(1, 0, 0), "TOTAL: 1 edits across 1 files"], [], 1),
     (_legacy([ONE, ONE], is_error=True), [_row(2, 0, 0)], [], 2),
+    (_kimi_code(KIMI) + _kimi_code({"path": "/w/b.py"})[2:] + _kimi_code("{")[2:], [_row(1, 3, 2), "TOTAL: 1 edits across 1 files"], ["/w/b.py", "?"], 0),
 ], ids=["trailing-newline", "one-sided-newline", "empty-old", "empty-new", "kimi-code-edit", "kimi-code-new-only", "kimi-code-old-only",
-        "legacy-edit-key-wins", "kimi-code-errored", "legacy-null-old", "legacy-list", "errored", "errored-list"])
+        "legacy-edit-key-wins", "kimi-code-errored", "legacy-null-old", "legacy-list", "errored", "errored-list", "no-edits-adds-no-file"])
 def test_edits_report(tmp, records, present, absent, errors):
     code, out, _err = _util.run_main(_PW, tmp, [_util.write_jsonl(tmp + "/wire.jsonl", records), "--edits"])
     assert not code and all(p in out for p in present) and not any(a in out for a in absent), out

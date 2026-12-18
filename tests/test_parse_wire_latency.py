@@ -45,10 +45,11 @@ LEGACY_EDGES = [LEGACY[0], *_turn(0, "a", (4, "billed"), (6, "text")), *_turn(10
     (LEGACY[:5] + LEGACY[6:], 1, []),
     (LEGACY_EDGES, 1, [("4.00", "a"), ("3.00", "c"), ("2.00", "b"), ("2.00", "q2")]),
     ([KIMI[0], _prompt("one", 1000), _part(3000, "a") | {"time": 0}, _part(4000, "b")], 1, [("3.00", "one")]),
+    ([KIMI[0], _prompt("one", 1000), _util.wire_loop(T + 2000, 1, type="content.part", part={"type": "image_url", "image_url": {"url": "u"}}), _part(4000, "b")], 1, [("1.00", "one")]),
     (TWO_PROMPTS, 1, [("5.00", "two"), ("2.00", "one")]),
     (TWO_PROMPTS, 2, [("5.00", "two"), ("5.00", "two"), ("2.00", "one"), ("2.00", "one")]),
 ], ids=["prompt-and-steer-delivery", "delivery-without-steer", "steer-without-delivery", "replaced-anchors-and-fifo-steers",
-        "legacy-billed-turn-only", "legacy-turn-end-clears", "legacy-first-stamped-output", "kimi-first-stamped-output", "kimi-turn-end-keeps-window", "directory-of-two"])
+        "legacy-billed-turn-only", "legacy-turn-end-clears", "legacy-first-stamped-output", "kimi-first-stamped-output", "kimi-image-part-ends-window", "kimi-turn-end-keeps-window", "directory-of-two"])
 def test_reply_latency_windows(tmp, records, files, rows):
     for name in ("a", "b") if files == 2 else ("",):  # a directory's wires are merged by time
         os.makedirs(os.path.join(tmp, name), exist_ok=True)
