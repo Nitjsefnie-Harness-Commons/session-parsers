@@ -76,3 +76,10 @@ def test_the_issue_snippet_totals_claudits_cost(tmp):
         "Fresh input": 4.50, "Cache create 5m": 0.00, "Cache create 1h": 10.00, "Cache read": 0.55,
         "Output": 0.00, "Web search": 1.00, "TOTAL": 16.05}
     assert "NOTE" not in report
+
+
+def test_a_split_cache_write_books_each_ttl_on_its_own_line(tmp):
+    report = _report(tmp, [_ROWS[8]])
+    assert {label: _category_cost(report, label) for label in ("Fresh input", "Cache create 5m", "Cache create 1h",
+            "Cache read", "Output")} == {"Fresh input": 2.00, "Cache create 5m": 2.50, "Cache create 1h": 4.00,
+                                         "Cache read": 0.20, "Output": 10.00}
