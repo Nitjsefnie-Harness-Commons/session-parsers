@@ -32,7 +32,7 @@ Analysis modes:
     --reply-latency     gap between each user message and the assistant's first response event
     --shell-errors      Shell calls with stderr, interrupted, or non-zero exit
     --tool-orphans      tool calls without a matching tool_result (crashed/dropped calls)
-    --turns             per-turn overview from TurnBegin/TurnEnd + StatusUpdate
+    --turns             per-turn overview; a turn that billed no request is listed as unbilled
     --subagents         subagent events summary
 
 Path filter:
@@ -77,6 +77,7 @@ import time
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from collections import Counter, defaultdict
+from operator import itemgetter
 from typing import TextIO
 
 
@@ -99,6 +100,9 @@ def _wire_edits():
 @functools.cache
 def _wire_pricing():
     return _sibling("_wire_pricing")
+
+
+_turns = _sibling("_wire_turns")
 
 
 # wire.jsonl files may be stored plain or transparently xz-compressed (the R2
@@ -327,6 +331,12 @@ def _kc_result_detail(result: object) -> str:
     return str(output) if output is not None else ""
 
 
+def _kc_origin_kind(record: dict) -> str | None:
+    """`origin.kind` of a prompt, steer or context message; None on wires older than the field."""
+    origin = record.get("origin")
+    return origin.get("kind") if isinstance(origin, dict) else None
+
+
 def _content_parts_to_events(
     parts: list[dict], line_num: int, ts: float | str, events: list[dict]
 ) -> None:
@@ -435,8 +445,10 @@ def _extract_kimi_code_events(
                 event_type = "steer_input" if typ == "turn.steer" else "user_message"
                 events.append({
                     "line": line_num, "type": event_type, "ts": ts,
-                    "detail": text,
+                    "detail": text, "origin": _kc_origin_kind(obj),
                 })
+                _close_turn(line_num, ts)
+                _open_turn(line_num, ts, raw=obj)
                 continue
 
             if typ == "context.append_message":
@@ -445,9 +457,11 @@ def _extract_kimi_code_events(
                 content = msg.get("content") or []
 
                 if role == "user":
+                    # The echo of a prompt or steer, or injected content: listed, never counted.
                     events.append({
                         "line": line_num, "type": "user_message", "ts": ts,
                         "detail": _join_text(content),
+                        "origin": _kc_origin_kind(msg), "delivery": True,
                     })
                 elif role == "assistant":
                     _content_parts_to_events(content, line_num, ts, events)
@@ -995,7 +1009,7 @@ def compute_stats(events: list[dict],
         if e["type"] == "tool_call":
             tool_counts[e["tool_name"]] += 1
         elif e["type"] == "user_message":
-            user_messages += 1
+            user_messages += not e.get("delivery")
         elif e["type"] == "assistant_text":
             assistant_messages += 1
         elif e["type"] == "thinking":
@@ -1006,6 +1020,9 @@ def compute_stats(events: list[dict],
                 error_results += 1
         elif e["type"] == "api_error":
             api_errors += 1
+        elif e["type"] == "steer_input" and "origin" in e:
+            # A legacy SteerInput carries no origin and is not counted.
+            user_messages += e["origin"] in (None, "user")
 
         if e.get("batch_size", 1) > 1 and e.get("batch_index") == 1:
             parallel_batches += 1
@@ -1049,14 +1066,10 @@ def compute_stats(events: list[dict],
             lines.append(f"  {tool:<20} {count:>4}")
         lines.append("")
 
-    # Count turns from meta_events
-    turn_count = sum(1 for m in meta_events if m["type"] == "turn_begin")
-    step_count = sum(1 for m in meta_events if m["type"] == "step_begin")
-    compaction_count = sum(
-        1 for m in meta_events if m["type"] == "compaction_begin")
-    lines.append(f"Turns:      {turn_count}")
-    lines.append(f"Steps:      {step_count}")
-    lines.append(f"Compactions:{compaction_count}")
+    kinds = Counter(map(itemgetter("type"), meta_events))
+    lines.append(f"Turns:      {sum(map(_turns.billed, _turns.delimit(meta_events)))}")
+    lines.append(f"Steps:      {kinds['step_begin']}")
+    lines.append(f"Compactions:{kinds['compaction_begin']}")
 
     return "\n".join(lines)
 
@@ -1654,75 +1667,32 @@ def compute_timeline(events: list[dict], verbose: bool = False) -> str:
 
 
 def compute_turns(events: list[dict], meta_events: list[dict]) -> str:
-    # Every subscript of `current_turn` below sits behind an explicit
-    # `is not None` on the same condition. pylint infers the name over the
-    # whole function -- where it is also assigned None -- so it reports each
-    # one anyway.
-    # pylint: disable=unsupported-assignment-operation,unsubscriptable-object
-    """Per-turn overview from TurnBegin/TurnEnd + StatusUpdate."""
+    """Per-turn overview: every turn, numbered when billed and marked `unbilled` otherwise."""
     lines = ["TURNS", "=" * 40]
-
-    # Build list of turns with their begin/end lines
-    turns: list[dict] = []
-    current_turn: dict | None = None
-    for m in meta_events:
-        if m["type"] == "turn_begin":
-            if current_turn:
-                turns.append(current_turn)
-            current_turn = {
-                "begin_line": m["line"],
-                "begin_ts": m["ts"],
-                "end_line": None,
-                "end_ts": None,
-                "steps": 0,
-                "status_updates": [],
-            }
-        # `is not None` rather than a bare truth test: it is the same
-        # condition, and it is the one a static analyser narrows through.
-        elif m["type"] == "turn_end" and current_turn is not None:
-            current_turn["end_line"] = m["line"]
-            current_turn["end_ts"] = m["ts"]
-            turns.append(current_turn)
-            current_turn = None
-        elif m["type"] == "step_begin" and current_turn is not None:
-            current_turn["steps"] += 1
-        elif m["type"] == "status_update" and current_turn is not None:
-            current_turn["status_updates"].append(m)
-
-    if current_turn:
-        turns.append(current_turn)
-
+    turns = _turns.delimit(meta_events)
     if not turns:
         lines.append("(no turn boundaries found)")
         return "\n".join(lines)
 
     lines.append(
-        f"  {'#':>4}  {'begin':<19}  {'L_begin':>7}  {'end':<19}  {'L_end':>7}  {'steps':>5}  {'last_input':>10}  {'last_output':>8}"
+        f"  {'#':>8}  {'begin':<19}  {'L_begin':>7}  {'end':<19}  {'L_end':>7}  {'steps':>5}  {'last_input':>10}  {'last_output':>8}"
     )
-    for idx, t in enumerate(turns, 1):
-        # Get the last status_update for this turn
-        last_su = t["status_updates"][-1] if t["status_updates"] else None
-        if last_su:
-            tu = last_su.get("token_usage") or {}
-            input_other = tu.get("input_other", 0) or 0
-            cache_read = tu.get("input_cache_read", 0) or 0
-            cache_create = tu.get("input_cache_creation", 0) or 0
-            total_input = input_other + cache_read + cache_create
-            output = tu.get("output", 0) or 0
-        else:
-            total_input = 0
-            output = 0
-        begin_time = short_time(t["begin_ts"])
-        end_time = short_time(t["end_ts"]) if t["end_ts"] else "(open)"
-        end_line_str = f"L{t['end_line']}" if t['end_line'] else "---"
+    counted = 0
+    for t in turns:
+        begin, end, steps, usage = t
+        billed = _turns.billed(t)
+        counted += billed
+        usage = usage or {}
+        end_time = short_time(end["ts"]) if end and end["ts"] else "(open)"
+        end_line_str = f"L{end['line']}" if end and end["line"] else "---"
         lines.append(
-            f"  {idx:>4}  {begin_time:<19}  L{t['begin_line']:<4}  "
-            f"{end_time:<19}  {end_line_str:>7}  "
-            f"{t['steps']:>5}  {total_input:>10,}  {output:>8,}"
+            f"  {counted if billed else 'unbilled':>8}  {short_time(begin['ts']):<19}  L{begin['line']:<4}  "
+            f"{end_time:<19}  {end_line_str:>7}  {steps:>5}  "
+            f"{_turns.request_input(usage):>10,}  {usage.get('output') or 0:>8,}"
         )
 
     lines.append("")
-    lines.append(f"Total: {len(turns)} turns")
+    lines.append(f"Total: {counted} turns ({len(turns)} incl. unbilled)")
     return "\n".join(lines)
 
 

@@ -150,8 +150,9 @@ def test_kimi_code_extracts_every_event_type_it_recognises(tmp):
     # Milliseconds in, seconds out.
     assert events[0]["ts"] == (T0_MS + 1000) / 1000.0
     assert all(e["src"] == path for e in events)
-    assert _types(meta) == ["metadata", "turn_begin", "step_begin",
-                            "step_end", "turn_end"]
+    # The prompt, the steer and the new turnId each open a turn.
+    assert _types(meta) == ["metadata", *["turn_begin", "turn_end"] * 2, "turn_begin",
+                            "step_begin", "step_end", "turn_end"]
 
 
 def test_appended_messages_split_into_text_and_tool_calls(tmp):
@@ -230,12 +231,10 @@ def test_a_new_turn_id_closes_the_previous_turn(tmp):
                             "step_begin", "status_update", "turn_end",
                             "turn_begin", "step_begin", "turn_end"]
     report = _PW.compute_turns([], meta)
-    assert "Total: 2 turns" in report
-    # Rows are the numbered ones; the header's index column is "#".
-    body = [ln for ln in report.splitlines() if ln[:6].strip().isdigit()]
-    assert len(body) == 2
-    assert body[0].split()[-2:] == ["10", "5"]     # turn 1 saw the usage record
-    assert body[1].split()[-2:] == ["0", "0"]      # turn 2 saw none
+    assert "Total: 1 turns (2 incl. unbilled)" in report
+    body = [ln.split() for ln in report.splitlines()[3:-2]]
+    # Turn 1 saw the usage record; turn 2 saw none, so it is listed unnumbered.
+    assert [(r[0], *r[-2:]) for r in body] == [("1", "10", "5"), ("unbilled", "0", "0")]
 
 
 def test_the_last_turn_is_closed_at_end_of_file(tmp):
@@ -505,7 +504,7 @@ def test_stats_counts_each_event_class(tmp):
     assert "Asst msgs:  1" in report
     assert "Tool calls: 1" in report
     assert "Results:    1 (1 errors)" in report
-    assert "Turns:      1" in report
+    assert "Turns:      0" in report     # no turn billed a request
     assert "Steps:      1" in report
     assert "Shell                   1" in report
 
