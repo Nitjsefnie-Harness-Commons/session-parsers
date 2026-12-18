@@ -946,7 +946,7 @@ def test_main_directory_context_growth_is_per_file_and_the_request_span_is_not(t
     singles = [_run_main(tmp, [p, "--context-growth"])[1] for p in paths]
     assert [re.findall(r"L(\d+) +([\d,]+)", s) for s in singles] == [
         [("4", "2,010")], [("2", "50,010")], [("1", "50,010")]], singles
-    assert out == "\n".join(f"===== {p} =====\n{s}" for p, s in zip(paths, singles)), out
+    assert out == "\n".join(f"----- {p} -----\n{s}" for p, s in zip(paths, singles)), out
     spans = [re.findall(r"Req span: +(\d+m \d+s)", _run_main(tmp, [p, "--stats"])[1]) for p in (folder, paths[0])]
     assert spans == [["0m 4s"], ["0m 2s"]], spans  # every file's requests, else the one file's
 

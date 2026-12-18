@@ -3428,7 +3428,8 @@ def compute_context_growth(events: list[dict], meta_events: list[dict]) -> str:
 def _context_growth_per_file(paths: list[str], after: "str | None", before: "str | None") -> str:
     """One --context-growth section per file, headed by its path: each file is its
     own conversation, read on its complete records as in _reply_latency_pairs_for_paths."""
-    return "\n\n".join(f"===== {path} =====\n" + compute_context_growth(
+    # A file that vanished mid-run fails the segment by design, where reply latency skips it.
+    return "\n\n".join(f"----- {path} -----\n" + compute_context_growth(
         *(filter_time(found, after, before) for found in extract_events(path))) for path in paths)
 
 
@@ -5031,7 +5032,7 @@ def main():
     analysis_group.add_argument("--cache-anomalies", action="store_true", help="Flag single-turn cache outliers (>=25%% of session cache_create, >=1M cache_read, >=5k output)")
     analysis_group.add_argument("--commands", action="store_true", help="All Bash commands")
     analysis_group.add_argument("--compact", action="store_true", help="Compact events (system/compact_boundary)")
-    analysis_group.add_argument("--context-growth", action="store_true", help="Context size over time (per-turn input, output, delta); per file for a directory")
+    analysis_group.add_argument("--context-growth", action="store_true", help="Context size over time (per-turn input, output, delta); per file for a directory, where --line-grep/--range/--path/--tool don't apply (re-reads each file whole); --after/--before scope each file")
     analysis_group.add_argument("--edits", action="store_true", help="All Edit summaries")
     analysis_group.add_argument("--files", action="store_true", help="All files touched")
     analysis_group.add_argument("--latency", action="store_true", help="Rank tool calls by wall-clock latency")
