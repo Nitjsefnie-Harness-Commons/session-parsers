@@ -252,11 +252,11 @@ def _a(text, at, line, model="m1", src="a.jsonl", **over):
      [(2.0, 1, "m1")]),
     # A record's blocks share its uuid and line, and another file may reuse it: no replay.
     ([_u("one", 0, 1, uuid="A"), _u("two", 0, 1, uuid="A"), _a("ok", 2, 2),
-      _u("three", 0, 1, uuid="A", src="b.jsonl"), _a("ok", 3, 2, src="b.jsonl")],
-     [(2.0, 1, "m1"), (3.0, 1, "m1")]),
+      _u("three", 0, 3, uuid="A", src="b.jsonl"), _a("ok", 3, 4, src="b.jsonl")],
+     [(2.0, 1, "m1"), (3.0, 3, "m1")]),
     # The walk keeps to the anchor's file, and its first assistant line ends the wait.
-    ([_u("prompt", 0, 1), _a("other", 5, 1, src="b.jsonl"), _a("ok", 30, 2), _a("ok", 40, 3)],
-     [(30.0, 1, "m1")]),
+    ([_u("prompt", 0, 1), _a("other", 55, 1, src="b.jsonl"), _a("ok", 30, 2), _a("ok", 40, 3),
+      _u("dangling", 50, 4)], [(30.0, 1, "m1")]),
     # An API-error line, a <synthetic> stub or a line of an open request ends it untimed.
     ([_u("p", 0, 1), _m("api_error_message", 5, 2), _a("x", 5, 2), _a("ok", 7, 3)], []),
     ([_u("p", 0, 1), _a("x", 5, 2, model="<synthetic>"), _a("ok", 7, 3)], []),
@@ -393,11 +393,12 @@ def test_reply_latency_times_each_reply_from_its_last_user_text(tmp, monkeypatch
 
 
 def test_reply_latency_reads_images_and_usage_free_lines_from_the_file(tmp):
-    """An image anchors unless replayed; an assistant line with no usage ends the wait untimed."""
+    """An image anchors unless replayed; a line with no usage or of an open request ends a wait untimed."""
     image, bare = _user_rec([_IMAGE], 0, "u1"), _asst_rec("", 30, "a2")
     del bare["message"]["usage"]
     path = _jsonl(os.path.join(tmp, "s.jsonl"), [
         image, _asst_rec("seen", 2, "a1"), _user_rec("next", 20, "u2"), bare, _asst_rec("late", 40, "a3"),
+        _user_rec("mid", 45, "u3"), _asst_rec("more", 50, "a3"), _asst_rec("new", 55, "a5"),
         image, _asst_rec("after the replay", 60, "a4")])
     events, meta = _PS.extract_events(path)
 
@@ -825,7 +826,8 @@ def test_reply_latency_never_bridges_across_session_files(tmp):
 
 
 def test_reply_latency_after_and_before_scope_each_file(tmp):
-    file_a = _pair_file(tmp, "a.jsonl", [("early", 0, 2), ("late", 7200, 5)])
+    # The 12:59:50 prompt's reply lands after 13:00: neither window keeps that pair.
+    file_a = _pair_file(tmp, "a.jsonl", [("early", 0, 2), ("straddles", 3590, 20), ("late", 7200, 5)])
     file_b = _pair_file(tmp, "b.jsonl", [("later still", 10800, 1)])
     paths = [file_a, file_b]
 
@@ -835,7 +837,7 @@ def test_reply_latency_after_and_before_scope_each_file(tmp):
     before = _PS.compute_reply_latency([], src_paths=paths,
                                        before="2026-07-30T13:00:00")
 
-    assert _summary(unfiltered)["count"] == "3"
+    assert _summary(unfiltered)["count"] == "4"
     # base is 12:00:00Z, so only the 14:00 and 15:00 pairs survive `after`.
     assert _summary(after)["count"] == "2"
     assert _summary(after)["max"] == "5.00s"
