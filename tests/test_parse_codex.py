@@ -75,6 +75,7 @@ _ONE = (100_000, 90_000, 0, 1_000)
 _FORK = [("2026-09-01T10:00:00Z", None, *_ONE)] * 2 + [("2026-09-01T10:00:05Z", "gpt-5.6-luna", *_ONE), ("2026-09-01T10:01:05Z", "gpt-5.6-terra", *_ONE)]
 _SEARCH = {"timestamp": "2026-12-01T10:00:03Z", "type": "response_item", "payload": {"type": "web_search_call", "action": {"query": "q"}}}
 _SEARCH_END = {"timestamp": "2026-12-01T10:00:03Z", "type": "event_msg", "payload": {"type": "web_search_end", "query": "q"}}
+_TOK = ("2026-12-01T10:00:05Z", _usage(1000, 0, 100), _usage(1000, 0, 100))
 _LUNA, _IDLE = ("2026-12-01T10:00:05Z", "gpt-5.6-luna", *_ONE), ("2026-12-01T10:00:09Z", "gpt-5.6-luna", 0, 0, 0, 0)
 _COST_ROWS = [  # (requests, extra argv, expected costs, lines shown, estimate notes)
     (_SNIPPET, [], {"gpt-6.1-sol": 0.039, "gpt-6-astra": 0.24, "gpt-5.6-sol": 0.116, "TOTAL": 0.395}, [], 0),
@@ -188,11 +189,14 @@ def test_a_replayed_request_counts_once_across_files(tmp, capsys, meta, child_mo
     assert all(line in text for line in shown), text
 
 
-def test_websearch_counts_a_search_end_only_in_a_file_without_search_calls(tmp, capsys):
+def test_websearch_lists_a_search_end_without_calls_and_a_replayed_call_once(tmp, capsys):
     _write(tmp, "calls.jsonl", [_SEARCH, _SEARCH, _SEARCH_END])
     _write(tmp, "ends.jsonl", [_SEARCH_END])
+    meta, model, tok = _meta_line("2026-12-01T10:00:00Z", "s-1"), _model_line("2026-12-01T10:00:00Z", "gpt-5.6-luna"), _token_line(*_TOK)
+    _write(tmp, "parent.jsonl", [meta, model, _SEARCH, tok])
+    _write(tmp, "fork.jsonl", [{**meta, "payload": {**meta["payload"], "forked_from_id": "t-0"}}, _SEARCH, tok, model])
     assert _PC.main([tmp, "--websearch"]) == 0
-    assert capsys.readouterr().out.rstrip().endswith("\n3 web searches")
+    assert capsys.readouterr().out.rstrip().endswith("\n4 web searches")
 
 
 # ------------------------------------------------------------------ turns

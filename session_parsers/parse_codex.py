@@ -1204,9 +1204,12 @@ def mode_mcp(events, args, emit):
 
 
 def mode_websearch(events, args, emit):
+    every, counted = every_request(events)
+    # A search booked on a request counted in another file (a fork's replayed prefix) is listed there.
+    copies = {id(ev) for rec in every if id(rec) not in counted for ev in rec["search_events"]}
     n = 0
     for ev in events:
-        if ev["kind"] != "websearch" or ev.get("superseded"):
+        if ev["kind"] != "websearch" or ev.get("superseded") or id(ev) in copies:
             continue
         n += 1
         emit("%s  (%s hits)  %s" % (label(ev, args), ev.get("hits", "?"), ev.get("query")))
