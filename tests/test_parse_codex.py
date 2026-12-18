@@ -168,20 +168,22 @@ def test_forked_baseline_is_excluded_from_this_sessions_cost():
 
 # ------------------------------------------------------ requests across files
 @pytest.mark.parametrize("meta,child_model,shown", [
-    (True, "gpt-5.6-luna", ["TOTAL   requests=3  input=300,000 (fresh 30,000)  output=3,000", "TOTAL COST (API list rates): $0.0150"]),
+    (True, "gpt-5.6-luna", ["TOTAL   requests=3  input=300,000 (fresh 30,000)  output=3,000", "TOTAL COST (API list rates): $0.0150",
+                            "1 replies, mean 1.0s"]),
     (True, "gpt-5.6-terra", ["MODEL gpt-5.6-luna   (2 requests)", "MODEL gpt-5.6-terra   (1 requests)"]),
     (True, None, ["MODEL gpt-5.6-luna   (2 requests)", "MODEL (unattributed)   (1 requests)"]),
-    (False, "gpt-5.6-luna", ["TOTAL   requests=5 ", "TOTAL COST (API list rates): $0.0250"]),
+    (False, "gpt-5.6-luna", ["TOTAL   requests=5 ", "TOTAL COST (API list rates): $0.0250", "2 replies, mean 1.0s"]),
 ])
 def test_a_replayed_request_counts_once_across_files(tmp, capsys, meta, child_model, shown):
     tokens = [_token_line("2026-09-01T10:00:00Z", _usage(n * 100_000, n * 90_000, n * 1_000), _usage(100_000, 90_000, 1_000))
               for n in (1, 2, 3)]
-    parent = [_meta_line("2026-09-01T09:00:00Z", "s-1"), _model_line("2026-09-01T09:00:00Z", "gpt-5.6-luna"), *tokens[:2]]
-    child = [_meta_line("2026-09-01T10:00:00Z", "s-1", forked_from="t-parent"), *tokens[:2]]
+    start = {"timestamp": "2026-09-01T09:59:59Z", "type": "event_msg", "payload": {"type": "task_started"}}
+    parent = [_meta_line("2026-09-01T09:00:00Z", "s-1"), _model_line("2026-09-01T09:00:00Z", "gpt-5.6-luna"), start, *tokens[:2]]
+    child = [_meta_line("2026-09-01T10:00:00Z", "s-1", forked_from="t-parent"), start, *tokens[:2]]
     child += ([_model_line("2026-09-01T10:00:01Z", child_model)] if child_model else []) + tokens[2:]
     _write(tmp, "parent.jsonl", parent[not meta:])
     _write(tmp, "child.jsonl", child[not meta:])
-    assert _PC.main([tmp, "--cache"]) == 0
+    assert _PC.main([tmp, "--cache", "--and", "--reply-latency"]) == 0
     text = capsys.readouterr().out
     assert all(line in text for line in shown), text
 
@@ -211,6 +213,15 @@ _TURNS = [_meta_line(_ts(0), "s-1"), _at(0.05, _DONE, turn_id="u0", duration_ms=
           _at(1, _ST, turn_id="u1"), _tok(5, (1000, 0, 100)), _at(6, _DONE, turn_id="u1", duration_ms=5000),
           _at(60, _ST, turn_id="u2"), _tok(65, (2000, 0, 200)), _at(120, _ST, turn_id="u3"), _tok(125, (3000, 0, 300)),
           _at(126, _DONE, turn_id="u3", duration_ms=6000), _at(180, _ST, turn_id="u4"), _tok(185, (4000, 0, 400))]
+_REPLIES = [_meta_line(_ts(0), "s-1"), _at(0, _ST, turn_id="u1"), _model_line(_ts(1), "gpt-5.6-luna"), _at(2, "user_message", message="first prompt"),
+            _at(6, "reasoning", "response_item", summary=[]), _at(9, "agent_message", message="done"), _tok(10, (1000, 0, 100)), _at(11, _DONE),
+            _at(60, _ST), _at(60.5, "item_completed", item={"type": "UserMessage", "content": [{"type": "Text", "text": "second prompt"}]}),
+            _at(67, "item_completed", item={"type": "Reasoning"}), _at(68, "item_completed", item={"type": "AgentMessage"}),
+            _tok(70, (2000, 0, 200)), _at(71, _DONE), _at(120, _ST), _at(121, "user_message", message="third prompt"),
+            _tok(123, (3000, 0, 300)), _at(125, "agent_message", message="late"), _at(126, _DONE),
+            # No value: a turn that ends before its request, a prompt with no task_started, a negative gap.
+            _at(180, _ST), _at(181, "agent_message"), _at(182, _DONE), _tok(183, (4000, 0, 400)), _at(184, "user_message"),
+            _at(185, "agent_message"), _tok(186, (5000, 0, 500)), _at(240, _ST), _at(239, "reasoning", "response_item"), _tok(241, (6000, 0, 600))]
 
 
 @pytest.mark.parametrize("records,mode,rows,shown", [
@@ -218,6 +229,8 @@ _TURNS = [_meta_line(_ts(0), "s-1"), _at(0.05, _DONE, turn_id="u0", duration_ms=
                                              "10:01:00 u2 - - open", "10:02:06 u3 6.0s - complete", "10:03:00 u4 - - open",
                                              "4 turns (2 completed, 0 aborted, 2 open)"]),
     (_TURNS, "--stats", "Turns", ["Turns: 2 completed, 0 aborted, 2 open"]),
+    (_REPLIES, "--reply-latency", r"[\d.]+s |\d+ replies", ["6.0s 10:00:00 L2 first prompt", "7.0s 10:01:00 L9 second prompt",
+                                                            "3.0s 10:02:00 L15 third prompt", "3 replies, mean 5.3s"]),
 ])
 def test_turn_reports_match_claudit(tmp, capsys, records, mode, rows, shown):
     assert _PC.main([_write(tmp, "rollout.jsonl", records), mode]) == 0

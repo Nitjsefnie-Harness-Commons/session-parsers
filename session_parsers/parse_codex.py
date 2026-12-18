@@ -76,6 +76,12 @@ USAGE_KEYS, source_key, backfill_models, request_usage = (
 _turns = _sibling("_codex_turns")
 
 
+def every_request(events):
+    """Each file's copy of every billed request, and the ids of the copies counted once across files."""
+    every = [rec for recs in _requests.file_requests(events) for rec in recs]
+    return every, {id(rec) for rec in _requests.count_once(every)}
+
+
 # Loaded on first priced request: only --cache needs the rate table.
 @functools.cache
 def _pricing():
@@ -993,26 +999,15 @@ def mode_latency(events, args, emit):
 
 
 def mode_reply_latency(events, args, emit):
-    # `prompt` is only ever the `pending` event the elif above proved is not
-    # None; pylint infers it over the whole function, where it is also None.
-    # pylint: disable=unsubscriptable-object
-    rows = []
-    pending = None
-    for ev in events:
-        if ev["kind"] == "user":
-            pending = ev
-        elif pending is not None and ev["kind"] in ("thinking", "assistant", "tool_call"):
-            prompt = pending
-            if ev["ts"] and prompt["ts"]:
-                rows.append(((ev["ts"] - prompt["ts"]).total_seconds(), prompt, ev))
-            pending = None
+    rows = _turns.reply_latencies(events, _turns.delimit(events), *every_request(events))
     if not rows:
-        emit("no user->response pairs")
+        emit("no turn with a billed request")
         return 0
     emit("%10s  %-8s  %s" % ("gap", "time", "prompt"))
-    for secs, user, _first in rows:
-        emit("%10s  %-8s  L%-6d %s" % (fmt_dur(secs), fmt_ts(user["ts"]),
-                                       user["line"], clip(user.get("text"), False, 90)))
+    for secs, turn in rows:
+        start = turn["start"]
+        emit("%10s  %-8s  L%-6d %s" % (fmt_dur(secs), fmt_ts(start["ts"]), start["line"],
+                                       clip(turn.get("prompt", ""), False, 90)))
     total = sum(r[0] for r in rows)
     emit("")
     emit("%d replies, mean %s" % (len(rows), fmt_dur(total / len(rows))))
@@ -1304,7 +1299,7 @@ def build_parser():
     m.add_argument("--latency", action="store_true",
                    help="rank tool calls by wall-clock latency")
     m.add_argument("--reply-latency", action="store_true",
-                   help="gap from user message to first response event")
+                   help="gap from each turn's start to its first model output")
     m.add_argument("--shell-errors", action="store_true",
                    help="failed exec calls and failed patches")
     m.add_argument("--tool-orphans", action="store_true",

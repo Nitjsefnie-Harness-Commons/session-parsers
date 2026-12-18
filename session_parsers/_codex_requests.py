@@ -53,21 +53,21 @@ def backfill_models(events: list[dict]) -> int:
     return filled
 
 
-def request_usage(events: list[dict]) -> list[dict]:
-    """Billed requests, each once across files; `advances` False only books pending searches on `booked_on`."""
+def file_requests(events: list[dict]) -> list[list[dict]]:
+    """Each file's billed requests in line order; `advances` False only books pending `search_events` on `booked_on`."""
     per_file = defaultdict(list)
     for ev in events:
         kind = ev["kind"]
         if kind == "token" or kind == "websearch" and ev.get("native"):
             per_file[source_key(ev)].append(ev)
 
-    out = []
+    files = []
     for evs in per_file.values():
         evs.sort(key=lambda e: e["line"])
-        prev, pending, booked = None, 0, None
+        prev, pending, booked, out = None, [], None, []
         for ev in evs:
             if ev["kind"] == "websearch":
-                pending += 1
+                pending.append(ev)
                 continue
             total = ev.get("total") or {}
             if not total:
@@ -83,20 +83,28 @@ def request_usage(events: list[dict]) -> list[dict]:
                 continue
             rec = {"src": ev["src"], "path": ev.get("path"), "line": ev["line"], "ts": ev["ts"],
                    "model": ev.get("model"), "usage": delta, "cumulative": total,
-                   "rate_limits": ev.get("rate_limits") or {}, "advances": advances, "searches": pending,
-                   "booked_on": None if advances else booked, "thread": ev.get("thread"),
+                   "rate_limits": ev.get("rate_limits") or {}, "advances": advances, "searches": len(pending),
+                   "search_events": pending, "booked_on": None if advances else booked, "thread": ev.get("thread"),
                    "replayed": ev.get("replayed", False)}
             out.append(rec)
-            pending = 0
+            pending = []
             if advances:
                 booked = rec
-    if len(per_file) > 1:
-        out = _count_once(out)
+        files.append(out)
+    return files
+
+
+def request_usage(events: list[dict]) -> list[dict]:
+    """Billed requests, each once across files, in time order."""
+    files = file_requests(events)
+    out = [rec for recs in files for rec in recs]
+    if len(files) > 1:
+        out = count_once(out)
     out.sort(key=lambda r: (r["ts"] or _NO_TIME, r["src"], r["line"]))
     return out
 
 
-def _count_once(records: list[dict]) -> list[dict]:
+def count_once(records: list[dict]) -> list[dict]:
     """claudit's winner per (thread, total_tokens, n-th in file) or (file, line): unreplayed, attributed, path, line."""
     nth: dict[tuple, int] = defaultdict(int)
     best: dict[tuple, tuple] = {}

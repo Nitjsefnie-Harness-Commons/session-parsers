@@ -1,6 +1,10 @@
 """parse_codex turns: per file in line order, each task_started opens one, closed by the next end, start or the file's end."""
+from bisect import bisect_right
+from collections.abc import Callable
+
 KINDS = frozenset(("turn_start", "turn_end", "turn_abort"))
 ORPHAN = "started before this file"
+_OUTPUT = frozenset(("reasoning_raw", "tool_call", "assistant", "thinking"))
 
 
 def _file(ev: dict) -> str:
@@ -39,3 +43,74 @@ def state(row: dict) -> str:
     if row["end"] is None:
         return "open"
     return "complete" if row["end"]["kind"] == "turn_end" else "aborted"
+
+
+def locator(rows: list[dict]) -> Callable[[dict], dict | None]:
+    """The turn holding an event or request record, by its file and line, else None."""
+    turns: dict[str, list[dict]] = {}
+    for row in rows:
+        if row["start"] is not None:
+            turns.setdefault(_file(row["start"]), []).append(row)
+    starts = {}
+    for key, held in turns.items():
+        held.sort(key=lambda row: row["start"]["line"])
+        starts[key] = [row["start"]["line"] for row in held]
+
+    def turn_of(item: dict) -> dict | None:
+        key = _file(item)
+        index = bisect_right(starts.get(key, ()), item["line"]) - 1
+        if index < 0:
+            return None
+        row = turns[key][index]
+        return row if row["stop"] is None or item["line"] < row["stop"] else None
+    return turn_of
+
+
+def _item(ev: dict) -> dict:
+    item = ev["payload"].get("item") if ev.get("ptype") == "item_completed" else None
+    return item if isinstance(item, dict) else {}
+
+
+def _model_output(ev: dict) -> bool:
+    kind = ev["kind"]
+    if kind in _OUTPUT or kind == "websearch" and ev.get("native"):
+        return True
+    return ev.get("ptype") == "local_shell_call" and ev.get("rtype") == "response_item" or \
+        _item(ev).get("type") in ("Reasoning", "AgentMessage")
+
+
+def _prompt(ev: dict) -> str | None:
+    if ev["kind"] == "user":
+        return ev.get("text")
+    item = _item(ev)
+    if item.get("type") != "UserMessage" or not isinstance(item.get("content"), list):
+        return None
+    return "\n".join(str(part.get("text") or "") for part in item["content"] if isinstance(part, dict))
+
+
+def reply_latencies(events: list[dict], rows: list[dict], requests: list[dict],
+                    counted: set[int]) -> list[tuple[float, dict]]:
+    """claudit's one gap per turn, booked on its first billed request (every file's copy in `requests`, the
+    `counted` ids once): its task_started to its first model output before that request, else to the request."""
+    turn_of = locator(rows)
+    for rec in requests:
+        turn = turn_of(rec)
+        if turn is not None and ("request" not in turn or rec["line"] < turn["request"]["line"]):
+            turn["request"] = rec
+    for ev in events:
+        turn = turn_of(ev)
+        if turn is None:
+            continue
+        if (text := _prompt(ev)) is not None:
+            turn.setdefault("prompt", text)
+        elif ev["ts"] and "request" in turn and ev["line"] < turn["request"]["line"] and _model_output(ev):
+            if "output" not in turn or ev["line"] < turn["output"]["line"]:
+                turn["output"] = ev
+    out = []
+    for turn in rows:
+        if "request" not in turn or id(turn["request"]) not in counted:
+            continue
+        start, end = turn["start"]["ts"], (turn.get("output") or turn["request"])["ts"]
+        if start and end and end >= start:
+            out.append(((end - start).total_seconds(), turn))
+    return out
