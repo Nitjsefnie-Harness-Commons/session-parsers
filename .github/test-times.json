@@ -53,6 +53,18 @@
       ],
       "tests/test_parse_wire.py": [
         0.06
+      ],
+      "tests/test_parse_wire_edits.py": [
+        0.12
+      ],
+      "tests/test_parse_wire_latency.py": [
+        0.06
+      ],
+      "tests/test_parse_wire_pricing.py": [
+        0.11
+      ],
+      "tests/test_parse_wire_turns.py": [
+        0.12
       ]
     },
     "macos-latest-py3.15": {
