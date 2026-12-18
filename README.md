@@ -35,6 +35,15 @@ per-search fee for each `web_search_call`, and `parse-wire --cache` does the
 same at each request's model and timestamp, cache writes at the 1-hour rate.
 Updating the rates means copying claudit's file over that one.
 
+`parse-session --written` prints every path a session wrote or created, one
+per line and sorted: the `Edit`, `Write`, `MultiEdit` and `NotebookEdit` calls'
+files and the paths its `Bash` and `PowerShell` commands write, by claudit's
+shell write model (only a path the command text names, resolved against the
+cwd as its own `cd`s move it). A session file's `<name>/subagents/*.jsonl[.xz]`
+transcripts count too. A call that errored wrote nothing, unless a shell
+result opens with `Exit code N`: that command ran. `--existing` keeps only
+the paths still on disk.
+
 `parse-wire --stats` follows claudit's session duration: `Start`, `End` and
 `Duration` span every event and are labelled the event span, and `Req span`
 spans the billed requests only, to the whole second with halves up (omitted
