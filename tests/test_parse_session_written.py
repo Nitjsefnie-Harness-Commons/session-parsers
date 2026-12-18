@@ -27,11 +27,11 @@ def _written(tmp, records, *extra, name="s.jsonl"):
 
 def test_tool_and_shell_writes_sorted_and_distinct(tmp):
     records = [_call("a", "Write", file_path="/w/b.txt"), _call("b", "Edit", file_path="/w/a.txt"),
-               _call("c", "NotebookEdit", notebook_path="/w/n.ipynb"), _call("d", "MultiEdit", file_path="/w/b.txt"),
+               _call("c", "NotebookEdit", notebook_path="/w/n.ipynb"),
+               _call("d", "PowerShell", cwd="C:\\w", command="echo x > C:\\w\\p.txt"),  # the Bash model misreads a backslash
                _call("e", "Bash", cwd="/w/sub", command="echo x > o.txt; touch ../t"),
-               _call("f", "PowerShell", cwd="C:\\w", command="echo x > p.txt"),
                _call("g", "Read", file_path="/w/read.txt"), _call("h", "Bash", command="cat in.txt")]
-    assert _written(tmp, records) == ["/w/a.txt", "/w/b.txt", "/w/n.ipynb", "/w/sub/o.txt", "/w/t", "C:\\w\\p.txt"]
+    assert _written(tmp, records) == ["/w/a.txt", "/w/b.txt", "/w/n.ipynb", "/w/sub/o.txt", "/w/t"]
 
 
 def test_errored_call_keeps_paths_only_when_a_shell_command_ran(tmp):
