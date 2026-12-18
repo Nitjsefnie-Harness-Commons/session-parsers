@@ -202,11 +202,6 @@ def short_time(ts: str) -> str:
     return dt.strftime("%Y-%m-%d %H:%M:%S")
 
 
-# A record of any type but `_MESSAGE_TYPES` with no _META_HANDLERS entry is noise
-# and skipped: progress, file-history-snapshot, and api-request-blob, a snapshot
-# of an API request whose replayed blocks (no timestamp or uuid) would shadow
-# the real tool calls in link_pairs.
-
 _LINE_GREP_CHEAT_SHEET = """\
 --line-grep cheat sheet (verified patterns per mode)
 ====================================================
@@ -374,7 +369,8 @@ def _parse_user_content(content, tool_use_result, line_num: int, ts: str,
     if isinstance(content, str):
         ev = {
             "line": line_num, "type": "user_message", "ts": ts, "detail": content,
-            "uuid": rec_uuid, "prompt": content[:1].isalnum() or _is_prompt_text(content),  # shortcut: repeats is_prompt_text's first test to save a call per record (~0.2% of --stats); drop it once the perf budget has room
+            # shortcut: repeats is_prompt_text's first test to save a call per record (~0.2% of --stats); drop it once the perf budget has room
+            "uuid": rec_uuid, "prompt": content[:1].isalnum() or _is_prompt_text(content),
         }
         if task_delivery is not None:
             ev["taskDelivery"] = task_delivery
@@ -721,6 +717,10 @@ def _process_record_objs(objs, line_num, events, meta_events,
                     continue
                 seen_uuids.add(rec_uuid)
 
+        # A record of any type but `_MESSAGE_TYPES` with no _META_HANDLERS entry is noise
+        # and skipped: progress, file-history-snapshot, and api-request-blob, a snapshot
+        # of an API request whose replayed blocks (no timestamp or uuid) would shadow
+        # the real tool calls in link_pairs.
         if msg_type not in _MESSAGE_TYPES:
             handler = _META_HANDLERS.get(msg_type)
             if handler:
