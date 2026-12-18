@@ -220,10 +220,7 @@ def test_a_new_turn_id_closes_the_previous_turn(tmp):
 
 
 def test_the_last_turn_is_closed_at_end_of_file(tmp):
-    path = _write(tmp, [
-        _kc_meta(),
-        _loop(T0_MS, {"type": "step.begin", "turnId": "t1", "step": 1}),
-    ])
+    path = _write(tmp, [_kc_meta(), _loop(T0_MS, {"type": "step.begin", "turnId": "t1", "step": 1})])
     _events, meta = _PW.extract_events(path)
     assert _types(meta) == ["metadata", "turn_begin", "step_begin", "turn_end"]
     assert meta[-1]["line"] == 2       # the line count, not a record's line
@@ -299,13 +296,8 @@ def test_wire_model_string_prices_the_record(tmp):
 
 def test_a_mid_session_model_switch_reconciles_with_the_total(tmp):
     """Per-record rates, not one session-wide rate applied to summed tokens."""
-    path = _write(tmp, [
-        _kc_meta(),
-        _usage_record(T0_MS, "kimi-for-coding",
-                      inputOther=1_000_000, output=1_000_000),
-        _usage_record(T0_MS + 24_000, "k3",
-                      inputOther=1_000_000, output=1_000_000),
-    ])
+    path = _write(tmp, [_kc_meta(), _usage_record(T0_MS, "kimi-for-coding", inputOther=1_000_000, output=1_000_000),
+                        _usage_record(T0_MS + 24_000, "k3", inputOther=1_000_000, output=1_000_000)])
     _events, meta = _PW.extract_events(path)
     report = _PW.compute_cache(meta)
 
@@ -333,13 +325,9 @@ def test_a_legacy_status_update_is_priced_by_its_own_time(tmp):
 
 
 def test_explicit_rates_override_every_other_source(tmp):
-    path = _write(tmp, [
-        _kc_meta(),
-        _usage_record(T0_MS, "k3", inputOther=1_000_000, output=1_000_000),
-    ])
+    path = _write(tmp, [_kc_meta(), _usage_record(T0_MS, "k3", inputOther=1_000_000, output=1_000_000)])
     _events, meta = _PW.extract_events(path)
-    rates = {"fresh": 1.0, "cache_read": 0.0,
-             "cache_create": 0.0, "output": 2.0}
+    rates = {"fresh": 1.0, "cache_read": 0.0, "cache_create": 0.0, "output": 2.0}
     report = _PW.compute_cache(meta, rates=rates)
     assert _total(report) == 3.00 and "Detected model: kimi-k3" in report
     assert "fresh=$1.00  cache_read=$0.00  cache_create=$0.00  output=$2.00" in report
@@ -352,6 +340,12 @@ def test_rates_naming_some_keys_replace_only_those_of_the_records_own_rates(tmp)
     rest = own.split("  cache_read=", 1)[1].split("\n")[0]  # the model's own cache_read, cache_create and output rates
     assert f"fresh=$1.00  cache_read={rest}" in report
     assert _total(report) == _total(own) - _category_cost(own, "Fresh input") + 1.00
+
+
+@pytest.mark.parametrize("spec, entry", [("fresh=1,outptu=9", "outptu=9"), ("fresh=abc", "fresh=abc"), ("fresh=1,output", "output")])
+def test_a_bad_rates_entry_is_a_usage_error_naming_it(tmp, spec, entry):
+    code, _out, err = _util.run_main(_PW, tmp, [_write(tmp, [_kc_meta()]), "--cache", "--rates", spec])
+    assert code == 2 and f"bad entry {entry!r}" in err
 
 
 def test_a_session_with_no_usage_records_says_so(tmp):
