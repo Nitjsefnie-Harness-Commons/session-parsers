@@ -102,6 +102,11 @@ def _wire_pricing():
     return _sibling("_wire_pricing")
 
 
+@functools.cache
+def _wire_reply_latency():
+    return _sibling("_wire_reply_latency")
+
+
 _turns = _sibling("_wire_turns")
 
 
@@ -1450,52 +1455,18 @@ def compute_latency(events: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def compute_reply_latency(events: list[dict], top_n: int = 20) -> str:
-    """Wall-clock gap between each user message and the assistant's first response event.
-
-    A SteerInput (mid-turn user intervention) is treated as a terminator only
-    — it stops the clock on the preceding user_message but does NOT anchor a
-    new latency measurement, mirroring how parse_session.py handles
-    `[Request interrupted by user]`.
-    """
+def compute_reply_latency(events: list[dict], meta_events: list[dict], top_n: int = 20) -> str:
+    """Wall-clock gap from each reply window's anchor (a prompt, a steer's delivery) to the reply's first event."""
     lines = ["REPLY LATENCY", "=" * 40]
     lines.append(
         "(gap from each user message to the assistant's first response event)")
     lines.append("")
 
-    assistant_side_types = {"assistant_text", "thinking", "tool_call"}
     pairs: list[tuple[float, dict]] = []
-    n = len(events)
-    for i, e in enumerate(events):
-        if e["type"] != "user_message":
-            continue
-        t_user = parse_timestamp(e["ts"])
-        if not t_user:
-            continue
-        found = None
-        superseded = False
-        for j in range(i + 1, n):
-            nxt = events[j]
-            if nxt["type"] in assistant_side_types:
-                found = nxt
-                break
-            if nxt["type"] == "steer_input":
-                # Mid-turn user steer terminates the latency window the same
-                # way an `[Request interrupted by user]` does in Claude.
-                found = nxt
-                break
-            if nxt["type"] == "user_message":
-                superseded = True
-                break
-        if superseded or not found:
-            continue
-        t_reply = parse_timestamp(found["ts"])
-        if not t_reply:
-            continue
-        dur = (t_reply - t_user).total_seconds()
-        if dur < 0:
-            continue
-        pairs.append((dur, e))
+    for anchor, end in _wire_reply_latency().windows(events, meta_events):
+        t_user, t_reply = parse_timestamp(anchor["ts"]), parse_timestamp(end["ts"])
+        if t_user and t_reply and (dur := (t_reply - t_user).total_seconds()) >= 0:
+            pairs.append((dur, anchor))
 
     if not pairs:
         lines.append("(no user messages with following assistant events)")
@@ -2147,7 +2118,7 @@ def main():
     elif args.latency:
         output = compute_latency(events)
     elif args.reply_latency:
-        output = compute_reply_latency(events)
+        output = compute_reply_latency(events, meta_events)
     elif args.shell_errors:
         output = compute_shell_errors(events)
     elif args.tool_orphans:
