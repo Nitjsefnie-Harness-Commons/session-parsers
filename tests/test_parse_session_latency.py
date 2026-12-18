@@ -10,6 +10,7 @@ import datetime as dt
 import json
 import os
 import re
+import sys
 
 import pytest
 
@@ -360,7 +361,7 @@ def test_reply_latency_interrupt_terminates_but_does_not_anchor(tmp):
         assert re.search(r"L50 +7\.00s  \(interrupted\) refactor it now", report), report
 
 
-def test_reply_latency_times_each_reply_from_its_last_user_text(tmp):
+def test_reply_latency_times_each_reply_from_its_last_user_text(tmp, monkeypatch, capsys):
     """An error stub, an empty-thinking first line, shell-command text, a skill's text mid-request."""
     def asst(at, req, block, **over):
         rec = _asst_rec("", at, f"a{at}", model="claude-opus-5-5", requestId=req, **over)
@@ -378,14 +379,31 @@ def test_reply_latency_times_each_reply_from_its_last_user_text(tmp):
         _user_rec([{"type": "tool_result", "tool_use_id": "t1", "content": "Launching skill: x"}], 303, "u8"),
         _user_rec([{"type": "text", "text": "Base directory for this skill: /x"}], 303.5, "u9"),
         asst(304, "r3", {"type": "text", "text": "loaded"})])
+    monkeypatch.setattr(sys, "argv", ["parse_session.py", path, "--reply-latency", "--and",
+                                      "--reply-latency-words", "--and", "--reply-latency-word", "question"])
 
-    events, meta = _PS.extract_events(path)
+    _PS.main()
 
-    report = _PS.compute_reply_latency(events, meta_events=meta)
-
+    report = capsys.readouterr().out
     assert _summary(report)["count"] == "3", report
     assert [row.split()[2:4] for row in _section_rows(report, "SLOWEST 20:")[1:]] == [
         ["L3", "3.00s"], ["L7", "3.00s"], ["L9", "2.00s"]], report
+    assert "(not enough samples: 2 human-prompt replies" in report, report
+    assert _side(report, 'WITH "question"') == (2, 2.5)
+
+
+def test_reply_latency_reads_images_and_usage_free_lines_from_the_file(tmp):
+    """An image anchors unless replayed; an assistant line with no usage ends the wait untimed."""
+    image, bare = _user_rec([_IMAGE], 0, "u1"), _asst_rec("", 30, "a2")
+    del bare["message"]["usage"]
+    path = _jsonl(os.path.join(tmp, "s.jsonl"), [
+        image, _asst_rec("seen", 2, "a1"), _user_rec("next", 20, "u2"), bare, _asst_rec("late", 40, "a3"),
+        image, _asst_rec("after the replay", 60, "a4")])
+    events, meta = _PS.extract_events(path)
+
+    pairs = _PS._collect_reply_latency_pairs(events, None, None, None, meta)
+
+    assert [(dur, ev["line"]) for dur, ev, _model in pairs] == [(2.0, 1)]
 
 
 def test_reply_latency_replayed_prompt_is_invisible(tmp):
@@ -782,9 +800,9 @@ def _pair_file(tmp, name, prompts):
 
 
 def test_reply_latency_reads_multiple_src_paths(tmp):
-    """Two source files: pairs come from the files, not the caller's `events`; an image anchors."""
+    """Two source files: pairs come from the files, not the caller's `events`."""
     file_a = _pair_file(tmp, "a.jsonl", [("first", 0, 2)])
-    file_b = _pair_file(tmp, "b.jsonl", [([_IMAGE], 3600, 3)])
+    file_b = _pair_file(tmp, "b.jsonl", [("second", 3600, 3)])
 
     report = _PS.compute_reply_latency([], src_paths=[file_a, file_b])
 
