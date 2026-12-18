@@ -29,7 +29,7 @@ Analysis modes:
     --cache             prompt cache + token totals from StatusUpdate events
     --context-growth    context size over time (turn number, timestamp, input tokens, output tokens)
     --latency           rank tool calls by wall-clock latency (result_ts - call_ts)
-    --reply-latency     gap between each user message and the assistant's first response event
+    --reply-latency     gap from a prompt or steer's delivery to the first reply output (legacy: TurnBegin to a billed turn's)
     --shell-errors      Shell calls with stderr, interrupted, or non-zero exit
     --tool-orphans      tool calls without a matching tool_result (crashed/dropped calls)
     --turns             per-turn overview; a turn that billed no request is listed as unbilled
