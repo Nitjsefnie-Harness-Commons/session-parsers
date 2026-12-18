@@ -2,8 +2,8 @@
   "schema_version": 1,
   "coverage": {
     "python": {
-      "floor": 80.0,
-      "measured": 81.5,
+      "floor": 83.4,
+      "measured": 84.9,
       "cell": "ubuntu-latest-py3.15"
     }
   }
