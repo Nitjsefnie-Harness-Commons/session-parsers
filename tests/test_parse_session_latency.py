@@ -269,6 +269,9 @@ def _a(text, at, line, model="m1", src="a.jsonl", **over):
     ([_u("p", 0, 1), _a("ok", 5, 2, ts=""), _a("ok", 9, 3)], []),
     ([_u("p", 10, 1), _a("ok", 5, 2), _a("ok", 19, 3)], []),
     ([_u("p", 0, 1), _m("tool_result", 1, 2)], []),
+    # The interrupt marker's other spelling, indented, ends the wait and starts none.
+    ([_u("p", 0, 1), _u("  [Request interrupted by user for tool use]", 7, 2), _a("ok", 20, 3)],
+     [(7.0, 1, "(interrupted)")]),
 ])
 def test_reply_latency_pairs_follow_the_wait_rules(tmp, items, expected):
     pairs = _PS._collect_reply_latency_pairs(items, None, None, None)
