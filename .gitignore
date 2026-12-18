@@ -84,6 +84,7 @@
 !/session_parsers/_session_pricing.py
 !/session_parsers/_session_prompts.py
 !/session_parsers/_session_reply_latency.py
+!/session_parsers/_session_written.py
 !/session_parsers/_shell_paths.py
 !/session_parsers/_shell_python.py
 !/session_parsers/_shell_scripts.py
@@ -120,6 +121,7 @@
 !/tests/test_parse_session_reports_extra.py
 !/tests/test_parse_session_costs.py
 !/tests/test_parse_session_task_notifications.py
+!/tests/test_parse_session_written.py
 !/tests/test_parse_session_written_shell.py
 !/tests/test_parse_wire.py
 !/tests/test_parse_wire_edits.py

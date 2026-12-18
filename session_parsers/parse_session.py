@@ -61,6 +61,8 @@ Analysis modes:
     --tool-orphans      tool_use events without a matching tool_result (crashed/dropped calls)
     --turns             per-turn duration + token spend from system/turn_duration
     --writes            summary of all Write calls (file, content size, preview)
+    --written           every path the session wrote or created, tool writes and shell commands alike, one per
+                        line, subagent transcripts included; --existing keeps only paths still on disk
 
 Path filter:
     --path PATTERN      filter events by file path (substring match on tool inputs)
@@ -168,6 +170,11 @@ def _edit_churn():
 @functools.cache
 def _pricing():
     return _sibling("_session_pricing")
+
+
+@functools.cache
+def _written():
+    return _sibling("_session_written")
 
 
 # Session JSONLs may be stored plain or transparently xz-compressed (the R2
@@ -4382,7 +4389,7 @@ _MODE_FLAG_NAMES = (
     "bg_tasks", "turns", "agent_tasks", "compact", "hooks",
     "api_errors", "slash", "shell_errors", "tool_orphans",
     "last_assistant_message",
-    "timeline", "context_growth", "pairs", "branches",
+    "timeline", "context_growth", "pairs", "branches", "written",
 )
 # Type filter attribute names (--tools, --results, ...) — these route
 # to the type-filter fallback path. They count as a "mode" only when
@@ -4528,6 +4535,8 @@ def _run_segment(
             format_pair(ev, ev.get("paired_result"), verbose=a.verbose, with_source=a.with_source)
             for ev in e if ev["type"] in ("tool_call", "agent_spawn")
         )),
+        (lambda a: a.written,         lambda a, e, m: "\n".join(_written().written_paths(
+            _src_paths if src_files is None else src_files, _open_text, a.existing))),
         (lambda a: a.branches,        lambda a, e, m: compute_branches(
             _src_paths, after=a.after, before=a.before,
             verbose=a.verbose, with_source=a.with_source)),
@@ -5023,6 +5032,8 @@ def main():
     analysis_group.add_argument("--tool-orphans", action="store_true", help="tool_use events without matching tool_result (crashed/dropped)")
     analysis_group.add_argument("--turns", action="store_true", help="Per-turn duration + token spend")
     analysis_group.add_argument("--writes", action="store_true", help="All Write calls (file creation/overwrite)")
+    analysis_group.add_argument("--written", action="store_true", help="Every path the session wrote or created (tool writes and shell commands, subagent transcripts included), one per line; --range/--path/--tool/--after/--before don't apply (re-reads each file whole)")
+    analysis_group.add_argument("--existing", action="store_true", help="With --written, keep only paths that still exist on disk")
     analysis_group.add_argument("--hooks", action="store_true", help="All hook invocations (success/blocked/permission/additional_context)")
     analysis_group.add_argument("--hook-event", metavar="EVENT", help="Filter --hooks by hookEvent (e.g. SessionStart, PreToolUse, Stop)")
 
