@@ -195,42 +195,6 @@ def test_latency_ignores_non_tool_events(tmp):
 
 # --- reply-latency classifiers ----------------------------------------------
 
-def test_is_instrumentation_user_msg_matches_every_prefix(tmp):
-    for prefix in _PS._INSTRUMENTATION_USER_PREFIXES:
-        event = {"type": "user_message", "detail": prefix + "payload"}
-        assert _PS._is_instrumentation_user_msg(event), prefix
-
-
-def test_is_instrumentation_user_msg_tolerates_leading_whitespace(tmp):
-    event = {"type": "user_message", "detail": "\n  <bash-stdout>ok"}
-
-    assert _PS._is_instrumentation_user_msg(event)
-
-
-def test_is_instrumentation_user_msg_rejects_other_input(tmp):
-    assert not _PS._is_instrumentation_user_msg(
-        {"type": "user_message", "detail": "please fix the parser"})
-    assert not _PS._is_instrumentation_user_msg({"type": "user_message"})
-    # Type matters: the same text on an assistant event is not instrumentation.
-    assert not _PS._is_instrumentation_user_msg(
-        {"type": "assistant_text", "detail": "<bash-input>ls"})
-
-
-def test_is_interrupt_user_msg_matches_both_marker_spellings(tmp):
-    for text in ("[Request interrupted by user]",
-                 "[Request interrupted by user for tool use]",
-                 "  [Request interrupted by user]"):
-        assert _PS._is_interrupt_user_msg(
-            {"type": "user_message", "detail": text}), text
-
-
-def test_is_interrupt_user_msg_rejects_other_input(tmp):
-    assert not _PS._is_interrupt_user_msg(
-        {"type": "user_message", "detail": "the request was interrupted"})
-    assert not _PS._is_interrupt_user_msg(
-        {"type": "assistant_text", "detail": "[Request interrupted by user]"})
-
-
 def test_is_word_drops_short_numeric_and_stopword_tokens(tmp):
     assert _PS._is_word("parser")
     assert _PS._is_word("abc")
@@ -257,7 +221,7 @@ def test_is_human_prompt_accepts_typed_text_and_rejects_empty(tmp):
     assert not _PS._is_human_prompt({})
 
 
-# --- _replayed_user_message_lines -------------------------------------------
+# --- reply-latency pairs ----------------------------------------------------
 
 def _u(text, at, line, uuid="", src="a.jsonl", **over):
     event = {"type": "user_message", "ts": _ts(at), "line": line, "detail": text,
@@ -266,44 +230,49 @@ def _u(text, at, line, uuid="", src="a.jsonl", **over):
     return event
 
 
+def _m(kind, at, line, src="a.jsonl", **over):
+    """A meta event of `kind` the reply-latency walk reads."""
+    return {"type": kind, "ts": _ts(at), "line": line, "src": src, **over}
+
+
 def _a(text, at, line, model="m1", src="a.jsonl", **over):
-    event = {"type": "assistant_text", "ts": _ts(at), "line": line,
-             "detail": text, "model": model, "src": src}
-    event.update(over)
-    return event
+    """The assistant line that opens a request: its usage record."""
+    return _m("assistant_usage", at, line, src, model=model, detail=text, **over)
 
 
-def test_replayed_lines_flags_a_duplicate_uuid_at_a_later_line(tmp):
-    events = [_u("prompt", 0, 1, uuid="A"), _u("prompt", 0, 7, uuid="A")]
+@pytest.mark.parametrize("items, expected", [
+    # Instrumentation starts and restarts the wait like any other text.
+    ([_u("<bash-input>ls", 0, 1), _u("<bash-stdout>a", 1, 2), _a("ok", 4, 3)], [(3.0, 2, "m1")]),
+    # Whitespace-only text and a tool result move nothing; a bad timestamp keeps the anchor.
+    ([_u("prompt", 0, 1), _u(" \n", 1, 2), _m("tool_result", 2, 3), _u("again", 3, 4, ts="bad"),
+      _a("ok", 6, 5)], [(6.0, 1, "m1")]),
+    # A top-level image anchors; the prompt marker of a skipped duplicate does not.
+    ([_m("prompt", 0, 1, image=True, uuid="i1"), _a("ok", 2, 2), _m("prompt", 5, 3), _a("ok", 9, 4)],
+     [(2.0, 1, "m1")]),
+    # A record's blocks share its uuid and line, and another file may reuse it: no replay.
+    ([_u("one", 0, 1, uuid="A"), _u("two", 0, 1, uuid="A"), _a("ok", 2, 2),
+      _u("three", 0, 1, uuid="A", src="b.jsonl"), _a("ok", 3, 2, src="b.jsonl")],
+     [(2.0, 1, "m1"), (3.0, 1, "m1")]),
+    # The walk keeps to the anchor's file, and its first assistant line ends the wait.
+    ([_u("prompt", 0, 1), _a("other", 5, 1, src="b.jsonl"), _a("ok", 30, 2), _a("ok", 40, 3)],
+     [(30.0, 1, "m1")]),
+    # An API-error line, a <synthetic> stub or a line of an open request ends it untimed.
+    ([_u("p", 0, 1), _m("api_error_message", 5, 2), _a("x", 5, 2), _a("ok", 7, 3)], []),
+    ([_u("p", 0, 1), _a("x", 5, 2, model="<synthetic>"), _a("ok", 7, 3)], []),
+    ([_u("p", 0, 1), _m("assistant_line", 5, 2), _a("ok", 7, 3)], []),
+    # A system/api_error cancels the attempt; another system record does not.
+    ([_u("p", 0, 1), _m("system", 2, 2, subtype="api_error"), _a("ok", 5, 3)], []),
+    ([_u("p", 0, 1), _m("system", 2, 2, subtype="turn_duration"), _a("ok", 5, 3)], [(5.0, 1, "m1")]),
+    # Unparseable or negative: no measurement, and the wait still ends.
+    ([_u("p", 0, 1, ts="bad"), _a("ok", 5, 2)], []),
+    ([_u("p", 0, 1), _a("ok", 5, 2, ts=""), _a("ok", 9, 3)], []),
+    ([_u("p", 10, 1), _a("ok", 5, 2), _a("ok", 19, 3)], []),
+    ([_u("p", 0, 1), _m("tool_result", 1, 2)], []),
+])
+def test_reply_latency_pairs_follow_the_wait_rules(tmp, items, expected):
+    pairs = _PS._collect_reply_latency_pairs(items, None, None, None)
 
-    assert _PS._replayed_user_message_lines(events) == {("a.jsonl", 7)}
-
-
-def test_replayed_lines_ignores_a_duplicate_uuid_on_the_same_line(tmp):
-    """Several text blocks of one record share a line: not a replay."""
-    events = [_u("block one", 0, 1, uuid="A"), _u("block two", 0, 1, uuid="A")]
-
-    assert _PS._replayed_user_message_lines(events) == set()
-
-
-def test_replayed_lines_ignores_records_without_a_uuid(tmp):
-    events = [_u("prompt", 0, 1), _u("prompt", 0, 7)]
-
-    assert _PS._replayed_user_message_lines(events) == set()
-
-
-def test_replayed_lines_ignores_non_user_events(tmp):
-    events = [_a("reply", 0, 1, uuid="A"), _a("reply", 0, 7, uuid="A")]
-
-    assert _PS._replayed_user_message_lines(events) == set()
-
-
-def test_replayed_lines_separates_sources(tmp):
-    """The dedup key is (src, uuid): two files may share a uuid."""
-    events = [_u("prompt", 0, 1, uuid="A", src="a.jsonl"),
-              _u("prompt", 0, 7, uuid="A", src="b.jsonl")]
-
-    assert _PS._replayed_user_message_lines(events) == set()
+    assert [(dur, ev["line"], label) for dur, ev, label in pairs] == expected
 
 
 # --- compute_reply_latency --------------------------------------------------
@@ -374,38 +343,49 @@ def test_reply_latency_histogram_edges_land_in_the_opening_bucket(tmp):
                       "[30s, 2m)": 1, "[2m, inf)": 1}, counts
 
 
-def test_reply_latency_instrumentation_never_anchors(tmp):
-    """`<bash-input>` bursts are flagged 'DO NOT respond': never an anchor."""
-    events = [_u("<bash-input>ls", 0, 1, uuid="u1"),
-              _u("<bash-stdout>a b c", 0, 2, uuid="u2"),
-              _u("<bash-stderr>", 0, 3, uuid="u3"),
-              _a("ok", 9, 4)]
-
-    report = _PS.compute_reply_latency(events)
-
-    assert "(no user messages with following assistant events)" in report
-
-
-def test_reply_latency_instrumentation_does_not_break_the_walk(tmp):
-    """Instrumentation between a prompt and its reply is stepped over."""
-    events = [_u("please run it", 0, 1, uuid="u1"),
-              _u("<bash-input>ls", 1, 2, uuid="u2"),
-              _a("ok", 4, 3)]
-
-    assert _summary(_PS.compute_reply_latency(events))["count"] == "1"
-    assert _summary(_PS.compute_reply_latency(events))["max"] == "4.00s"
-
-
 def test_reply_latency_interrupt_terminates_but_does_not_anchor(tmp):
-    """The interrupt stops the prompt's clock and starts none of its own."""
-    events = [_u("do the thing", 0, 1, uuid="u1"),
-              _u("[Request interrupted by user]", 7, 2, uuid="u2"),
-              _a("late reply", 20, 3)]
+    """The interrupt stops the prompt's clock and starts none: listed, never counted."""
+    events = _model_convo(_WORD_SPECS, "alpha") + [
+        _u("refactor it now", 1000, 50, uuid="u50"),
+        _u("[Request interrupted by user]", 1007, 51, uuid="u51"), _a("late reply", 1020, 52)]
 
-    summary = _summary(_PS.compute_reply_latency(events))
+    reports = [_PS.compute_reply_latency(events), _PS.compute_reply_latency_words(events, min_count=2),
+               _PS.compute_reply_latency_word(events, "refactor")]
 
-    assert summary["count"] == "1"
-    assert summary["max"] == "7.00s"
+    assert _summary(reports[0])["count"] == "4" and _reply_buckets(reports[0])["[5s, 10s)"] == 0
+    assert "(4 human-prompt replies across 1 model(s)" in reports[1], reports[1]
+    assert _side(reports[2], 'WITH "refactor"') == (2, 10.0)
+    for report in reports:
+        assert "INTERRUPTED (listed, not counted):" in report, report
+        assert re.search(r"L50 +7\.00s  \(interrupted\) refactor it now", report), report
+
+
+def test_reply_latency_times_each_reply_from_its_last_user_text(tmp):
+    """An error stub, an empty-thinking first line, shell-command text, a skill's text mid-request."""
+    def asst(at, req, block, **over):
+        rec = _asst_rec("", at, f"a{at}", model="claude-opus-5-5", requestId=req, **over)
+        rec["message"].update(id=req or "m0", content=[block])
+        return rec
+    stub = asst(5, "", {"type": "text", "text": "You've hit your session limit"}, isApiErrorMessage=True)
+    stub["message"]["model"] = "<synthetic>"
+    path = _jsonl(os.path.join(tmp, "s.jsonl"), [
+        _user_rec("first question", 0, "u1"), stub, _user_rec("third question", 120, "u4"),
+        asst(123, "r1", {"type": "thinking", "thinking": "", "signature": "sig"}),
+        asst(130, "r1", {"type": "text", "text": "answer"}), _user_rec("<bash-input>ls</bash-input>", 200, "u5"),
+        _user_rec("<bash-stdout>a</bash-stdout><bash-stderr></bash-stderr>", 201, "u6"),
+        asst(204, "r2", {"type": "text", "text": "listed"}), _user_rec("fourth question", 300, "u7"),
+        asst(302, "r3", {"type": "tool_use", "id": "t1", "name": "Skill", "input": {"skill": "x"}}),
+        _user_rec([{"type": "tool_result", "tool_use_id": "t1", "content": "Launching skill: x"}], 303, "u8"),
+        _user_rec([{"type": "text", "text": "Base directory for this skill: /x"}], 303.5, "u9"),
+        asst(304, "r3", {"type": "text", "text": "loaded"})])
+
+    events, meta = _PS.extract_events(path)
+
+    report = _PS.compute_reply_latency(events, meta_events=meta)
+
+    assert _summary(report)["count"] == "3", report
+    assert [row.split()[2:4] for row in _section_rows(report, "SLOWEST 20:")[1:]] == [
+        ["L3", "3.00s"], ["L7", "3.00s"], ["L9", "2.00s"]], report
 
 
 def test_reply_latency_replayed_prompt_is_invisible(tmp):
@@ -439,43 +419,6 @@ def test_reply_latency_a_later_prompt_supersedes_an_unanswered_one(tmp):
     assert "first attempt" not in report
 
 
-def test_reply_latency_drops_a_negative_duration(tmp):
-    """A reply timestamped before its prompt is dropped, not clamped."""
-    events = [_u("prompt", 10, 1, uuid="u1"), _a("reply", 5, 2)]
-
-    assert "(no user messages with following assistant events)" in \
-        _PS.compute_reply_latency(events)
-
-
-def test_reply_latency_skips_a_prompt_with_no_terminator(tmp):
-    events = [_u("prompt", 0, 1, uuid="u1"),
-              {"type": "tool_result", "ts": _ts(1), "line": 2,
-               "detail": "ok", "src": "a.jsonl"}]
-
-    assert "(no user messages with following assistant events)" in \
-        _PS.compute_reply_latency(events)
-
-
-def test_reply_latency_walks_past_tool_results(tmp):
-    """A tool_result is neither terminator nor superseder."""
-    events = [_u("prompt", 0, 1, uuid="u1"),
-              {"type": "tool_result", "ts": _ts(1), "line": 2,
-               "detail": "ok", "src": "a.jsonl"},
-              _a("reply", 6, 3)]
-
-    assert _summary(_PS.compute_reply_latency(events))["max"] == "6.00s"
-
-
-def test_reply_latency_thinking_counts_as_the_first_response(tmp):
-    """Latency is time-to-first-token, thinking included."""
-    events = [_u("prompt", 0, 1, uuid="u1"),
-              {"type": "thinking", "ts": _ts(2), "line": 2,
-               "detail": "...", "src": "a.jsonl"},
-              _a("reply", 30, 3)]
-
-    assert _summary(_PS.compute_reply_latency(events))["max"] == "2.00s"
-
-
 def test_reply_latency_top_n_truncates_and_sorts_descending(tmp):
     events = _convo([(f"prompt {i}", i, "m1") for i in range(1, 6)])
 
@@ -494,30 +437,6 @@ def test_reply_latency_truncates_a_long_prompt_preview(tmp):
 
     assert "z" * 57 + "..." in row, row
     assert "z" * 58 not in row, row
-
-
-def test_reply_latency_skips_an_anchor_with_an_unparseable_timestamp(tmp):
-    events = [_u("prompt", 0, 1, uuid="u1", ts="not-a-timestamp"),
-              _a("reply", 5, 2)]
-
-    assert "(no user messages with following assistant events)" in \
-        _PS.compute_reply_latency(events)
-
-
-def test_reply_latency_skips_a_terminator_with_an_unparseable_timestamp(tmp):
-    events = [_u("prompt", 0, 1, uuid="u1"), _a("reply", 5, 2, ts="")]
-
-    assert "(no user messages with following assistant events)" in \
-        _PS.compute_reply_latency(events)
-
-
-def test_reply_latency_walk_ignores_events_from_another_source_file(tmp):
-    """In a merged list the terminator search stays inside the anchor's file."""
-    events = [_u("prompt", 0, 1, uuid="u1", src="a.jsonl"),
-              _a("someone else's reply", 5, 1, src="b.jsonl"),
-              _a("the real reply", 30, 2, src="a.jsonl")]
-
-    assert _summary(_PS.compute_reply_latency(events))["max"] == "30.00s"
 
 
 def test_reply_latency_walk_steps_over_a_replayed_prompt(tmp):
@@ -847,11 +766,10 @@ def _user_rec(text, at, uuid):
             "message": {"role": "user", "content": text}}
 
 
-def _asst_rec(text, at, uuid, model="m1"):
-    return {"type": "assistant", "uuid": uuid, "timestamp": _ts(at),
-            "requestId": "req-" + uuid,
-            "message": {"role": "assistant", "model": model,
-                        "content": [{"type": "text", "text": text}]}}
+def _asst_rec(text, at, uuid, model="m1", **over):
+    return {"type": "assistant", "uuid": uuid, "timestamp": _ts(at), "requestId": "req-" + uuid,
+            "message": {"role": "assistant", "model": model, "usage": {"output_tokens": 1},
+                        "content": [{"type": "text", "text": text}]}, **over}
 
 
 def _pair_file(tmp, name, prompts):
@@ -864,9 +782,9 @@ def _pair_file(tmp, name, prompts):
 
 
 def test_reply_latency_reads_multiple_src_paths(tmp):
-    """Two source files: pairs come from the files, not the caller's `events`."""
+    """Two source files: pairs come from the files, not the caller's `events`; an image anchors."""
     file_a = _pair_file(tmp, "a.jsonl", [("first", 0, 2)])
-    file_b = _pair_file(tmp, "b.jsonl", [("second", 3600, 3)])
+    file_b = _pair_file(tmp, "b.jsonl", [([_IMAGE], 3600, 3)])
 
     report = _PS.compute_reply_latency([], src_paths=[file_a, file_b])
 

@@ -155,6 +155,7 @@ _is_prompt_text, _is_prompt_record, _prompt_lines, _ctx_turn_records, _MESSAGE_T
     _prompts.MESSAGE_TYPES)
 _api_errors = _sibling("_session_api_errors")
 _api_error_marker = _api_errors.marker
+_reply = _sibling("_session_reply_latency")
 
 # Session JSONLs may be stored plain or transparently xz-compressed (the R2
 # bucket archives them per-object as `<name>.jsonl.xz`). xz decompression is
@@ -412,7 +413,7 @@ def _parse_user_content(content, tool_use_result, line_num: int, ts: str,
         elif ctype == "image":
             saw_image = True
     if saw_image and not is_prompt and meta_events is not None:
-        meta_events.append({"type": "prompt", "line": line_num, "ts": ts})
+        meta_events.append({"type": "prompt", "line": line_num, "ts": ts, "uuid": rec_uuid, "image": True})
     return out
 
 
@@ -757,6 +758,7 @@ def _process_record_objs(objs, line_num, events, meta_events,
                     ev = seen_request_events[key]
                     ev["usage"] = _merge_usage_max(ev["usage"], usage)
                     ev.setdefault("alias_uuids", []).append(uuid)
+                    meta_events.append(_reply.marker(line_num, ts))
                 else:
                     ev = {
                         "line": line_num, "type": "assistant_usage", "ts": ts,
@@ -768,6 +770,8 @@ def _process_record_objs(objs, line_num, events, meta_events,
                     if key:
                         seen_request_events[key] = ev
                     meta_events.append(ev)
+            else:  # every assistant line books a meta event: it ends a reply-latency wait
+                meta_events.append(_reply.marker(line_num, ts))
             events.extend(_parse_assistant_content(
                 content, line_num, ts, msg.get("model") or "(unknown)"))
 
@@ -783,8 +787,9 @@ def extract_events(
     - events: conversational events (user/assistant/tool_call/tool_result/thinking)
     - meta_events: queue-operation, system/*, attachment, permission-mode,
       last-prompt — plus assistant usage records (as ``assistant_usage`` meta
-      events) that are needed for per-turn token accounting, and an
-      ``api_error_message`` meta event per assistant API-error record.
+      events) that are needed for per-turn token accounting, an
+      ``api_error_message`` meta event per assistant API-error record, and an
+      ``assistant_line`` one per other assistant line that opens no request.
 
     line_filter: optional pre-parse regex applied to the raw JSONL text. Lines
     not matching the pattern are skipped without json.loads — useful as a
@@ -1746,10 +1751,7 @@ def compute_latency(events: list[dict]) -> str:
     return "\n".join(lines)
 
 
-# Event types that count as "the assistant has started responding."
-_ASSISTANT_SIDE_TYPES = {"assistant_text", "thinking", "tool_call", "agent_spawn"}
-
-
+# Harness instrumentation around a local `!` command or a slash command.
 _INSTRUMENTATION_USER_PREFIXES = (
     "<bash-input>",
     "<bash-stdout>",
@@ -1761,32 +1763,6 @@ _INSTRUMENTATION_USER_PREFIXES = (
     "<command-message>",
     "<command-args>",
 )
-_INTERRUPT_MARKER = _prompts.INTERRUPT_MARKER  # covers both "...user]" and "...user for tool use]"
-
-
-def _is_instrumentation_user_msg(event: dict) -> bool:
-    """True if the user_message is harness instrumentation (bash IO + caveat).
-
-    These are explicitly flagged "DO NOT respond" and never receive an
-    assistant reply, so they should not anchor a reply-latency measurement.
-    """
-    if event.get("type") != "user_message":
-        return False
-    text = (event.get("detail") or "").lstrip()
-    return any(text.startswith(p) for p in _INSTRUMENTATION_USER_PREFIXES)
-
-
-def _is_interrupt_user_msg(event: dict) -> bool:
-    """True if the user_message is a `[Request interrupted by user]` marker.
-
-    Interrupts terminate a latency window the same way an assistant response
-    does — they mark 'user gave up waiting'. The gap up to the interrupt
-    counts as reply latency.
-    """
-    if event.get("type") != "user_message":
-        return False
-    text = (event.get("detail") or "").lstrip()
-    return text.startswith(_INTERRUPT_MARKER)
 
 
 # A token starts and ends alphanumeric, with internal dashes/underscores/
@@ -1846,97 +1822,9 @@ def _is_human_prompt(event: dict) -> bool:
     return bool(text) and not text.startswith(_NON_HUMAN_PROMPT_PREFIXES)
 
 
-def _replayed_user_message_lines(events: list[dict]) -> set[tuple[str | None, int]]:
-    """Return (src, line) pairs of user_message events that replay a previous
-    prompt within the same source file.
-
-    A subagent re-dispatch appends a second copy of the original user record
-    with the SAME uuid but a DIFFERENT line number. Those replayed records must
-    not anchor, supersede, or terminate reply-latency measurements. A record
-    that emits several user_message events for multiple text blocks all share
-    the same line, so same-uuid at the SAME line is NOT a replay."""
-    seen: dict[tuple[str | None, str], int] = {}
-    replays: set[tuple[str | None, int]] = set()
-    for e in events:
-        if e["type"] != "user_message":
-            continue
-        u = e.get("uuid", "")
-        if not u:
-            continue
-        src = e.get("src")
-        line = e.get("line", 0)
-        key = (src, u)
-        first_line = seen.get(key)
-        if first_line is None:
-            seen[key] = line
-        elif first_line != line:
-            replays.add((src, line))
-    return replays
-
-
-def _reply_latency_pairs(events: list[dict]) -> list[tuple[float, dict, str]]:
-    """(latency_seconds, anchoring user_event, responding_model) per measurable reply.
-
-    Shared by compute_reply_latency and compute_reply_latency_words so both use
-    the IDENTICAL anchor filter: skip harness-instrumentation + interrupt user
-    messages, skip replayed re-dispatch prompts (duplicate-uuid user records at a
-    later line in the same file), drop anchors superseded by a later real user
-    message, drop measurements with no following terminator or a negative
-    (compaction-artifact) duration. See compute_reply_latency's docstring for
-    the full rule set. The model is the terminator's tagged model, or
-    '(interrupted)' when the reply was cut off by a `[Request interrupted by
-    user]` marker."""
-    pairs: list[tuple[float, dict, str]] = []
-    replayed = _replayed_user_message_lines(events)
-    n = len(events)
-    for i, e in enumerate(events):
-        if e["type"] != "user_message":
-            continue
-        if _is_instrumentation_user_msg(e):
-            continue
-        if _is_interrupt_user_msg(e):
-            continue  # interrupt is a terminator, never an anchor
-        # Folder mode merges every file into one ts-sorted list: confine the
-        # terminator walk to the anchor's own file, or it pairs across sessions.
-        src = e.get("src")
-        if (src, e.get("line", 0)) in replayed:
-            continue  # re-dispatch replay: invisible for latency pairing
-        t_user = parse_timestamp(e["ts"])
-        if not t_user:
-            continue
-        found = None
-        superseded = False
-        for j in range(i + 1, n):
-            nxt = events[j]
-            if nxt.get("src") != src:
-                continue  # event from another session file — not this anchor's
-            if nxt["type"] in _ASSISTANT_SIDE_TYPES:
-                found = nxt
-                break
-            if nxt["type"] == "user_message":
-                if (src, nxt.get("line", 0)) in replayed:
-                    continue  # replayed prompt is invisible, keep walking
-                if _is_instrumentation_user_msg(nxt):
-                    continue
-                if _is_interrupt_user_msg(nxt):
-                    found = nxt
-                    break
-                superseded = True  # real user message supersedes this anchor
-                break
-        if superseded or not found:
-            continue
-        t_reply = parse_timestamp(found["ts"])
-        if not t_reply:
-            continue
-        dur = (t_reply - t_user).total_seconds()
-        if dur < 0:
-            continue  # compaction/session-restore artifact — drop, don't clamp
-        if found["type"] in _ASSISTANT_SIDE_TYPES:
-            model = found.get("model") or "(unknown)"
-        else:
-            model = "(interrupted)"  # terminator was an interrupt marker
-        pairs.append((dur, e, model))
-    return pairs
+def _reply_latency_pairs(events: list[dict], meta_events: list[dict]) -> list[tuple[float, dict, str]]:
+    """The --reply-latency* family's one pair source: see _session_reply_latency.pairs."""
+    return _reply.pairs(events, meta_events, parse_timestamp, _prompts.INTERRUPT_MARKER)
 
 
 def _reply_latency_pairs_for_paths(
@@ -1967,12 +1855,10 @@ def _reply_latency_pairs_for_paths(
     pairs: list[tuple[float, dict, str]] = []
     for path in src_paths:
         try:
-            evs, _ = extract_events(path)  # complete records; NO cross-file dedup
+            found = extract_events(path)  # complete records; NO cross-file dedup
         except OSError:
             continue
-        if after or before:
-            evs = filter_time(evs, after, before)
-        pairs.extend(_reply_latency_pairs(evs))
+        pairs.extend(_reply_latency_pairs(*(filter_time(f, after, before) for f in found)))
     return pairs
 
 
@@ -1981,15 +1867,16 @@ def _collect_reply_latency_pairs(
     src_paths: "list[str] | None",
     after: "str | None",
     before: "str | None",
+    meta_events: "list[dict] | None" = None,
 ) -> list[tuple[float, dict, str]]:
     """Pair source for the whole --reply-latency* family. With 2+ source files
     (folder mode) compute per-file to avoid cross-session bridging (see
     _reply_latency_pairs_for_paths); otherwise (single file, or a pre-built event
-    list such as a test's) walk `events` directly so range/path/tool filters
-    already applied upstream are honored."""
+    list such as a test's) walk `events` and `meta_events` directly so
+    range/path/tool filters already applied upstream are honored."""
     if src_paths and len(src_paths) > 1:
         return _reply_latency_pairs_for_paths(src_paths, after, before)
-    return _reply_latency_pairs(events)
+    return _reply_latency_pairs(events, meta_events or [])
 
 
 def compute_reply_latency(
@@ -1998,54 +1885,28 @@ def compute_reply_latency(
     src_paths: "list[str] | None" = None,
     after: "str | None" = None,
     before: "str | None" = None,
+    meta_events: "list[dict] | None" = None,
 ) -> str:
-    """Wall-clock gap between each user message and the assistant's first response event.
+    """Wall-clock gap from the user text a reply answers to the assistant's first line.
 
-    For each user_message event, walks forward through the transcript until
-    it finds a terminator — either an assistant-side event (assistant_text,
-    thinking, tool_call, agent_spawn) or a
-    `[Request interrupted by user]` marker (which counts the gap as 'took
-    N seconds and didn't respond'). The latency is (terminator_ts - user_event_ts).
-
-    Filtered user messages (do NOT anchor a latency measurement):
-    - `<bash-input>`, `<bash-stdout>`, `<bash-stderr>`, `<local-command-caveat>`
-      — harness instrumentation emitted around every local `!bash` command,
-      explicitly flagged "DO NOT respond". These arrive in bursts of 3 with
-      identical millisecond timestamps and would otherwise triple-count.
-    - Replayed re-dispatch prompts (a duplicate-uuid user record at a later line
-      in the same file, e.g. a subagent re-dispatch) — they replay a stale
-      timestamp and must not anchor, supersede, or terminate a latency pair.
-
-    Kept user messages (do anchor a latency measurement):
-    - Plain text prompts.
-    - `<task-notification>` and other harness events that I actually respond to.
-
-    `[Request interrupted by user]` is treated as an assistant-side terminator
-    only — it stops the clock on the preceding message but does NOT anchor a
-    new latency measurement. Semantically it's the user aborting the reply,
-    not sending a new prompt.
-
-    Skipped:
-    - User messages with no following terminator (session ended).
-    - Intervening tool_result events or other non-assistant filler — the
-      walk continues past them.
-
-    Folder mode: latency is a within-session metric, so it is computed PER FILE
-    on each file's complete records rather than over the merged, ts-sorted,
-    cross-file-deduped stream — see _reply_latency_pairs_for_paths. This prevents
-    an end-of-session anchor from pairing with the next session's first event.
+    One wait per reply, as claudit times it (rules: _session_reply_latency.pairs).
+    A wait an interrupt ended is listed after the report and enters no count,
+    histogram or statistic. Folder mode: latency is a within-session metric, so it
+    is computed PER FILE on each file's complete records rather than over the
+    merged, ts-sorted, cross-file-deduped stream — see _reply_latency_pairs_for_paths.
+    This prevents an end-of-session anchor from pairing with the next session's
+    first event.
     """
     lines = ["REPLY LATENCY", "=" * 40]
     lines.append("(gap from each user message to the assistant's first response event)")
     lines.append("")
 
-    # Collect (latency_seconds, user_event) pairs. Folder mode → per-file;
-    # single file / pre-built list → walk `events` directly.
-    pairs = _collect_reply_latency_pairs(events, src_paths, after, before)
+    pairs, interrupted = _reply.split(
+        _collect_reply_latency_pairs(events, src_paths, after, before, meta_events), short_time)
 
     if not pairs:
         lines.append("(no user messages with following assistant events)")
-        return "\n".join(lines)
+        return "\n".join(lines + interrupted)
 
     # Summary statistics.
     durations = sorted(d for d, _, _ in pairs)
@@ -2092,17 +1953,8 @@ def compute_reply_latency(
     lines.append(f"SLOWEST {top_n}:")
     lines.append(f"  {'time':<19}  {'L#':>5}  {'latency':>9}  preview")
     slowest = sorted(pairs, key=lambda x: -x[0])[:top_n]
-    for dur, ev, _model in slowest:
-        preview = (ev.get("detail", "") or "").replace("\n", " ").strip()
-        if len(preview) > 60:
-            preview = preview[:57] + "..."
-        lines.append(
-            f"  {short_time(ev['ts']):<19}  "
-            f"L{ev['line']:<4}  "
-            f"{dur:>8.2f}s  {preview}"
-        )
-
-    return "\n".join(lines)
+    lines.extend(_reply.row(dur, ev, short_time) for dur, ev, _model in slowest)
+    return "\n".join(lines + interrupted)
 
 
 def _prompt_preview(text: str, limit: int = 100) -> str:
@@ -2155,6 +2007,7 @@ def compute_reply_latency_words(
     src_paths: "list[str] | None" = None,
     after: "str | None" = None,
     before: "str | None" = None,
+    meta_events: "list[dict] | None" = None,
 ) -> str:
     """Words in human prompts ranked by their effect on reply latency, SPLIT BY MODEL.
 
@@ -2180,13 +2033,12 @@ def compute_reply_latency_words(
 
     Folder mode computes pairs PER FILE (see _reply_latency_pairs_for_paths) so
     anchors never bridge across session boundaries."""
-    triples = [t for t in _collect_reply_latency_pairs(events, src_paths, after, before)
-               if _is_human_prompt(t[1])]
+    triples, interrupted = _human_prompt_waits(events, src_paths, after, before, meta_events)
     lines = ["REPLY LATENCY BY WORD (split by model)", "=" * 40]
     if len(triples) < 2 * min_count:
         lines.append(f"(not enough samples: {len(triples)} human-prompt replies, "
                      f"need >= {2 * min_count} for min_count={min_count})")
-        return "\n".join(lines)
+        return "\n".join(lines + interrupted)
 
     by_model: dict[str, list[tuple[float, dict]]] = defaultdict(list)
     for dur, ev, model in triples:
@@ -2230,7 +2082,13 @@ def compute_reply_latency_words(
         lines.append("")
         lines.append(f"(skipped {len(skipped)} model(s) with < {2 * min_count} human-prompt replies: "
                      + ", ".join(f"{m} [{n}]" for m, n in skipped) + ")")
-    return "\n".join(lines)
+    return "\n".join(lines + interrupted)
+
+
+def _human_prompt_waits(events, src_paths, after, before, meta_events):
+    """The word modes' timed human-prompt waits, and the lines listing the interrupted ones."""
+    return _reply.split([t for t in _collect_reply_latency_pairs(events, src_paths, after, before, meta_events)
+                         if _is_human_prompt(t[1])], short_time)
 
 
 def compute_reply_latency_word(
@@ -2239,6 +2097,7 @@ def compute_reply_latency_word(
     src_paths: "list[str] | None" = None,
     after: "str | None" = None,
     before: "str | None" = None,
+    meta_events: "list[dict] | None" = None,
 ) -> str:
     """With-vs-without reply latency for ONE specific word, split by model.
 
@@ -2259,11 +2118,10 @@ def compute_reply_latency_word(
         lines.append("(no word given)")
         return "\n".join(lines)
 
-    triples = [t for t in _collect_reply_latency_pairs(events, src_paths, after, before)
-               if _is_human_prompt(t[1])]
+    triples, interrupted = _human_prompt_waits(events, src_paths, after, before, meta_events)
     if not triples:
         lines.append("(no human-prompt replies)")
-        return "\n".join(lines)
+        return "\n".join(lines + interrupted)
 
     by_model: dict[str, list[tuple[float, dict]]] = defaultdict(list)
     for dur, ev, model in triples:
@@ -2311,7 +2169,7 @@ def compute_reply_latency_word(
     else:
         lines.append("")
         lines.append(f'(total: "{target}" appeared in {grand_with} human prompt(s))')
-    return "\n".join(lines)
+    return "\n".join(lines + interrupted)
 
 
 _TASK_ID_RE = re.compile(r"Command running in background with ID:\s*(\w+)")
@@ -4669,11 +4527,11 @@ def _run_segment(
         (lambda a: a.rulecheck,        lambda a, e, m: compute_rulecheck(e)),
         (lambda a: a.latency,         lambda a, e, m: compute_latency(e)),
         (lambda a: a.reply_latency,   lambda a, e, m: compute_reply_latency(
-            e, src_paths=_src_paths, after=a.after, before=a.before)),
+            e, src_paths=_src_paths, after=a.after, before=a.before, meta_events=m)),
         (lambda a: a.reply_latency_words, lambda a, e, m: compute_reply_latency_words(
-            e, src_paths=_src_paths, after=a.after, before=a.before)),
+            e, src_paths=_src_paths, after=a.after, before=a.before, meta_events=m)),
         (lambda a: a.reply_latency_word, lambda a, e, m: compute_reply_latency_word(
-            e, a.reply_latency_word, src_paths=_src_paths, after=a.after, before=a.before)),
+            e, a.reply_latency_word, src_paths=_src_paths, after=a.after, before=a.before, meta_events=m)),
         (lambda a: a.bg_tasks,        lambda a, e, m: compute_bg_tasks(e, m)),
         (lambda a: a.turns,           lambda a, e, m: compute_turns(e, m)),
         (lambda a: a.agent_tasks,     lambda a, e, m: compute_agent_tasks(e, m)),
