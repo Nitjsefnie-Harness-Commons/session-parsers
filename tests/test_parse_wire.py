@@ -445,6 +445,18 @@ def test_an_unsalvageable_line_becomes_a_parse_error_event(tmp):
     assert "line 2" in events[0]["detail"]
 
 
+def _decoded(loads, line):
+    try:
+        return loads(line)
+    except json.JSONDecodeError:
+        return "JSONDecodeError"
+
+
+def test_a_line_decodes_exactly_as_json_loads_decodes_it():
+    lines = ['{"a": [1, {"b": null}]}', ' {"a": 1}', '{"a": 1}\r', '{"a": 1}{"b": 2}', '\ufeff{"a": 1}', "7", '{"a": "x', "", "x"]
+    assert [_decoded(_PW._loads_line, ln) for ln in lines] == [_decoded(json.loads, ln) for ln in lines]
+
+
 def test_an_xz_archived_wire_file_reads_like_a_plain_one(tmp):
     """The R2 archive stores wire.jsonl.xz; the parser reads either form."""
     path = os.path.join(tmp, "wire.jsonl.xz")

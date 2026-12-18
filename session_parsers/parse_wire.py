@@ -224,6 +224,24 @@ def _iter_json_objects(line: str):
         pos = end
 
 
+# getattr: typeshed's JSONDecoder stub leaves out the scanner attribute every instance sets.
+_scan_once = getattr(json.JSONDecoder(), "scan_once")
+
+
+def _loads_line(line: str):
+    """`json.loads(line)`, calling its scanner directly when the value spans the whole line.
+
+    Per line this skips loads' and decode's Python frames and their two whitespace matches, a
+    sixth of a --stats run's instructions. Anything else (whitespace, a BOM, extra data) goes to
+    `json.loads` itself, and malformed JSON raises the same JSONDecodeError either way.
+    """
+    try:
+        obj, end = _scan_once(line, 0)
+    except StopIteration:
+        return json.loads(line)
+    return obj if end == len(line) else json.loads(line)
+
+
 def _detect_format(lines: list[str]) -> str:
     """Return 'kimi-code' or 'legacy' by scanning the first few records."""
     kimi_code_envelope_types = {
@@ -415,7 +433,7 @@ def _extract_kimi_code_events(
             continue
 
         try:
-            objs = [json.loads(line)]
+            objs = [_loads_line(line)]
         except json.JSONDecodeError:
             objs = list(_iter_json_objects(line))
             if not objs:
@@ -607,7 +625,7 @@ def extract_events(wire_path: str) -> tuple[list[dict], list[dict]]:
             continue
 
         try:
-            objs = [json.loads(line)]
+            objs = [_loads_line(line)]
         except json.JSONDecodeError:
             objs = list(_iter_json_objects(line))
             if not objs:
