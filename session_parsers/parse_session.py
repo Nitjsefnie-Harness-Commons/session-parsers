@@ -220,7 +220,6 @@ Verified bit-identical (output matches no-filter run on a frozen file):
   --------------------    ----------------------    ----------------------
   --cache                 '"usage":'                see "minor diff" below
   --cache-anomalies       '"usage":'                see "minor diff" below
-  --writes                '"name":"Write"'          clean
   --tools --tool TOOL     TOOL                      e.g. Bash, Edit, Read
   --thinking              '"type":"think'           clean (R2 ~5x speedup)
 
@@ -237,6 +236,9 @@ Almost-clean (filter loses some annotations but core data matches):
                                                     session)
   --edits                 '"name":"Edit"'           +N/-N line stats from
                                                     paired tool_result
+  --writes                '"name":"Write"'          the NOT WRITTEN split of
+                                                    errored calls (their
+                                                    paired tool_result)
 
 Not recommended (mode consumes events broadly; filter breaks output):
 
@@ -1175,7 +1177,7 @@ def compute_stats(events: list[dict], meta_events: list[dict] | None = None) -> 
 
 
 def compute_files(events: list[dict]) -> str:
-    """Summarize all files touched in the session."""
+    """Summarize all files touched in the session; shell commands are not parsed for paths (too unreliable)."""
     files: dict[str, dict[str, list[int]]] = defaultdict(lambda: defaultdict(list))  # path -> op -> [lines]
 
     for e in events:
@@ -1191,25 +1193,17 @@ def compute_files(events: list[dict]) -> str:
             op = name.lower() + ("-failed" if call_errored(e) else "")
             files[inp.get("file_path", "?")][op].append(line)
         elif name == "Grep":
-            path = inp.get("path", "(cwd)")
-            files[path]["grep"].append(line)
+            files[inp.get("path", "(cwd)")]["grep"].append(line)
         elif name == "Glob":
             path = inp.get("path", "(cwd)")
             pattern = inp.get("pattern", "")
             files[f"{path} [{pattern}]"]["glob"].append(line)
-        elif name in _SHELL_TOOLS:
-            # Don't parse shell commands for file paths — too unreliable
-            pass
 
     out = ["FILES TOUCHED", "=" * 40]
     for path in sorted(files.keys()):
-        ops_summary = []
-        all_lines = []
-        for op in sorted(files[path].keys()):
-            op_lines = files[path][op]
-            all_lines.extend(op_lines)
-            ops_summary.append(f"{op}({len(op_lines)})")
-        ops_str = ", ".join(ops_summary)
+        ops = sorted(files[path].items())
+        ops_str = ", ".join(f"{op}({len(op_lines)})" for op, op_lines in ops)
+        all_lines = [ln for _, op_lines in ops for ln in op_lines]
         line_refs = ",".join(f"L{ln}" for ln in sorted(all_lines)[:5])
         if len(all_lines) > 5:
             line_refs += f"…+{len(all_lines)-5}"
@@ -1642,11 +1636,15 @@ def compute_writes(events: list[dict], verbose: bool = False) -> str:
         group = [e for e in calls if call_errored(e) == failed]
         if failed and not group:
             continue
-        lines += [""] * failed + [title, "=" * 40]
+        if failed:
+            lines.append("")
+        lines += [title, "=" * 40]
         for e in group:
-            path, content = e["tool_input"].get("file_path", "?"), e["tool_input"].get("content", "")
+            path = e["tool_input"].get("file_path", "?")
+            content = e["tool_input"].get("content", "")
+            preview = content[:200] + ("..." if len(content) > 200 else "")
             lines += [f"L{e['line']:<4} [{short_time(e['ts'])}] {path} ({len(content)} chars)",
-                      content if verbose else f"  {content[:200]}{'...' * (len(content) > 200)}", ""]
+                      content if verbose else f"  {preview}", ""]
         lines.append(f"Total: {len(group)} {noun}")
     return "\n".join(lines)
 
