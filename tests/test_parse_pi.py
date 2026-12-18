@@ -5,7 +5,6 @@ naive reading would fail, on synthetic entries in the real schema.
 """
 import contextlib
 import io
-import json
 import os
 
 import _util
@@ -63,12 +62,7 @@ def _result(ts, call_id, text, is_error=False, error=None, tool="bash"):
 
 
 def _write(tmpdir, name, records):
-    path = os.path.join(tmpdir, name)
-    with open(path, "w", encoding="utf-8") as fh:
-        for rec in records:
-            fh.write(rec if isinstance(rec, str) else json.dumps(rec))
-            fh.write("\n")
-    return path
+    return _util.write_jsonl(os.path.join(tmpdir, name), records)
 
 
 def _corpus():

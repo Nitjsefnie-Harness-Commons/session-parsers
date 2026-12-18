@@ -82,13 +82,7 @@ def _write_jsonl(tmp, name, records):
 
     Compact, as find_linegrep's probes match the exact bytes `"type":"user"`.
     """
-    path = os.path.join(tmp, name)
-    with open(path, "w", encoding="utf-8", newline="\n") as fh:
-        for rec in records:
-            fh.write(rec if isinstance(rec, str)
-                     else json.dumps(rec, separators=(",", ":")))
-            fh.write("\n")
-    return path
+    return _util.write_jsonl(os.path.join(tmp, name), records, compact=True)
 
 
 def _user_rec(uuid, parent, text, second=1, **extra):
@@ -141,28 +135,7 @@ def _run_main(tmp, argv):
 
     Returns (exit_code, stdout, stderr); exit_code is None without sys.exit.
     """
-    home_keys = ("HOME", "USERPROFILE")
-    saved_argv = sys.argv
-    saved_home = {k: os.environ.get(k) for k in home_keys}
-    out, err = io.StringIO(), io.StringIO()
-    code = None
-    try:
-        sys.argv = ["parse_session.py"] + list(argv)
-        for key in home_keys:
-            os.environ[key] = tmp
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            try:
-                _PS.main()
-            except SystemExit as exc:
-                code = exc.code
-    finally:
-        sys.argv = saved_argv
-        for key, value in saved_home.items():
-            if value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = value
-    return code, out.getvalue(), err.getvalue()
+    return _util.run_main(_PS, tmp, argv)
 
 
 # --- filter_by_path ---------------------------------------------------------

@@ -103,11 +103,7 @@ def _taskdelivery_attachment_record(td):
 
 
 def _write_jsonl(tmp, records):
-    path = os.path.join(tmp, "session.jsonl")
-    with open(path, "w", encoding="utf-8") as f:
-        for r in records:
-            f.write(json.dumps(r) + "\n")
-    return path
+    return _util.write_jsonl(os.path.join(tmp, "session.jsonl"), records)
 
 
 def _report(tmp, records):

@@ -62,11 +62,7 @@ def _tok(sec, total, last=(1000, 0, 100)):
 
 
 def _write(tmpdir, name, records):
-    path = os.path.join(tmpdir, name)
-    with open(path, "w", encoding="utf-8") as fh:
-        for rec in records:
-            fh.write(json.dumps(rec) + "\n")
-    return path
+    return _util.write_jsonl(os.path.join(tmpdir, name), records)
 
 
 def _events(path):

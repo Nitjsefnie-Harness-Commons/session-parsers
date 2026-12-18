@@ -596,28 +596,18 @@ def test_hooks_verbose_expands_the_bodies(tmp):
 
 # --- compute_compact --------------------------------------------------------
 
-def test_compact_reports_the_trigger_and_pretokens(tmp):
-    report = _PS.compute_compact([
-        _system("compact_boundary", line=12, content="summary line",
-                compactMetadata={"trigger": "auto", "preTokens": 1234567}),
-    ])
+@pytest.mark.parametrize("events, wanted", [
+    ([_system("compact_boundary", line=12, content="summary line",
+              compactMetadata={"trigger": "auto", "preTokens": 1234567})],
+     ["trigger=auto", "preTokens=1,234,567", "content: summary line"]),
+    ([_system("compact_boundary", line=1)], ["trigger=?", "preTokens=0"]),  # a missing metadata block
+    ([_system("api_error", line=1)], ["(no compact_boundary events)"]),  # a session that never compacted
+])
+def test_compact_reports_the_boundary_or_that_there_was_none(tmp, events, wanted):
+    report = _PS.compute_compact(events)
 
-    assert _has(report, "trigger=auto"), report
-    assert _has(report, "preTokens=1,234,567"), report
-    assert _has(report, "content: summary line"), report
-
-
-def test_compact_defaults_a_missing_metadata_block(tmp):
-    report = _PS.compute_compact([_system("compact_boundary", line=1)])
-
-    assert _has(report, "trigger=?"), report
-    assert _has(report, "preTokens=0"), report
-
-
-def test_compact_reports_a_session_that_never_compacted(tmp):
-    report = _PS.compute_compact([_system("api_error", line=1)])
-
-    assert _has(report, "(no compact_boundary events)"), report
+    for want in wanted:
+        assert _has(report, want), report
 
 
 # --- compute_api_errors -----------------------------------------------------
@@ -690,37 +680,19 @@ def test_slash_reports_no_command_for_a_session_with_none_to_name(tmp):
 
 # --- compute_last_assistant_message -----------------------------------------
 
-def test_last_assistant_message_joins_the_whole_final_turn(tmp):
-    """A closing reply split by a tool call must come back whole."""
-    out = _PS.compute_last_assistant_message([
-        _assistant("from an earlier turn", line=1),
-        _user("go on", line=2),
-        _assistant("first part", line=3),
-        _tool_call("Read", line=4),
-        _assistant("second part", line=5),
-    ])
+@pytest.mark.parametrize("events, expected", [
+    # A closing reply split by a tool call must come back whole.
+    ([_assistant("from an earlier turn", line=1), _user("go on", line=2), _assistant("first part", line=3),
+      _tool_call("Read", line=4), _assistant("second part", line=5)], "first part\nsecond part"),
+    # A Stop hook matches on this text: raw, with no banner to strip off.
+    ([_assistant("  done  ", line=1)], "done"),
+    ([_user("go", line=1), _tool_call("Bash", line=2)], ""),  # a tool-only turn
+    ([], ""),
+])
+def test_last_assistant_message_is_the_raw_final_turn_text(tmp, events, expected):
+    out = _PS.compute_last_assistant_message(events)
 
-    assert out == "first part\nsecond part", repr(out)
-
-
-def test_last_assistant_message_is_raw_with_no_banner(tmp):
-    """A Stop hook matches on this text; a banner is something to strip off."""
-    out = _PS.compute_last_assistant_message([_assistant("  done  ", line=1)])
-
-    assert out == "done", repr(out)
-
-
-def test_last_assistant_message_is_empty_for_a_tool_only_turn(tmp):
-    out = _PS.compute_last_assistant_message([
-        _user("go", line=1),
-        _tool_call("Bash", line=2),
-    ])
-
-    assert out == "", repr(out)
-
-
-def test_last_assistant_message_is_empty_for_no_events(tmp):
-    assert _PS.compute_last_assistant_message([]) == ""
+    assert out == expected, repr(out)
 
 
 # --- compute_tool_orphans ---------------------------------------------------
@@ -739,36 +711,19 @@ def test_tool_orphans_flags_a_call_whose_result_never_arrived(tmp):
     assert not _has(report, "a.py"), report
 
 
-def test_tool_orphans_pluralizes_the_count(tmp):
-    report = _PS.compute_tool_orphans([
-        _tool_call("Bash", line=n, tool_input={"command": "x"},
-                   paired_result=None) for n in (1, 2)])
+@pytest.mark.parametrize("events, wanted", [
+    ([_tool_call("Bash", line=n, tool_input={"command": "x"}, paired_result=None) for n in (1, 2)],
+     ["2 orphaned calls"]),  # the count pluralizes
+    ([_agent(line=1, agent_name="worker", paired_result=None)], ["agent=worker"]),  # an unresolved spawn is named
+    # A user message has no result to be missing; it is not an orphan.
+    ([_user("hi", line=1), _assistant("hello", line=2)], ["0 orphaned calls"]),
+    ([_tool_call("Read", line=1)], ["(no orphaned tool calls", "0 orphaned calls"]),  # fully paired
+])
+def test_tool_orphans_counts_and_names_the_unanswered_calls(tmp, events, wanted):
+    report = _PS.compute_tool_orphans(events)
 
-    assert _has(report, "2 orphaned calls"), report
-
-
-def test_tool_orphans_names_an_unresolved_agent_spawn(tmp):
-    report = _PS.compute_tool_orphans(
-        [_agent(line=1, agent_name="worker", paired_result=None)])
-
-    assert _has(report, "agent=worker"), report
-
-
-def test_tool_orphans_ignores_events_that_are_not_calls(tmp):
-    """A user message has no result to be missing; it is not an orphan."""
-    report = _PS.compute_tool_orphans([
-        _user("hi", line=1),
-        _assistant("hello", line=2),
-    ])
-
-    assert _has(report, "0 orphaned calls"), report
-
-
-def test_tool_orphans_reports_a_fully_paired_session(tmp):
-    report = _PS.compute_tool_orphans([_tool_call("Read", line=1)])
-
-    assert _has(report, "(no orphaned tool calls"), report
-    assert _has(report, "0 orphaned calls"), report
+    for want in wanted:
+        assert _has(report, want), report
 
 
 # --- compute_timeline -------------------------------------------------------
@@ -841,52 +796,22 @@ def test_script_churn_flags_a_family_at_the_threshold(tmp):
     assert _has(report, "/tmp/probe_c.sh"), report
 
 
-def test_script_churn_leaves_a_family_one_short_unflagged(tmp):
-    """Exactly threshold-1 is the boundary: near, listed, but NOT flagged."""
-    report = _PS.compute_script_churn([
-        _write("/tmp/probe_a.sh", line=1),
-        _write("/tmp/probe_b.sh", line=2),
-    ])
+@pytest.mark.parametrize("paths, near", [
+    # Exactly threshold-1 is the boundary: near, listed, but NOT flagged.
+    (["/tmp/probe_a.sh", "/tmp/probe_b.sh"], ["NEAR THRESHOLD (2 distinct", "probe_*.sh  (2 distinct)"]),
+    # probe_*.sh and probe_*.py are different scripts sharing a prefix.
+    (["/tmp/probe_a.sh", "/tmp/probe_b.sh", "/tmp/probe_a.py", "/tmp/probe_b.py"],
+     ["probe_*.sh  (2 distinct)", "probe_*.py  (2 distinct)"]),
+    (["/tmp/probe_a.sh"] * 4, []),  # overwriting a scratch file is iteration, not sibling sprawl
+    (["/home/u/probe_a.sh", "/home/u/probe_b.sh", "/home/u/probe_c.sh",  # outside the /tmp pattern
+      "/tmp/nested/probe_a.sh", "/tmp/probe_a.txt"], []),
+])
+def test_script_churn_leaves_a_family_below_the_threshold_unflagged(tmp, paths, near):
+    report = _PS.compute_script_churn([_write(path, line=n) for n, path in enumerate(paths, 1)])
 
     assert _has(report, "(no churn families detected)"), report
-    assert _has(report, "NEAR THRESHOLD (2 distinct"), report
-    assert _has(report, "probe_*.sh  (2 distinct)"), report
-
-
-def test_script_churn_does_not_count_rewriting_one_path(tmp):
-    """Overwriting a scratch file is iteration, not sibling sprawl."""
-    report = _PS.compute_script_churn(
-        [_write("/tmp/probe_a.sh", line=n) for n in (1, 2, 3, 4)])
-
-    assert _has(report, "(no churn families detected)"), report
-    assert not _has(report, "NEAR THRESHOLD"), report
-
-
-def test_script_churn_separates_families_by_extension(tmp):
-    """probe_*.sh and probe_*.py are different scripts sharing a prefix."""
-    report = _PS.compute_script_churn([
-        _write("/tmp/probe_a.sh", line=1),
-        _write("/tmp/probe_b.sh", line=2),
-        _write("/tmp/probe_a.py", line=3),
-        _write("/tmp/probe_b.py", line=4),
-    ])
-
-    assert _has(report, "(no churn families detected)"), report
-    assert _has(report, "probe_*.sh  (2 distinct)"), report
-    assert _has(report, "probe_*.py  (2 distinct)"), report
-
-
-def test_script_churn_ignores_paths_outside_the_tmp_pattern(tmp):
-    report = _PS.compute_script_churn([
-        _write("/home/u/probe_a.sh", line=1),
-        _write("/home/u/probe_b.sh", line=2),
-        _write("/home/u/probe_c.sh", line=3),
-        _write("/tmp/nested/probe_a.sh", line=4),
-        _write("/tmp/probe_a.txt", line=5),
-    ])
-
-    assert _has(report, "(no churn families detected)"), report
-    assert not _has(report, "NEAR THRESHOLD"), report
+    assert all(_has(report, want) for want in near), report
+    assert near or not _has(report, "NEAR THRESHOLD"), report
 
 
 def test_script_churn_honours_a_lowered_threshold(tmp):
@@ -948,80 +873,36 @@ def test_redirect_read_flags_a_shell_inspector_downstream(tmp):
     assert _has(report, "Bash:cat (5B returned)"), report
 
 
-def test_redirect_read_ignores_a_background_redirect(tmp):
-    """A bg task's output file is a different flow, not this antipattern."""
-    report = _PS.compute_redirect_read([
-        _redirect("make > out.txt 2>&1", line=1, run_in_background=True),
-        _reader("out.txt", line=2, detail="x"),
-    ])
+@pytest.mark.parametrize("events", [
+    # A bg task's output file is a different flow, not this antipattern.
+    [_redirect("make > out.txt 2>&1", run_in_background=True), _reader("out.txt", detail="x")],
+    # Read with offset/limit is someone paging a file, not dodging inline.
+    [_redirect("make > out.txt 2>&1"), _reader("out.txt", detail="x", offset=10)],
+    [_redirect("make > out.txt 2>&1"), _reader("out.txt", detail="x", limit=10)],
+    # The guard is `>= size_threshold`, so 2000B is already "big enough".
+    [_redirect("make > out.txt 2>&1"), _reader("out.txt", detail="x" * 2000)],
+    [_redirect("make > out.txt 2>&1"), _reader("other.txt", detail="x")],  # a different file
+    # Naming the file is not reading it: a Write or an `rm` is neither.
+    [_redirect("make > out.txt 2>&1"),
+     _tool_call("Write", line=2, tool_input={"file_path": "out.txt", "content": "x"},
+                paired_result={"detail": "ok"})],
+    [_redirect("make > out.txt 2>&1"),
+     _tool_call("Bash", line=2, tool_input={"command": "rm out.txt"}, paired_result={"detail": "ok"})],
+    [_redirect("make"), _reader("out.txt", detail="x")],  # no redirect at all
+])
+def test_redirect_read_ignores_what_is_not_a_small_reread(tmp, events):
+    report = _PS.compute_redirect_read(events)
 
     assert _has(report, "(none)"), report
 
 
-def test_redirect_read_ignores_a_deliberate_slice(tmp):
-    """Read with offset/limit is someone paging a file, not dodging inline."""
-    windowed = _PS.compute_redirect_read([
-        _redirect("make > out.txt 2>&1", line=1),
-        _reader("out.txt", line=2, detail="x", offset=10),
-    ])
-    limited = _PS.compute_redirect_read([
-        _redirect("make > out.txt 2>&1", line=1),
-        _reader("out.txt", line=2, detail="x", limit=10),
-    ])
-
-    assert _has(windowed, "(none)"), windowed
-    assert _has(limited, "(none)"), limited
-
-
-def test_redirect_read_spares_a_result_exactly_at_the_threshold(tmp):
-    """The guard is `>= size_threshold`, so 2000B is already "big enough"."""
-    big = _PS.compute_redirect_read([
-        _redirect("make > out.txt 2>&1", line=1),
-        _reader("out.txt", line=2, detail="x" * 2000),
-    ])
-    just_under = _PS.compute_redirect_read([
+def test_redirect_read_flags_a_result_just_under_the_threshold(tmp):
+    report = _PS.compute_redirect_read([
         _redirect("make > out.txt 2>&1", line=1),
         _reader("out.txt", line=2, detail="x" * 1999),
     ])
 
-    assert _has(big, "(none)"), big
-    assert _has(just_under, "Total: 1 pair(s)"), just_under
-
-
-def test_redirect_read_ignores_a_read_of_a_different_file(tmp):
-    report = _PS.compute_redirect_read([
-        _redirect("make > out.txt 2>&1", line=1),
-        _reader("other.txt", line=2, detail="x"),
-    ])
-
-    assert _has(report, "(none)"), report
-
-
-def test_redirect_read_ignores_a_downstream_that_does_not_read(tmp):
-    """Naming the file is not reading it — a Write or an `rm` is neither."""
-    written = _PS.compute_redirect_read([
-        _redirect("make > out.txt 2>&1", line=1),
-        _tool_call("Write", line=2,
-                   tool_input={"file_path": "out.txt", "content": "x"},
-                   paired_result={"detail": "ok"}),
-    ])
-    removed = _PS.compute_redirect_read([
-        _redirect("make > out.txt 2>&1", line=1),
-        _tool_call("Bash", line=2, tool_input={"command": "rm out.txt"},
-                   paired_result={"detail": "ok"}),
-    ])
-
-    assert _has(written, "(none)"), written
-    assert _has(removed, "(none)"), removed
-
-
-def test_redirect_read_ignores_a_plain_command(tmp):
-    report = _PS.compute_redirect_read([
-        _redirect("make", line=1),
-        _reader("out.txt", line=2, detail="x"),
-    ])
-
-    assert _has(report, "(none)"), report
+    assert _has(report, "Total: 1 pair(s)"), report
 
 
 # --- compute_fast_bg --------------------------------------------------------
@@ -1055,88 +936,37 @@ def test_fast_bg_flags_a_task_that_finished_immediately(tmp):
     assert _has(report, "Total: 1 fast bg task(s)"), report
 
 
-def test_fast_bg_spares_a_task_exactly_at_the_threshold(tmp):
-    """`gap < threshold_s`, so a 5.0s task is not "fast" at threshold 5.0."""
-    at = _PS.compute_fast_bg([_bg_launch("bg1", second=0)],
-                             [_bg_notify("bg1", second=5)])
-    under = _PS.compute_fast_bg([_bg_launch("bg1", second=0)],
-                                [_bg_notify("bg1", second=4)])
-
-    assert _has(at, "(none)"), at
-    assert _has(under, "task=bg1"), under
-
-
-def test_fast_bg_ignores_a_task_that_did_not_complete(tmp):
-    """A fast FAILURE is not a backgrounding mistake — it never ran."""
-    failed = _PS.compute_fast_bg([_bg_launch("bg1", second=0)],
-                                 [_bg_notify("bg1", second=1, status="failed")])
-    killed = _PS.compute_fast_bg([_bg_launch("bg1", second=0)],
-                                 [_bg_notify("bg1", second=1, status="killed")])
-
-    assert _has(failed, "(none)"), failed
-    assert _has(killed, "(none)"), killed
-
-
-def test_fast_bg_ignores_a_task_that_never_notified(tmp):
-    report = _PS.compute_fast_bg([_bg_launch("bg1")], [])
-
-    assert _has(report, "(none)"), report
-
-
-def test_fast_bg_ignores_a_foreground_call(tmp):
-    report = _PS.compute_fast_bg(
-        [_tool_call("Bash", line=1, tool_input={"command": "make"},
-                    paired_result={
-                        "detail": "Command running in background with ID: bg1"})],
-        [_bg_notify("bg1", second=1)])
-
-    assert _has(report, "(none)"), report
+_BG_IGNORED = [
+    # `gap < threshold_s`, so a 5.0s task is not "fast" at threshold 5.0.
+    ([_bg_launch("bg1", second=0)], [_bg_notify("bg1", second=5)]),
+    # A fast FAILURE is not a backgrounding mistake: it never ran.
+    ([_bg_launch("bg1", second=0)], [_bg_notify("bg1", second=1, status="failed")]),
+    ([_bg_launch("bg1", second=0)], [_bg_notify("bg1", second=1, status="killed")]),
+    ([_bg_launch("bg1")], []),  # never notified
+    ([_tool_call("Bash", line=1, tool_input={"command": "make"},  # a foreground call
+                 paired_result={"detail": "Command running in background with ID: bg1"})],
+     [_bg_notify("bg1", second=1)]),
+    ([_bg_launch("bg1", second=0)], [_bg_notify("bg1", second=1, operation="dequeue")]),
+    # Every launch-side leg that cannot yield a task id must drop out.
+    ([_tool_call("Read", line=1, tool_input={"file_path": "a.py"}),
+      # bg, but the call never returned, so there is no task id to key on.
+      _tool_call("Bash", line=2, tool_input={"command": "make", "run_in_background": True},
+                 paired_result=None),
+      # bg and answered, but the result body carries no background ID.
+      _tool_call("Bash", line=3, tool_input={"command": "make", "run_in_background": True},
+                 paired_result={"detail": "done"})],
+     [_bg_notify("bg1", second=1)]),
+    ([_bg_launch("bg1", second=0)],
+     [_queue_op("an ordinary enqueue with no notification", line=8),
+      _queue_op("task-notification <status>completed</status>", line=9)]),
+    # A malformed ts must drop the row, not raise on the subtraction.
+    ([{**_bg_launch("bg1", line=1, second=0), "ts": "not-a-timestamp"}], [_bg_notify("bg1", second=1)]),
+]
 
 
-def test_fast_bg_ignores_a_non_enqueue_queue_operation(tmp):
-    report = _PS.compute_fast_bg(
-        [_bg_launch("bg1", second=0)],
-        [_bg_notify("bg1", second=1, operation="dequeue")])
-
-    assert _has(report, "(none)"), report
-
-
-def test_fast_bg_ignores_launch_side_noise(tmp):
-    """Every launch-side leg that cannot yield a task id must drop out."""
-    events = [
-        _tool_call("Read", line=1, tool_input={"file_path": "a.py"}),
-        # bg, but the call never returned, so there is no task id to key on.
-        _tool_call("Bash", line=2,
-                   tool_input={"command": "make", "run_in_background": True},
-                   paired_result=None),
-        # bg and answered, but the result body carries no background ID.
-        _tool_call("Bash", line=3,
-                   tool_input={"command": "make", "run_in_background": True},
-                   paired_result={"detail": "done"}),
-    ]
-
-    report = _PS.compute_fast_bg(events, [_bg_notify("bg1", second=1)])
-
-    assert _has(report, "(none)"), report
-
-
-def test_fast_bg_ignores_notification_side_noise(tmp):
-    meta = [
-        _queue_op("an ordinary enqueue with no notification", line=8),
-        _queue_op("task-notification <status>completed</status>", line=9),
-    ]
-
-    report = _PS.compute_fast_bg([_bg_launch("bg1", second=0)], meta)
-
-    assert _has(report, "(none)"), report
-
-
-def test_fast_bg_ignores_a_task_with_an_unparseable_timestamp(tmp):
-    """A malformed ts must drop the row, not raise on the subtraction."""
-    launch = _bg_launch("bg1", line=1, second=0)
-    launch["ts"] = "not-a-timestamp"
-
-    report = _PS.compute_fast_bg([launch], [_bg_notify("bg1", second=1)])
+@pytest.mark.parametrize("events, meta", _BG_IGNORED)
+def test_fast_bg_ignores_what_is_not_a_fast_completed_task(tmp, events, meta):
+    report = _PS.compute_fast_bg(events, meta)
 
     assert _has(report, "(none)"), report
 
@@ -1147,10 +977,12 @@ def test_fast_bg_honours_a_raised_threshold(tmp):
 
     default = _PS.compute_fast_bg(events, meta)
     raised = _PS.compute_fast_bg(events, meta, threshold_s=30.0)
+    under = _PS.compute_fast_bg(events, [_bg_notify("bg1", second=4)])
 
     assert _has(default, "(none)"), default
     assert _has(raised, "task=bg1"), raised
     assert _has(raised, "(+20.0s)"), raised
+    assert _has(under, "task=bg1"), under
 
 
 # --- compute_cache_anomalies ------------------------------------------------
@@ -1186,24 +1018,16 @@ def test_cache_anomalies_flags_every_turn_of_an_exact_25_percent_tie(tmp):
     assert len(_section(report, "CACHE_CREATE OUTLIERS")) == 4, report
 
 
-def test_cache_anomalies_flags_a_read_at_the_1m_boundary(tmp):
-    at = _PS.compute_cache_anomalies(
-        [_usage(line=1, request_id="r1", read=1_000_000)])
-    under = _PS.compute_cache_anomalies(
-        [_usage(line=1, request_id="r1", read=999_999)])
+@pytest.mark.parametrize("field, header, edge, want", [
+    ("read", "CACHE_READ OUTLIERS", 1_000_000, "req=r1"),
+    ("output", "OUTPUT TOKEN OUTLIERS", 5000, "output= 5,000"),
+])
+def test_cache_anomalies_flags_a_count_at_its_boundary_and_not_one_under(tmp, field, header, edge, want):
+    at = _PS.compute_cache_anomalies([_usage(line=1, request_id="r1", **{field: edge})])
+    under = _PS.compute_cache_anomalies([_usage(line=1, request_id="r1", **{field: edge - 1})])
 
-    assert "req=r1" in "".join(_section(at, "CACHE_READ OUTLIERS")), at
-    assert _section(under, "CACHE_READ OUTLIERS") == ["  (none)"], under
-
-
-def test_cache_anomalies_flags_output_at_the_boundary(tmp):
-    at = _PS.compute_cache_anomalies(
-        [_usage(line=1, request_id="r1", output=5000)])
-    under = _PS.compute_cache_anomalies(
-        [_usage(line=1, request_id="r1", output=4999)])
-
-    assert "output= 5,000" in "".join(_section(at, "OUTPUT TOKEN OUTLIERS")), at
-    assert _section(under, "OUTPUT TOKEN OUTLIERS") == ["  (none)"], under
+    assert want in "".join(_section(at, header)), at
+    assert _section(under, header) == ["  (none)"], under
 
 
 def test_cache_anomalies_skips_synthetic_records(tmp):

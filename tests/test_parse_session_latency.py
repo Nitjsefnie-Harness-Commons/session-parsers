@@ -7,7 +7,6 @@ an interrupt ends one, its wait listed not counted; a replayed prompt is invisib
 """
 # pylint: disable=protected-access
 import datetime as dt
-import json
 import os
 import re
 import sys
@@ -794,11 +793,7 @@ def test_reply_latency_word_caps_examples_at_three(tmp):
 
 # --- src_paths / after / before ---------------------------------------------
 
-def _jsonl(path, records):
-    with open(path, "w", encoding="utf-8") as handle:
-        for rec in records:
-            handle.write(json.dumps(rec) + "\n")
-    return path
+_jsonl = _util.write_jsonl
 
 
 def _user_rec(text, at, uuid):

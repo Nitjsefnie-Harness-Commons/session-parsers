@@ -12,6 +12,8 @@ import lzma
 import os
 import re
 
+import pytest
+
 import _util
 
 _PS = _util.load(_util.script("parse_session.py"))
@@ -23,12 +25,7 @@ TS = "2026-07-30T12:00:{:02d}Z"
 
 def _write(tmp, name, records):
     """Write `records` (dicts, or raw strings taken verbatim) as one JSONL."""
-    path = os.path.join(tmp, name)
-    with open(path, "w", encoding="utf-8", newline="\n") as fh:
-        for rec in records:
-            fh.write(rec if isinstance(rec, str) else json.dumps(rec))
-            fh.write("\n")
-    return path
+    return _util.write_jsonl(os.path.join(tmp, name), records)
 
 
 def _user_rec(text, uuid="u1", second=1):
@@ -106,19 +103,16 @@ def test_parse_timestamp_returns_none_rather_than_raising(tmp):
     assert _PS.parse_timestamp("2026-13-45T99:99:99Z") is None
 
 
-def test_short_time_renders_a_19_char_column(tmp):
-    out = _PS.short_time("2026-07-30T12:34:56Z")
+@pytest.mark.parametrize("stamp, expected", [
+    ("2026-07-30T12:34:56Z", "2026-07-30 12:34:56"),
+    ("garbage", "????-??-?? ??:??:??"),  # an unparseable stamp pads to the same width
+])
+def test_short_time_renders_a_19_char_column(tmp, stamp, expected):
+    out = _PS.short_time(stamp)
 
-    assert out == "2026-07-30 12:34:56", out
+    assert out == expected, out
     # The docstring promises width 19 and tabular callers reserve exactly that.
     assert len(out) == 19, out
-
-
-def test_short_time_pads_an_unparseable_stamp_to_the_same_width(tmp):
-    out = _PS.short_time("garbage")
-
-    assert out == "????-??-?? ??:??:??", out
-    assert len(out) == len(_PS.short_time("2026-07-30T12:34:56Z")), out
 
 
 # --- the _meta_* handlers and their dispatch --------------------------------
@@ -535,92 +529,38 @@ def test_flatten_usage_treats_a_missing_counter_as_zero(tmp):
 
 # --- _close_torn_prefix / _iter_json_objects --------------------------------
 
-def test_close_torn_prefix_closes_nested_containers(tmp):
-    obj = _PS._close_torn_prefix('{"a": {"b": [1, 2')
-
-    assert obj == {"a": {"b": [1, 2]}, "_torn_truncated": True}
+_TORN = "_torn_truncated"  # consumers key off this marker to know a record is partial
 
 
-def test_close_torn_prefix_closes_a_string_cut_mid_value(tmp):
-    obj = _PS._close_torn_prefix('{"type": "system", "content": "half a mess')
-
-    assert obj["content"] == "half a mess"
-    # Consumers key off this marker to know the record is partial.
-    assert obj["_torn_truncated"] is True
-
-
-def test_close_torn_prefix_ignores_brackets_inside_a_string(tmp):
-    obj = _PS._close_torn_prefix('{"cmd": "echo {[ ok')
-
-    # A brace inside a quoted value is data, not nesting.
-    assert obj == {"cmd": "echo {[ ok", "_torn_truncated": True}
-
-
-def test_close_torn_prefix_closes_only_what_is_still_open(tmp):
-    nested = _PS._close_torn_prefix('{"a": {"b": 1}, "c": "cut')
-    array = _PS._close_torn_prefix('{"a": [1, 2], "c": "cut')
-
+@pytest.mark.parametrize("text, expected", [
+    ('{"a": {"b": [1, 2', {"a": {"b": [1, 2]}, _TORN: True}),
+    ('{"type": "system", "content": "half a mess', {"type": "system", "content": "half a mess", _TORN: True}),
+    # A brace inside a quoted value is data, not nesting; an escaped quote does not end the string.
+    ('{"cmd": "echo {[ ok', {"cmd": "echo {[ ok", _TORN: True}),
+    ('{"a": "he said \\"hi\\" then', {"a": 'he said "hi" then', _TORN: True}),
     # Containers closed inside the prefix get no second closer.
-    assert nested == {"a": {"b": 1}, "c": "cut", "_torn_truncated": True}
-    assert array == {"a": [1, 2], "c": "cut", "_torn_truncated": True}
-
-
-def test_close_torn_prefix_does_not_end_a_string_on_an_escaped_quote(tmp):
-    obj = _PS._close_torn_prefix('{"a": "he said \\"hi\\" then')
-
-    # An escaped quote does not end the string.
-    assert obj == {"a": 'he said "hi" then', "_torn_truncated": True}
-
-
-def test_close_torn_prefix_gives_up_on_an_unsalvageable_cut(tmp):
+    ('{"a": {"b": 1}, "c": "cut', {"a": {"b": 1}, "c": "cut", _TORN: True}),
+    ('{"a": [1, 2], "c": "cut', {"a": [1, 2], "c": "cut", _TORN: True}),
+    # A torn array must round-trip without a dict marker.
+    ('[1, 2, 3', [1, 2, 3]),
     # Closing braces cannot repair a cut mid-key, mid-number or mid-escape.
-    assert _PS._close_torn_prefix('{"a": {"b') is None
-    assert _PS._close_torn_prefix('{"a": 12, "b":') is None
-    assert _PS._close_torn_prefix('{"a": "x\\') is None
-    assert _PS._close_torn_prefix('') is None
+    ('{"a": {"b', None), ('{"a": 12, "b":', None), ('{"a": "x\\', None), ('', None),
+])
+def test_close_torn_prefix_closes_what_is_open_or_gives_up(tmp, text, expected):
+    assert _PS._close_torn_prefix(text) == expected
 
 
-def test_close_torn_prefix_leaves_a_non_dict_unmarked(tmp):
-    obj = _PS._close_torn_prefix('[1, 2, 3')
-
-    assert obj == [1, 2, 3], "a torn array must round-trip without a dict marker"
-
-
-def test_iter_json_objects_yields_both_objects_on_a_concatenated_line(tmp):
-    objs = list(_PS._iter_json_objects('{"a": 1}{"b": 2}'))
-
-    assert objs == [{"a": 1}, {"b": 2}]
-
-
-def test_iter_json_objects_tolerates_whitespace_between_records(tmp):
-    objs = list(_PS._iter_json_objects('  {"a": 1}  \t {"b": 2}   '))
-
-    assert objs == [{"a": 1}, {"b": 2}]
-
-
-def test_iter_json_objects_salvages_a_torn_record_then_resyncs(tmp):
-    line = '{"type": "system", "content": "cut off{"type": "user", "uuid": "u2"}'
-
-    objs = list(_PS._iter_json_objects(line))
-
+@pytest.mark.parametrize("line, expected", [
+    ('{"a": 1}{"b": 2}', [{"a": 1}, {"b": 2}]),
+    ('  {"a": 1}  \t {"b": 2}   ', [{"a": 1}, {"b": 2}]),
     # The salvaged header and the complete appended record both come back.
-    assert len(objs) == 2, objs
-    assert objs[0] == {"type": "system", "content": "cut off",
-                       "_torn_truncated": True}
-    assert objs[1] == {"type": "user", "uuid": "u2"}
-
-
-def test_iter_json_objects_skips_an_unbalanced_leading_brace(tmp):
-    objs = list(_PS._iter_json_objects('}}{"b": 2}'))
-
-    assert objs == [{"b": 2}]
-
-
-def test_iter_json_objects_yields_nothing_when_nothing_decodes(tmp):
-    assert list(_PS._iter_json_objects('{"broken')) == []
-    assert list(_PS._iter_json_objects('not json at all')) == []
-    assert list(_PS._iter_json_objects('')) == []
-    assert list(_PS._iter_json_objects('   ')) == []
+    ('{"type": "system", "content": "cut off{"type": "user", "uuid": "u2"}',
+     [{"type": "system", "content": "cut off", _TORN: True}, {"type": "user", "uuid": "u2"}]),
+    ('}}{"b": 2}', [{"b": 2}]),
+    ('{"broken', []), ('not json at all', []), ('', []), ('   ', []),
+])
+def test_iter_json_objects_yields_every_decodable_record(tmp, line, expected):
+    assert list(_PS._iter_json_objects(line)) == expected
 
 
 # --- _process_record_objs ---------------------------------------------------

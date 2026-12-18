@@ -6,9 +6,13 @@ Stdlib and pytest only, and OS-agnostic: these suites run on Linux, macOS and
 Windows in CI, and a POSIX-only assumption here would be a platform failure
 reported as a test failure.
 """
+import contextlib
 import glob
 import importlib.util
+import io
+import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -34,6 +38,48 @@ def load(path, name=None):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def write_jsonl(path, records, compact=False):
+    """Write `records` (dicts, or raw strings verbatim) as one JSONL file; return `path`.
+
+    `compact` drops the separator spaces, for probes that match exact bytes.
+    """
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        for rec in records:
+            fh.write(rec if isinstance(rec, str)
+                     else json.dumps(rec, separators=(",", ":") if compact else None))
+            fh.write("\n")
+    return path
+
+
+def run_main(module, tmp, argv):
+    """Call `module.main()` as `parse_session.py argv` with HOME/USERPROFILE in `tmp`.
+
+    Returns (exit_code, stdout, stderr); exit_code is None without sys.exit.
+    """
+    home_keys = ("HOME", "USERPROFILE")
+    saved_argv = sys.argv
+    saved_home = {k: os.environ.get(k) for k in home_keys}
+    out, err = io.StringIO(), io.StringIO()
+    code = None
+    try:
+        sys.argv = ["parse_session.py"] + list(argv)
+        for key in home_keys:
+            os.environ[key] = tmp
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                module.main()
+            except SystemExit as exc:
+                code = exc.code
+    finally:
+        sys.argv = saved_argv
+        for key, value in saved_home.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+    return code, out.getvalue(), err.getvalue()
 
 
 def transcripts(limit=None, min_size=0):

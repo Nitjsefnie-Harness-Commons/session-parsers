@@ -4,11 +4,7 @@ Such a message is a ``queued_command`` attachment with ``origin.kind: human``
 and ``commandMode: prompt``; --user, --conversation and --timeline show it as
 a USER row. Other queued commands stay out, and counting modes are unchanged.
 """
-import contextlib
-import io
-import json
 import os
-import sys
 
 import _util
 
@@ -45,36 +41,14 @@ def _human(uuid, second, prompt):
 
 
 def _write(tmp, records, name="session.jsonl"):
-    path = os.path.join(tmp, name)
-    with open(path, "w", encoding="utf-8") as f:
-        for r in records:
-            f.write(json.dumps(r) + "\n")
-    return path
+    return _util.write_jsonl(os.path.join(tmp, name), records)
 
 
 def _run(tmp, argv):
     """Run main() on argv; return stdout. HOME is redirected into tmp."""
-    keys = ("HOME", "USERPROFILE")
-    saved_argv = sys.argv
-    saved_home = {k: os.environ.get(k) for k in keys}
-    out, err = io.StringIO(), io.StringIO()
-    try:
-        sys.argv = ["parse_session.py"] + list(argv)
-        for k in keys:
-            os.environ[k] = tmp
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            try:
-                _PS.main()
-            except SystemExit as exc:
-                assert exc.code in (None, 0), (exc.code, err.getvalue())
-    finally:
-        sys.argv = saved_argv
-        for k, v in saved_home.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
-    return out.getvalue()
+    code, out, err = _util.run_main(_PS, tmp, argv)
+    assert code in (None, 0), (code, err)
+    return out
 
 
 def _issue_fixture(tmp):
