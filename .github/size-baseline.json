@@ -1,18 +1,18 @@
 {
   "trees": {
-    "tests/": 8384
+    "tests/": 8378
   },
   "schema_version": 1,
   "baseline": {
     "session_parsers/parse_codex.py": 1538,
     "session_parsers/parse_pi.py": 698,
     "session_parsers/parse_session.py": 5255,
-    "session_parsers/parse_wire.py": 2412,
-    "tests/test_parse_pi.py": 601,
-    "tests/test_parse_session_cli.py": 1204,
-    "tests/test_parse_session_extract.py": 1254,
-    "tests/test_parse_session_latency.py": 1290,
-    "tests/test_parse_session_reports_extra.py": 1239,
-    "tests/test_parse_wire.py": 547
+    "session_parsers/parse_wire.py": 2266,
+    "tests/test_parse_pi.py": 595,
+    "tests/test_parse_session_cli.py": 1177,
+    "tests/test_parse_session_extract.py": 1195,
+    "tests/test_parse_session_latency.py": 1282,
+    "tests/test_parse_session_reports_extra.py": 1063,
+    "tests/test_parse_wire.py": 531
   }
 }
