@@ -1,0 +1,115 @@
+"""parse_codex request records: each file's counter differenced, each request counted once across files."""
+from collections import defaultdict
+from datetime import datetime, timezone
+
+USAGE_KEYS = ("input_tokens", "cached_input_tokens", "cache_write_input_tokens",
+              "output_tokens", "reasoning_output_tokens", "total_tokens")
+_NO_TIME = datetime.min.replace(tzinfo=timezone.utc)
+
+
+def source_key(ev: dict) -> str:
+    return ev.get("path") or ev["src"]
+
+
+def backfill_models(events: list[dict]) -> int:
+    """Give model-less events their file's first model by LINE; stamp each token's `thread` and fork `replayed`."""
+    declared, thread, first_meta, native = {}, {}, {}, set()
+    unattributed, tokens, search_ends = [], [], []
+    for ev in events:
+        kind = ev["kind"]
+        if ev.get("model") is None:
+            unattributed.append(ev)
+        if kind == "token":
+            tokens.append(ev)
+        elif kind == "model":
+            if ev.get("model_name"):
+                key = source_key(ev)
+                if key not in declared or ev["line"] < declared[key][0]:
+                    declared[key] = (ev["line"], ev["model_name"])
+        elif kind == "meta":
+            key = source_key(ev)
+            if key not in first_meta or ev["line"] < first_meta[key][0]:
+                first_meta[key] = (ev["line"], bool(ev.get("forked_from")))
+            if ev.get("session_id") and (key not in thread or ev["line"] < thread[key][0]):
+                thread[key] = (ev["line"], str(ev["session_id"]))
+        elif kind == "websearch":
+            if ev.get("native"):
+                native.add(source_key(ev))
+            else:
+                search_ends.append(ev)
+    filled = 0
+    for ev in unattributed:
+        if first := declared.get(source_key(ev)):
+            ev["model"] = first[1]
+            ev["model_backfilled"] = True
+            filled += 1
+    for ev in tokens:
+        key = source_key(ev)
+        ev["thread"] = thread[key][1] if key in thread else None
+        forked = key in first_meta and first_meta[key][1]
+        ev["replayed"] = bool(forked and key in declared and ev["line"] < declared[key][0])
+    for ev in search_ends:
+        ev["superseded"] = source_key(ev) in native
+    return filled
+
+
+def request_usage(events: list[dict]) -> list[dict]:
+    """Billed requests, each once across files; `advances` False only books pending searches on `booked_on`."""
+    per_file = defaultdict(list)
+    for ev in events:
+        kind = ev["kind"]
+        if kind == "token" or kind == "websearch" and ev.get("native"):
+            per_file[source_key(ev)].append(ev)
+
+    out = []
+    for evs in per_file.values():
+        evs.sort(key=lambda e: e["line"])
+        prev, pending, booked = None, 0, None
+        for ev in evs:
+            if ev["kind"] == "websearch":
+                pending += 1
+                continue
+            total = ev.get("total") or {}
+            if not total:
+                continue
+            if prev is None:
+                # Inherited baseline: the first snapshot less the request that produced it.
+                last = ev.get("last") or {}
+                prev = {k: total.get(k, 0) - last.get(k, 0) for k in USAGE_KEYS}
+            delta = {k: total.get(k, 0) - prev.get(k, 0) for k in USAGE_KEYS}
+            prev = {k: total.get(k, 0) for k in USAGE_KEYS}
+            advances = any(delta[k] > 0 for k in USAGE_KEYS)
+            if not advances and not pending:
+                continue
+            rec = {"src": ev["src"], "path": ev.get("path"), "line": ev["line"], "ts": ev["ts"],
+                   "model": ev.get("model"), "usage": delta, "cumulative": total,
+                   "rate_limits": ev.get("rate_limits") or {}, "advances": advances, "searches": pending,
+                   "booked_on": None if advances else booked, "thread": ev.get("thread"),
+                   "replayed": ev.get("replayed", False)}
+            out.append(rec)
+            pending = 0
+            if advances:
+                booked = rec
+    if len(per_file) > 1:
+        out = _count_once(out)
+    out.sort(key=lambda r: (r["ts"] or _NO_TIME, r["src"], r["line"]))
+    return out
+
+
+def _count_once(records: list[dict]) -> list[dict]:
+    """claudit's winner per (thread, total_tokens, n-th in file) or (file, line): unreplayed, attributed, path, line."""
+    nth: dict[tuple, int] = defaultdict(int)
+    best: dict[tuple, tuple] = {}
+    for rec in records:
+        key = source_key(rec)
+        if rec["thread"]:
+            ident = (rec["thread"], rec["cumulative"].get("total_tokens", 0), rec["advances"])
+            copy = (key, *ident)
+            nth[copy] += 1
+            ident += (nth[copy],)
+        else:
+            ident = (key, rec["line"])
+        rank = (rec["replayed"], rec["model"] is None, key, rec["line"])
+        if ident not in best or rank < best[ident][0]:
+            best[ident] = (rank, rec)
+    return [rec for _, rec in best.values()]

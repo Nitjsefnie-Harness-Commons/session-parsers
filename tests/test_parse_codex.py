@@ -70,6 +70,11 @@ _SNIPPET = [("2026-12-01T10:00:05Z", "gpt-6.1-sol", 100_000, 90_000, 0, 1_000),
             ("2026-12-01T10:01:05Z", "gpt-6-astra", 100_000, 90_000, 0, 1_000),
             ("2026-12-01T10:02:05Z", "gpt-5.6-sol", 100_000, 90_000, 0, 2_000)]
 _LATE = ("2026-12-05T10:02:05Z", "gpt-5.6-sol", 100_000, 90_000, 0, 2_000)
+_ONE = (100_000, 90_000, 0, 1_000)
+_FORK = [("2026-09-01T10:00:00Z", None, *_ONE)] * 2 + [("2026-09-01T10:00:05Z", "gpt-5.6-luna", *_ONE), ("2026-09-01T10:01:05Z", "gpt-5.6-terra", *_ONE)]
+_SEARCH = {"timestamp": "2026-12-01T10:00:03Z", "type": "response_item", "payload": {"type": "web_search_call", "action": {"query": "q"}}}
+_SEARCH_END = {"timestamp": "2026-12-01T10:00:03Z", "type": "event_msg", "payload": {"type": "web_search_end", "query": "q"}}
+_LUNA, _IDLE = ("2026-12-01T10:00:05Z", "gpt-5.6-luna", *_ONE), ("2026-12-01T10:00:09Z", "gpt-5.6-luna", 0, 0, 0, 0)
 _COST_ROWS = [  # (requests, extra argv, expected costs, lines shown, estimate notes)
     (_SNIPPET, [], {"gpt-6.1-sol": 0.039, "gpt-6-astra": 0.24, "gpt-5.6-sol": 0.116, "TOTAL": 0.395}, [], 0),
     (_SNIPPET[:2] + [_LATE], [], {"gpt-5.6-sol": 0.155, "TOTAL": 0.434}, [], 0),
@@ -81,16 +86,29 @@ _COST_ROWS = [  # (requests, extra argv, expected costs, lines shown, estimate n
     ([("2026-12-01T00:00:00Z", "gpt-6.1-sol", 272_000, 0, 0, 0), ("2026-12-01T00:01:00Z", "GPT6.1-Sol", 300_000, 0, 0, 1_000),
       ("2026-12-01T00:02:00Z", "gpt-9-zeta", 300_000, 0, 0, 1_000)], [], {"gpt-6.1-sol": 0.544, "GPT6.1-Sol": 1.215, "gpt-9-zeta": 3.0375}, [], 1),
     (_SNIPPET[:1], ["--rates", "output=100"], {"gpt-6.1-sol": 0.129}, ["in=2.00 cached=0.10 write=2.50 out=100.00  [--rates override]"], 0),
+    ([("2026-12-01T10:00:05Z", "gpt-9-zeta", *_ONE)], ["--rates", "input=1,cached=0.125,cache_write=1,output=1.25"],
+     {"gpt-9-zeta": 0.0225}, ["in=1.00 cached=0.125 write=1.00 out=1.25  [--rates override]"], 0),
+    # A fork's leading requests take the file's first declared model, by line, not timestamp.
+    (_FORK, [], {"gpt-5.6-luna": 0.015, "gpt-5.6-terra": 0.05, "TOTAL": 0.065}, [], 0),
+    ([_FORK[0], _FORK[3], ("2026-09-01T09:00:00Z", "gpt-5.6-luna", *_ONE)], [], {"gpt-5.6-terra": 0.1, "gpt-5.6-luna": 0.005}, [], 0),
+    # A web_search_call bills on the file's next snapshot, a non-advancing one on the request before.
+    ([_SEARCH, _LUNA], [], {"gpt-5.6-luna": 0.015, "TOTAL": 0.015}, ["TOTAL   requests=1 "], 0),
+    ([_LUNA, _IDLE, _SEARCH, _IDLE, _SEARCH], [], {"gpt-5.6-luna": 0.015}, ["TOTAL   requests=1 "], 0),
+    ([_SEARCH_END, _LUNA], [], {"gpt-5.6-luna": 0.005}, [], 0),
 ]
 
 
 @pytest.mark.parametrize("requests,argv,costs,shown,notes", _COST_ROWS)
 def test_cache_prices_each_request_at_its_dated_rate(tmp, requests, argv, costs, shown, notes):
     records, total = [], _usage(0, 0, 0)
-    for ts, model, inp, cached, write, out in requests:
+    for request in requests:
+        if isinstance(request, dict):
+            records.append(request)
+            continue
+        ts, model, inp, cached, write, out = request
         last = _usage(inp, cached, out, write=write)
         total = {k: v + last[k] for k, v in total.items()}
-        records += [_model_line(ts, model), _token_line(ts, total, last)]
+        records += ([_model_line(ts, model)] if model else []) + [_token_line(ts, total, last)]
     path = _write(tmp, "rollout-cost.jsonl", records)
     lines = []
     _PC.mode_cache(_events(path), _PC.build_parser().parse_args([path, "--cache", *argv]), lines.append)
@@ -119,26 +137,6 @@ def test_verbose_is_a_real_alias_for_full():
 
 
 # ------------------------------------------------- cumulative counter math
-def test_duplicate_token_counts_are_not_double_counted():
-    """A repeated token_count must contribute nothing."""
-    with tempfile.TemporaryDirectory() as tmp:
-        first = _usage(1000, 0, 10)
-        second = _usage(3000, 500, 30)
-        path = _write(tmp, "rollout-dupe.jsonl", [
-            _meta_line("2026-08-05T10:00:00.000Z", "sess-a"),
-            _model_line("2026-08-05T10:00:01.000Z", "gpt-5.6-sol"),
-            _token_line("2026-08-05T10:00:02.000Z", first, first),
-            _token_line("2026-08-05T10:00:03.000Z", first, first),   # duplicate
-            _token_line("2026-08-05T10:00:04.000Z", first, first),   # duplicate
-            _token_line("2026-08-05T10:00:05.000Z", second,
-                        _usage(2000, 500, 20)),
-        ])
-        reqs = _PC.request_usage(_events(path))
-    assert len(reqs) == 2, [r["usage"] for r in reqs]
-    assert sum(r["usage"]["input_tokens"] for r in reqs) == 3000
-    assert sum(r["usage"]["output_tokens"] for r in reqs) == 30
-
-
 def test_forked_baseline_is_excluded_from_this_sessions_cost():
     """A fork inherits the parent's cumulative total; it is not our spend."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -167,44 +165,31 @@ def test_forked_baseline_is_excluded_from_this_sessions_cost():
     assert reqs[-1]["cumulative"]["input_tokens"] == 5_005_000
 
 
-# -------------------------------------------------------- model attribution
-def test_model_comes_from_the_preceding_turn_context():
-    """token_count carries no model; the most recent turn_context supplies it."""
-    with tempfile.TemporaryDirectory() as tmp:
-        path = _write(tmp, "rollout-mixed.jsonl", [
-            _meta_line("2026-08-05T10:00:00.000Z", "sess-d"),
-            _model_line("2026-08-05T10:00:01.000Z", "gpt-5.6-sol"),
-            _token_line("2026-08-05T10:00:02.000Z", _usage(1000, 0, 10),
-                        _usage(1000, 0, 10)),
-            _model_line("2026-08-05T10:00:03.000Z", "gpt-5.6-terra"),
-            _token_line("2026-08-05T10:00:04.000Z", _usage(3000, 0, 30),
-                        _usage(2000, 0, 20)),
-        ])
-        reqs = _PC.request_usage(_events(path))
-    assert [r["model"] for r in reqs] == ["gpt-5.6-sol", "gpt-5.6-terra"], \
-        [r["model"] for r in reqs]
+# ------------------------------------------------------ requests across files
+@pytest.mark.parametrize("meta,child_model,shown", [
+    (True, "gpt-5.6-luna", ["TOTAL   requests=3  input=300,000 (fresh 30,000)  output=3,000", "TOTAL COST (API list rates): $0.0150"]),
+    (True, "gpt-5.6-terra", ["MODEL gpt-5.6-luna   (2 requests)", "MODEL gpt-5.6-terra   (1 requests)"]),
+    (True, None, ["MODEL gpt-5.6-luna   (2 requests)", "MODEL (unattributed)   (1 requests)"]),
+    (False, "gpt-5.6-luna", ["TOTAL   requests=5 ", "TOTAL COST (API list rates): $0.0250"]),
+])
+def test_a_replayed_request_counts_once_across_files(tmp, capsys, meta, child_model, shown):
+    tokens = [_token_line("2026-09-01T10:00:00Z", _usage(n * 100_000, n * 90_000, n * 1_000), _usage(100_000, 90_000, 1_000))
+              for n in (1, 2, 3)]
+    parent = [_meta_line("2026-09-01T09:00:00Z", "s-1"), _model_line("2026-09-01T09:00:00Z", "gpt-5.6-luna"), *tokens[:2]]
+    child = [_meta_line("2026-09-01T10:00:00Z", "s-1", forked_from="t-parent"), *tokens[:2]]
+    child += ([_model_line("2026-09-01T10:00:01Z", child_model)] if child_model else []) + tokens[2:]
+    _write(tmp, "parent.jsonl", parent[not meta:])
+    _write(tmp, "child.jsonl", child[not meta:])
+    assert _PC.main([tmp, "--cache"]) == 0
+    text = capsys.readouterr().out
+    assert all(line in text for line in shown), text
 
 
-def test_backfill_only_when_the_file_declares_one_model():
-    """A fork's replayed prefix takes the file's one model; with two, none."""
-    with tempfile.TemporaryDirectory() as tmp:
-        single = _write(tmp, "rollout-single.jsonl", [
-            _meta_line("2026-08-05T10:00:00.000Z", "sess-e", forked_from="sess-a"),
-            _token_line("2026-08-05T10:00:01.000Z", _usage(1000, 0, 10),
-                        _usage(1000, 0, 10)),
-            _model_line("2026-08-05T10:00:02.000Z", "gpt-5.6-sol"),
-        ])
-        mixed = _write(tmp, "rollout-two.jsonl", [
-            _meta_line("2026-08-05T10:00:00.000Z", "sess-f", forked_from="sess-a"),
-            _token_line("2026-08-05T10:00:01.000Z", _usage(1000, 0, 10),
-                        _usage(1000, 0, 10)),
-            _model_line("2026-08-05T10:00:02.000Z", "gpt-5.6-sol"),
-            _model_line("2026-08-05T10:00:03.000Z", "gpt-5.6-terra"),
-        ])
-        single_reqs = _PC.request_usage(_events(single))
-        mixed_reqs = _PC.request_usage(_events(mixed))
-    assert single_reqs[0]["model"] == "gpt-5.6-sol", single_reqs[0]["model"]
-    assert mixed_reqs[0]["model"] is None, mixed_reqs[0]["model"]
+def test_websearch_counts_a_search_end_only_in_a_file_without_search_calls(tmp, capsys):
+    _write(tmp, "calls.jsonl", [_SEARCH, _SEARCH, _SEARCH_END])
+    _write(tmp, "ends.jsonl", [_SEARCH_END])
+    assert _PC.main([tmp, "--websearch"]) == 0
+    assert capsys.readouterr().out.rstrip().endswith("\n3 web searches")
 
 
 # ------------------------------------------------------------- extraction

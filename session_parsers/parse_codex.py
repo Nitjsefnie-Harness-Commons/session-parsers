@@ -57,17 +57,28 @@ DEFAULT_ROOT = os.path.expanduser("~/.codex/sessions")
 # --------------------------------------------------------------------------
 # Pricing
 # --------------------------------------------------------------------------
-# Loaded on first priced request: only --cache needs the rate table.
-@functools.cache
-def _pricing():
+def _sibling(name: str):
+    """Module `name` from this file's own directory, never an installed copy:
+    the package's submodule, else (a by-path load, a script run) the file itself."""
     if __package__:
-        return importlib.import_module(f"{__package__}._codex_pricing")
-    spec = importlib.util.spec_from_file_location("_codex_pricing", Path(__file__).with_name("_codex_pricing.py"))
+        return importlib.import_module(f"{__package__}.{name}")
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(f"{name}.py"))
     if spec is None or spec.loader is None:
-        raise ImportError(f"no _codex_pricing.py beside {__file__}")
+        raise ImportError(f"no {name}.py beside {__file__}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+_requests = _sibling("_codex_requests")
+USAGE_KEYS, source_key, backfill_models, request_usage = (
+    _requests.USAGE_KEYS, _requests.source_key, _requests.backfill_models, _requests.request_usage)
+
+
+# Loaded on first priced request: only --cache needs the rate table.
+@functools.cache
+def _pricing():
+    return _sibling("_codex_pricing")
 
 
 def parse_rates(spec):
@@ -497,6 +508,9 @@ def classify(rtype, payload):
                 "bg": backgrounded,
                 "head": head,
             }
+        if ptype == "web_search_call":
+            action = payload.get("action")
+            return "websearch", {"native": True, "query": action.get("query") if isinstance(action, dict) else None}
         if ptype == "reasoning":
             summary = payload.get("summary") or []
             return "reasoning_raw", {"summary": len(summary)}
@@ -514,29 +528,6 @@ def classify(rtype, payload):
     return "other", {}
 
 
-def backfill_models(events):
-    """Attribute leading events in a file that precede its first model record.
-
-    A fork replays its parent's token_count records before its first
-    turn_context. Fill them only when the file declares EXACTLY ONE model; a
-    mixed file leaves the prefix unattributed rather than guess.
-    """
-    declared = defaultdict(set)
-    for ev in events:
-        if ev["kind"] == "model" and ev.get("model_name"):
-            declared[source_key(ev)].add(ev["model_name"])
-    single = {key: next(iter(names)) for key, names in declared.items()
-              if len(names) == 1}
-    filled = 0
-    for ev in events:
-        key = source_key(ev)
-        if ev.get("model") is None and key in single:
-            ev["model"] = single[key]
-            ev["model_backfilled"] = True
-            filled += 1
-    return filled
-
-
 def link_pairs(events):
     """Attach each tool_result to its tool_call by call_id."""
     calls = {}
@@ -550,63 +541,6 @@ def link_pairs(events):
             call["result"] = ev
             ev["call"] = call
     return calls
-
-
-# --------------------------------------------------------------------------
-# Per-request usage: difference the cumulative counter
-# --------------------------------------------------------------------------
-USAGE_KEYS = ("input_tokens", "cached_input_tokens", "cache_write_input_tokens",
-              "output_tokens", "reasoning_output_tokens", "total_tokens")
-
-
-def source_key(ev):
-    """Stable per-rollout identity; `src` alone is only a display basename."""
-    return ev.get("path") or ev["src"]
-
-
-def request_usage(events):
-    """Yield one record per REAL request, per source file.
-
-    Differences consecutive `total_token_usage` snapshots within a file. This
-    is what makes the numbers trustworthy: a fork's inherited baseline never
-    enters a delta, and a duplicate token_count produces a zero delta that is
-    dropped rather than counted twice.
-    """
-    per_file = defaultdict(list)
-    for ev in events:
-        if ev["kind"] == "token":
-            per_file[source_key(ev)].append(ev)
-
-    out = []
-    for _key, evs in per_file.items():
-        evs.sort(key=lambda e: e["line"])
-        prev = None
-        for ev in evs:
-            total = ev.get("total") or {}
-            if not total:
-                continue
-            if prev is None:
-                # Baseline this file inherited from a parent thread = the first
-                # cumulative snapshot minus the request that produced it.
-                last = ev.get("last") or {}
-                prev = {k: total.get(k, 0) - last.get(k, 0) for k in USAGE_KEYS}
-            delta = {k: total.get(k, 0) - prev.get(k, 0) for k in USAGE_KEYS}
-            prev = {k: total.get(k, 0) for k in USAGE_KEYS}
-            if all(delta.get(k, 0) <= 0 for k in USAGE_KEYS):
-                continue  # duplicate token_count, or a non-advancing snapshot
-            out.append({
-                "src": ev["src"],
-                "path": ev.get("path"),
-                "line": ev["line"],
-                "ts": ev["ts"],
-                "model": ev.get("model"),
-                "usage": delta,
-                "cumulative": total,
-                "rate_limits": ev.get("rate_limits") or {},
-            })
-    out.sort(key=lambda r: (r["ts"] or datetime.min.replace(tzinfo=timezone.utc),
-                            r["src"], r["line"]))
-    return out
 
 
 # --------------------------------------------------------------------------
@@ -715,8 +649,7 @@ def format_event(ev, args):
             head, ev.get("server"), ev.get("mcp_tool"),
             "ok" if ev.get("ok") else "ERR", fmt_dur(ev.get("duration_s")))
     if kind == "websearch":
-        return "%s  WEBSEARCH (%d hits)  %s" % (head, ev.get("hits") or 0,
-                                                ev.get("query"))
+        return "%s  WEBSEARCH (%s hits)  %s" % (head, ev.get("hits", "?"), ev.get("query"))
     if kind == "subagent":
         return "%s  SUBAGENT %-9s %s" % (head, ev.get("event_kind"),
                                          ev.get("agent_path"))
@@ -808,10 +741,10 @@ def mode_stats(events, args, emit):
         for name, count in apis.most_common():
             emit("  %-24s %d" % (name, count))
 
-    reqs = request_usage(events)
-    if reqs:
+    billed = sum(1 for req in request_usage(events) if req["advances"])
+    if billed:
         emit("")
-        emit("BILLED REQUESTS: %d  (see --cache for tokens and cost)" % len(reqs))
+        emit("BILLED REQUESTS: %d  (see --cache for tokens and cost)" % billed)
     return 0
 
 
@@ -905,6 +838,10 @@ def mode_edits(events, args, emit):
     return _patch_mode(events, args, emit, {"update", "delete"}, "file edits/deletes")
 
 
+def _rate_text(rate):
+    return "%.2f" % rate if round(rate, 2) == rate else repr(rate)
+
+
 def mode_cache(events, args, emit):
     reqs = request_usage(events)
     if not reqs:
@@ -913,6 +850,7 @@ def mode_cache(events, args, emit):
     override = parse_rates(args.rates) if args.rates else None
 
     pricing = _pricing()
+    estimated = set(override or ()) != set(pricing.RATE_KEYS)
     counts = defaultdict(Counter)   # model -> token/request tallies (ints)
     costs = defaultdict(float)      # model -> USD
     applied = defaultdict(dict)     # model -> each distinct rate, in first-use order
@@ -921,10 +859,16 @@ def mode_cache(events, args, emit):
         model = req.get("model") or "(unattributed)"
         rates, fallback = pricing.request_rates(req.get("model"), req["ts"])
         rates.update(override or {})
+        fee = req["searches"] * rates["web_search"]
+        if not req["advances"]:
+            booked = (req["booked_on"] or req).get("model") or "(unattributed)"
+            counts.setdefault(booked, Counter())
+            costs[booked] += fee
+            continue
         cost, fresh, long_ctx = pricing.price_request(req["usage"], rates, req.get("model"))
         applied[model][tuple(rates[key] for key in pricing.RATE_KEYS)] = None
         tally = counts[model]
-        if fallback:
+        if fallback and estimated:
             defaulted[model] = fallback
             tally["defaulted"] += 1
         tally["n"] += 1
@@ -932,7 +876,7 @@ def mode_cache(events, args, emit):
         tally["long"] += 1 if long_ctx else 0
         for key in USAGE_KEYS:
             tally[key] += req["usage"].get(key, 0)
-        costs[model] += cost
+        costs[model] += cost + fee
 
     emit("TOKEN USAGE  (per-request deltas of the cumulative counter)")
     emit("=" * 72)
@@ -955,8 +899,8 @@ def mode_cache(events, args, emit):
         if tally["long"]:
             emit("  long-context metered requests: %d" % tally["long"])
         for index, rate in enumerate(applied[model]):
-            emit("%s in=%.2f cached=%.2f write=%.2f out=%.2f%s" % (
-                "  rates USD/1M:" if index == 0 else " " * 15, *rate,
+            emit("%s in=%s cached=%s write=%s out=%s%s" % (
+                "  rates USD/1M:" if index == 0 else " " * 15, *map(_rate_text, rate),
                 "  [--rates override]" if override and index == 0 else ""))
         if model in defaulted:
             emit("  NOTE: no rate row priced %d request(s): billed at the %s default, so this cost is an estimate."
@@ -983,7 +927,7 @@ def mode_cache(events, args, emit):
 
 
 def mode_context_growth(events, args, emit):
-    reqs = request_usage(events)
+    reqs = [req for req in request_usage(events) if req["advances"]]
     if not reqs:
         emit("no token_count records")
         return 0
@@ -1248,11 +1192,10 @@ def mode_mcp(events, args, emit):
 def mode_websearch(events, args, emit):
     n = 0
     for ev in events:
-        if ev["kind"] != "websearch":
+        if ev["kind"] != "websearch" or ev.get("superseded"):
             continue
         n += 1
-        emit("%s  (%d hits)  %s" % (label(ev, args), ev.get("hits") or 0,
-                                    ev.get("query")))
+        emit("%s  (%s hits)  %s" % (label(ev, args), ev.get("hits", "?"), ev.get("query")))
     emit("")
     emit("%d web searches" % n)
     return 0
@@ -1424,14 +1367,21 @@ COST
     last_token_usage sum overstate the bill.
 
     Each request bills at claudit's dated list rate for its model at its own
-    timestamp; a model with no rate row then takes claudit's default rate,
-    and its block says the cost is an estimate. A request over its model's
-    long-context threshold (272,000 input tokens unless pricing.json's meter
-    bands say otherwise) bills whole at the meter (2x input, 1.5x output by
-    default). --rates overrides any of the four rates.
+    timestamp; a model with no rate row, or a request dated before its
+    model's row starts, takes claudit's default rate instead, and its block
+    says the cost is an estimate. A request over its model's long-context
+    threshold (272,000 input tokens unless pricing.json's meter bands say
+    otherwise) bills whole at the meter (2x input, 1.5x output by default).
+    --rates overrides any of the four rates. Each web_search_call adds its
+    model's per-search fee to the file's next token_count (to the request
+    before it when that snapshot does not advance the counter); a
+    web_search_end, counted only in a file with no web_search_call, bills
+    nothing.
 
     Model attribution comes from the most recent turn_context, because
-    token_count records carry no model of their own.
+    token_count records carry no model of their own; a fork's records before
+    its first declaration take the first model the file declares. Across the
+    files given, a request a fork replays from its parent counts once.
 
 FORKS
     --forks shows which rollout files share a session id and which start with
