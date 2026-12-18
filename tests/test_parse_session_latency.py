@@ -261,6 +261,7 @@ def _a(text, at, line, model="m1", src="a.jsonl", **over):
     ([_u("p", 0, 1), _u("new", 4, 2, uuid="B"), _u(_INT, 4, 2, uuid="B"), _a("ok", 8, 3)], [(4.0, 2, "m1")]),
     # Records torn onto one line keep the user's first, whatever the list order.
     ([_a("ok", 3, 1), _u("p", 0, 1)], [(3.0, 1, "m1")]),
+    ([_a("ok", 3, 1), _m("prompt", 0, 1, image=True)], [(3.0, 1, "m1")]),
     # The walk keeps to the anchor's file, and its first assistant line ends the wait.
     ([_u("prompt", 0, 1), _a("other", 55, 1, src="b.jsonl"), _a("ok", 30, 2), _a("ok", 40, 3),
       _u("dangling", 50, 4)], [(30.0, 1, "m1")]),
