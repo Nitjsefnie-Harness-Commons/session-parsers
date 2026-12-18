@@ -7,6 +7,7 @@ import json
 import os
 import re
 import tempfile
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -190,6 +191,38 @@ def test_websearch_counts_a_search_end_only_in_a_file_without_search_calls(tmp, 
     _write(tmp, "ends.jsonl", [_SEARCH_END])
     assert _PC.main([tmp, "--websearch"]) == 0
     assert capsys.readouterr().out.rstrip().endswith("\n3 web searches")
+
+
+# ------------------------------------------------------------------ turns
+def _ts(sec):
+    return (datetime(2026, 9, 1, 10, tzinfo=timezone.utc) + timedelta(seconds=sec)).isoformat()
+
+
+def _at(sec, ptype, rtype="event_msg", **payload):
+    return {"timestamp": _ts(sec), "type": rtype, "payload": {"type": ptype, **payload}}
+
+
+def _tok(sec, total, last=(1000, 0, 100)):
+    return _token_line(_ts(sec), _usage(*total), _usage(*last))
+
+
+_ST, _DONE = "task_started", "task_complete"
+_TURNS = [_meta_line(_ts(0), "s-1"), _at(0.05, _DONE, turn_id="u0", duration_ms=4000), _model_line(_ts(0.1), "gpt-5.6-luna"),
+          _at(1, _ST, turn_id="u1"), _tok(5, (1000, 0, 100)), _at(6, _DONE, turn_id="u1", duration_ms=5000),
+          _at(60, _ST, turn_id="u2"), _tok(65, (2000, 0, 200)), _at(120, _ST, turn_id="u3"), _tok(125, (3000, 0, 300)),
+          _at(126, _DONE, turn_id="u3", duration_ms=6000), _at(180, _ST, turn_id="u4"), _tok(185, (4000, 0, 400))]
+
+
+@pytest.mark.parametrize("records,mode,rows,shown", [
+    (_TURNS, "--turns", r"\d\d:|\d+ turns", ["10:00:00 u0 4.0s - started before this file", "10:00:06 u1 5.0s - complete",
+                                             "10:01:00 u2 - - open", "10:02:06 u3 6.0s - complete", "10:03:00 u4 - - open",
+                                             "4 turns (2 completed, 0 aborted, 2 open)"]),
+    (_TURNS, "--stats", "Turns", ["Turns: 2 completed, 0 aborted, 2 open"]),
+])
+def test_turn_reports_match_claudit(tmp, capsys, records, mode, rows, shown):
+    assert _PC.main([_write(tmp, "rollout.jsonl", records), mode]) == 0
+    got = [" ".join(line.split()) for line in capsys.readouterr().out.splitlines()]
+    assert [line for line in got if re.match(rows, line)] == shown, got
 
 
 # ------------------------------------------------------------- extraction

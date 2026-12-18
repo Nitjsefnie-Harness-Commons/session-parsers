@@ -73,6 +73,7 @@ def _sibling(name: str):
 _requests = _sibling("_codex_requests")
 USAGE_KEYS, source_key, backfill_models, request_usage = (
     _requests.USAGE_KEYS, _requests.source_key, _requests.backfill_models, _requests.request_usage)
+_turns = _sibling("_codex_turns")
 
 
 # Loaded on first priced request: only --cache needs the rate table.
@@ -720,9 +721,9 @@ def mode_stats(events, args, emit):
         sum(1 for e in events if e["kind"] == "patch" and not e.get("ok"))))
     emit("Compactions:%d" % kinds.get("compact", 0))
 
-    turns = [e for e in events if e["kind"] == "turn_end"]
-    aborts = [e for e in events if e["kind"] == "turn_abort"]
-    emit("Turns:      %d completed, %d aborted" % (len(turns), len(aborts)))
+    states = [_turns.state(row) for row in _turns.delimit(events)]
+    emit("Turns:      %d completed, %d aborted, %d open" % (
+        states.count("complete"), states.count("aborted"), states.count("open")))
 
     models = Counter(e.get("model_name") for e in events if e["kind"] == "model")
     if models:
@@ -949,28 +950,23 @@ def mode_context_growth(events, args, emit):
 
 
 def mode_turns(events, args, emit):
-    starts = {}
-    rows = []
-    for ev in events:
-        if ev["kind"] == "turn_start":
-            starts[ev.get("turn_id")] = ev
-        elif ev["kind"] in ("turn_end", "turn_abort"):
-            begin = starts.get(ev.get("turn_id"))
-            rows.append((ev, begin))
+    rows = _turns.delimit(events)
     if not rows:
         emit("no turn records")
         return 0
     emit("%-8s %-38s %10s %10s  %s" % ("time", "turn_id", "duration", "ttft", "state"))
-    for ev, _begin in rows:
-        state = "complete" if ev["kind"] == "turn_end" else "ABORTED(%s)" % ev.get("reason")
+    states = Counter()
+    for row in rows:
+        ev, state = row["end"] or row["start"], _turns.state(row)
+        states[state] += 1
         emit("%-8s %-38s %10s %10s  %s" % (
             fmt_ts(ev["ts"]), ev.get("turn_id"),
-            fmt_dur((ev.get("duration_ms") or 0) / 1000.0),
+            fmt_dur((ev.get("duration_ms") or 0) / 1000.0) if row["end"] else "-",
             fmt_dur((ev.get("ttft_ms") or 0) / 1000.0) if ev.get("ttft_ms") else "-",
-            state))
-    done = sum(1 for e, _ in rows if e["kind"] == "turn_end")
+            "ABORTED(%s)" % ev.get("reason") if state == "aborted" else state))
     emit("")
-    emit("%d turns (%d completed, %d aborted)" % (len(rows), done, len(rows) - done))
+    emit("%d turns (%d completed, %d aborted, %d open)" % (
+        len(rows) - states[_turns.ORPHAN], states["complete"], states["aborted"], states["open"]))
     return 0
 
 
@@ -1304,7 +1300,7 @@ def build_parser():
     m.add_argument("--context-growth", action="store_true",
                    help="prompt size per request over time")
     m.add_argument("--turns", action="store_true",
-                   help="per-turn duration, time-to-first-token, aborts")
+                   help="per-turn duration, time-to-first-token, aborted and open turns")
     m.add_argument("--latency", action="store_true",
                    help="rank tool calls by wall-clock latency")
     m.add_argument("--reply-latency", action="store_true",
