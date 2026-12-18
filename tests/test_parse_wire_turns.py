@@ -58,9 +58,10 @@ KIMI_TOTAL, LEGACY_TOTAL = "Total: 2 turns (3 incl. unbilled)", "Total: 1 turns 
     (LEGACY, 1, LEGACY_ROWS, LEGACY_TOTAL, 2),
     (LEGACY[:-1] + [_legacy(111.5, "StatusUpdate", context_tokens=500), LEGACY[-1]], 1, LEGACY_ROWS, LEGACY_TOTAL, 2),
     (LEGACY[:-1] + [_legacy(111.5, "StatusUpdate", context_tokens=500, token_usage={}), LEGACY[-1]], 1, LEGACY_ROWS, LEGACY_TOTAL, 2),
-    (LEGACY[:-2] + [_legacy(111, "StatusUpdate", token_usage=TOKENS | {"input_other": 0}), LEGACY[-1]], 1,
+    (LEGACY[:-2] + [_legacy(110.5, "StatusUpdate", token_usage=TOKENS),
+                    _legacy(111, "StatusUpdate", token_usage=TOKENS | {"input_other": 0}), LEGACY[-1]], 1,
      [("unbilled", "0")] * 2, "Total: 0 turns (2 incl. unbilled)", 2),
-    (LEGACY[:3] + LEGACY[4:], 1, LEGACY_ROWS, LEGACY_TOTAL, 2),
+    (LEGACY[:3] + LEGACY[4:], 1, [("unbilled", "(open)", "---", "0"), ("1", "500")], LEGACY_TOTAL, 2),
 ], ids=["background-steer", "user-steer", "steer-without-origin", "directory-of-two", "legacy", "legacy-status-without-usage",
         "legacy-empty-usage", "zero-input-unbilled", "turn-begin-without-turn-end"])
 def test_turns_and_user_messages(tmp, records, files, rows, total, users):
@@ -68,8 +69,10 @@ def test_turns_and_user_messages(tmp, records, files, rows, total, users):
         os.makedirs(os.path.join(tmp, name), exist_ok=True)
         path = _util.write_jsonl(os.path.join(tmp, name, "wire.jsonl"), records)
     turns, stats = (_util.run_main(_PW, tmp, [tmp if files > 1 else path, mode])[1] for mode in ("--turns", "--stats"))
-    assert [(r[0], r[-2]) for r in (ln.split() for ln in turns.splitlines()[3:-2])] == rows and total in turns, turns
-    counted = sum(n != "unbilled" for n, _ in rows)
+    body = [ln.split() for ln in turns.splitlines()[3:-2]]
+    # An open turn's row is also checked for its end columns, `(open)` and `---`.
+    assert [(r[0], r[-2]) if r[-4] != "---" else (r[0], r[4], r[-4], r[-2]) for r in body] == rows and total in turns, turns
+    counted = sum(row[0] != "unbilled" for row in rows)
     assert f"User msgs:  {users}\n" in stats and f"Turns:      {counted}\n" in stats, stats
 
 

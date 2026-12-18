@@ -231,9 +231,9 @@ _scan_once = getattr(json.JSONDecoder(), "scan_once")
 def _loads_line(line: str):
     """`json.loads(line)`, calling its scanner directly when the value spans the whole line.
 
-    Per line this skips loads' and decode's Python frames and their two whitespace matches, a
-    sixth of a --stats run's instructions. Anything else (whitespace, a BOM, extra data) goes to
-    `json.loads` itself, and malformed JSON raises the same JSONDecodeError either way.
+    This skips loads' and decode's Python frames and whitespace matches, paid on every line.
+    Anything else (whitespace, a BOM, extra data) goes to `json.loads` itself, and malformed JSON
+    raises the same JSONDecodeError either way.
     """
     try:
         obj, end = _scan_once(line, 0)
