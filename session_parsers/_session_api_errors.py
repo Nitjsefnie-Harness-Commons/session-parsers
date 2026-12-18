@@ -154,7 +154,7 @@ def report(meta_events: list[dict], short_time: Callable[[str], str]) -> str:
         found += 1
         lines.append(head)
         if text:
-            lines.append(f"  msg: {text[:200]}")
+            lines.append("  msg: " + text.replace("\n", " ")[:200])
     lines.append(f"Total: {found} API errors, rate-limit hits (account cap): {hits}" if found
                  else "(no api_error events)")
     return "\n".join(lines)

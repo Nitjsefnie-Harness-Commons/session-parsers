@@ -645,8 +645,8 @@ def test_api_errors_counts_caps_not_transient_429s_prints_the_outer_message_firs
     report = _PS.compute_api_errors([_api_err("rate_limit", "Limit reached"),
                                      _api_err("rate_limit", "Request rejected (429)")])
     assert report.endswith("Total: 2 API errors, rate-limit hits (account cap): 1"), report
-    nested = _system("api_error", error={"message": "outer", "error": {"error": {"message": "nested"}}})
-    assert _PS.compute_api_errors([nested]).splitlines()[3] == "  msg: outer"
+    nested = _system("api_error", error={"message": "outer\ntext", "error": {"error": {"message": "nested"}}})
+    assert _PS.compute_api_errors([nested]).splitlines()[3] == "  msg: outer text"  # one line, flattened
     assert _PS.compute_api_errors([_system("local_command")]).endswith("(no api_error events)")
 
 
