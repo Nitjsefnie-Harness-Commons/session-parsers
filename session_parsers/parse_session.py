@@ -5032,8 +5032,8 @@ def main():
     analysis_group.add_argument("--tool-orphans", action="store_true", help="tool_use events without matching tool_result (crashed/dropped)")
     analysis_group.add_argument("--turns", action="store_true", help="Per-turn duration + token spend")
     analysis_group.add_argument("--writes", action="store_true", help="All Write calls (file creation/overwrite)")
-    analysis_group.add_argument("--written", action="store_true", help="Every path the session wrote or created (tool writes and shell commands, subagent transcripts included), one per line; --range/--path/--tool/--after/--before don't apply (re-reads each file whole)")
-    analysis_group.add_argument("--existing", action="store_true", help="With --written, keep only paths that still exist on disk")
+    analysis_group.add_argument("--written", action="store_true", help="Every path the session wrote or created (tool writes and shell commands, subagent transcripts included), one per line; --range/--path/--tool/--grep/--line-grep/--after/--before don't apply (re-reads each file whole)")
+    analysis_group.add_argument("--existing", action="store_true", help="Only with --written: keep only paths that still exist on disk")
     analysis_group.add_argument("--hooks", action="store_true", help="All hook invocations (success/blocked/permission/additional_context)")
     analysis_group.add_argument("--hook-event", metavar="EVENT", help="Filter --hooks by hookEvent (e.g. SessionStart, PreToolUse, Stop)")
 
