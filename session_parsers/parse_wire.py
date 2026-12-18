@@ -1931,7 +1931,7 @@ def main():
     parser.add_argument("--rates", metavar="SPEC", help=(
         "Override pricing rates for --cache billing estimate. "
         'Format: "fresh=N,cache_read=N,cache_create=N,output=N" (USD per 1M tokens); '
-        "a key left out keeps each record's own Kimi model rate."
+        "a key left out keeps each record's own Kimi model rate, any other key or a non-number is an error."
     ))
     analysis_group.add_argument(
         "--context-growth",
@@ -2130,12 +2130,13 @@ def main():
         rate_dict = {}
         if args.rates:
             for part in args.rates.split(","):
-                if "=" in part:
-                    k, v = part.split("=", 1)
-                    try:
-                        rate_dict[k.strip()] = float(v.strip())
-                    except ValueError:
-                        pass
+                key, _, value = part.partition("=")
+                try:
+                    if "=" not in part or key.strip() not in ("fresh", "cache_read", "cache_create", "output"):
+                        raise ValueError(part)
+                    rate_dict[key.strip()] = float(value)
+                except ValueError:
+                    parser.error(f"--rates: bad entry {part.strip()!r} (want key=number, key one of fresh, cache_read, cache_create, output)")
         output = compute_cache(meta_events, rates=rate_dict, events=events)
     elif args.context_growth:
         output = compute_context_growth(meta_events)
