@@ -57,7 +57,12 @@ KIMI_TOTAL, LEGACY_TOTAL = "Total: 2 turns (3 incl. unbilled)", "Total: 1 turns 
     (_kimi_code({}), 2, [*KIMI_ROWS, ("unbilled", "0"), ("3", "1,000"), ("4", "1,050")], "Total: 4 turns (6 incl. unbilled)", 4),
     (LEGACY, 1, LEGACY_ROWS, LEGACY_TOTAL, 2),
     (LEGACY[:-1] + [_legacy(111.5, "StatusUpdate", context_tokens=500), LEGACY[-1]], 1, LEGACY_ROWS, LEGACY_TOTAL, 2),
-], ids=["background-steer", "user-steer", "steer-without-origin", "directory-of-two", "legacy", "legacy-status-without-usage"])
+    (LEGACY[:-1] + [_legacy(111.5, "StatusUpdate", context_tokens=500, token_usage={}), LEGACY[-1]], 1, LEGACY_ROWS, LEGACY_TOTAL, 2),
+    (LEGACY[:-2] + [_legacy(111, "StatusUpdate", token_usage=TOKENS | {"input_other": 0}), LEGACY[-1]], 1,
+     [("unbilled", "0")] * 2, "Total: 0 turns (2 incl. unbilled)", 2),
+    (LEGACY[:3] + LEGACY[4:], 1, LEGACY_ROWS, LEGACY_TOTAL, 2),
+], ids=["background-steer", "user-steer", "steer-without-origin", "directory-of-two", "legacy", "legacy-status-without-usage",
+        "legacy-empty-usage", "zero-input-unbilled", "turn-begin-without-turn-end"])
 def test_turns_and_user_messages(tmp, records, files, rows, total, users):
     for name in ("a", "b")[:files] if files > 1 else ("",):  # a directory's wires are merged by time
         os.makedirs(os.path.join(tmp, name), exist_ok=True)
