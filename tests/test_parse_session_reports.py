@@ -65,6 +65,9 @@ def test_stats_counts_each_event_class(tmp):
 
     report = _PS.compute_stats(events)
 
+    for line in ("Events:     8", "User msgs:  1", "Asst msgs:  1", "Thinking:   1",
+                 "Tool calls: 3", "Results:    2 (1 errors)"):
+        assert f"\n{line}\n" in report, (line, report)
     assert _has(report, "Read"), report
     assert _has(report, "Bash"), report
     # Two Reads and one Bash: the per-tool counts must reflect that.
