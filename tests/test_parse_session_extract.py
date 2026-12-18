@@ -373,16 +373,14 @@ def test_server_result_text_stringifies_a_plain_payload(tmp):
 
 # --- _parse_assistant_content -----------------------------------------------
 
-def test_assistant_content_tags_every_event_with_the_responding_model(tmp):
+def test_assistant_content_emits_one_event_per_block(tmp):
     out = _PS._parse_assistant_content([
         {"type": "text", "text": "hi"},
         {"type": "thinking", "thinking": "hmm"},
         {"type": "tool_use", "id": "tu1", "name": "Bash", "input": {}},
-    ], 2, TS.format(1), model="claude-opus-x")
+    ], 2, TS.format(1))
 
     assert _types(out) == ["assistant_text", "thinking", "tool_call"]
-    # --reply-latency-words attributes a reply to a model off this tag.
-    assert {e["model"] for e in out} == {"claude-opus-x"}
 
 
 def test_assistant_content_drops_an_empty_thinking_block(tmp):

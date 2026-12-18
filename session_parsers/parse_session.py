@@ -486,12 +486,8 @@ def _extract_server_result_text(raw) -> tuple[str, bool]:
     return str(raw), False
 
 
-def _parse_assistant_content(content, line_num: int, ts: str, model: str = "(unknown)") -> list[dict]:
-    """Events emitted by one assistant-role record's content field (non-usage).
-
-    Every emitted event is tagged with the responding `model` so downstream
-    analyses (e.g. --reply-latency-words) can attribute a reply to its model
-    without re-walking usage records."""
+def _parse_assistant_content(content, line_num: int, ts: str) -> list[dict]:
+    """Events emitted by one assistant-role record's content field (non-usage)."""
     if not isinstance(content, list):
         return []
     out: list[dict] = []
@@ -522,8 +518,6 @@ def _parse_assistant_content(content, line_num: int, ts: str, model: str = "(unk
                 "detail": result_text,
                 "toolUseResult": None,
             })
-    for ev in out:
-        ev.setdefault("model", model)
     return out
 
 
@@ -772,8 +766,7 @@ def _process_record_objs(objs, line_num, events, meta_events,
                     meta_events.append(ev)
             else:  # every assistant line books a meta event: it ends a reply-latency wait
                 meta_events.append(_reply.marker(line_num, ts))
-            events.extend(_parse_assistant_content(
-                content, line_num, ts, msg.get("model") or "(unknown)"))
+            events.extend(_parse_assistant_content(content, line_num, ts))
 
 
 def extract_events(
