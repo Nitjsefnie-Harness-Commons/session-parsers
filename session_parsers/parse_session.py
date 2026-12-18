@@ -157,6 +157,7 @@ _api_errors = _sibling("_session_api_errors")
 _api_error_marker = _api_errors.marker
 _reply = _sibling("_session_reply_latency")
 _edit_churn = _sibling("_session_edit_churn")
+_pricing = _sibling("_session_pricing")
 
 # Session JSONLs may be stored plain or transparently xz-compressed (the R2
 # bucket archives them per-object as `<name>.jsonl.xz`). xz decompression is
@@ -758,12 +759,15 @@ def _process_record_objs(objs, line_num, events, meta_events,
                 if key in seen_request_events:
                     ev = seen_request_events[key]
                     ev["usage"] = _merge_usage_max(ev["usage"], usage)
+                    if not _pricing.request_provider(ev["provider"]):
+                        ev["provider"] = msg.get("provider")
                     ev.setdefault("alias_uuids", []).append(uuid)
                     meta_events.append(_reply.marker(line_num, ts))
                 else:
                     ev = {
                         "line": line_num, "type": "assistant_usage", "ts": ts,
                         "model": msg.get("model") or "(unknown)",
+                        "provider": msg.get("provider"),
                         "requestId": req_id,
                         "uuid": uuid,
                         "usage": usage,
@@ -1442,20 +1446,24 @@ def compute_cache(meta_events: list[dict]) -> str:
                 "first_line": m["line"],
                 "first_ts": m["ts"],
                 "model": model,
+                "provider": None,
                 "fresh": 0,
                 "create": 0,
                 "read": 0,
                 "output": 0,
                 "eph5": 0,
                 "eph1h": 0,
+                "searches": 0,
             },
         )
+        pr["provider"] = pr["provider"] or _pricing.request_provider(m.get("provider"))
         pr["fresh"] += fresh
         pr["create"] += create
         pr["read"] += read
         pr["output"] += output
         pr["eph5"] += eph.get("ephemeral_5m_input_tokens", 0) or 0
         pr["eph1h"] += eph.get("ephemeral_1h_input_tokens", 0) or 0
+        pr["searches"] += _pricing.web_searches(usage)
 
     lines = ["CACHE / TOKEN USAGE", "=" * 40]
 
@@ -1503,66 +1511,19 @@ def compute_cache(meta_events: list[dict]) -> str:
         model = next(iter(per_model))
         lines.extend(fmt(model, per_model[model]))
 
-    # Cost estimation — per-model API pricing per
-    # https://platform.claude.com/docs/en/about-claude/pricing.md (USD/MTok,
-    # ex-VAT). Cache writes: 5m = 1.25× base input, 1h = 2×; an unsplit
-    # `cache_creation_input_tokens` is charged at the cheaper 5m rate.
-    # Keys are substrings of real IDs (`claude-opus-4-7`, `claude-3-5-haiku-<date>`),
-    # most-specific first so `claude-opus-4-7` never routes to `claude-opus-4`.
-    MODEL_RATES = {
-        # Claude 5 family
-        "claude-fable-5":      {"fresh": 10.00, "create_5m": 12.50, "create_1h": 20.00, "read": 1.00, "output": 50.00},
-        "claude-opus-5":       {"fresh": 5.00,  "create_5m": 6.25,  "create_1h": 10.00, "read": 0.50, "output": 25.00},
-        "claude-sonnet-5":     {"fresh": 2.00,  "create_5m": 2.50,  "create_1h": 4.00,  "read": 0.20, "output": 10.00},
-        # Claude 4.x family
-        "claude-opus-4-8":     {"fresh": 5.00,  "create_5m": 6.25,  "create_1h": 10.00, "read": 0.50, "output": 25.00},
-        "claude-opus-4-7":     {"fresh": 5.00,  "create_5m": 6.25,  "create_1h": 10.00, "read": 0.50, "output": 25.00},
-        "claude-opus-4-6":     {"fresh": 5.00,  "create_5m": 6.25,  "create_1h": 10.00, "read": 0.50, "output": 25.00},
-        "claude-opus-4-5":     {"fresh": 5.00,  "create_5m": 6.25,  "create_1h": 10.00, "read": 0.50, "output": 25.00},
-        "claude-opus-4-1":     {"fresh": 15.00, "create_5m": 18.75, "create_1h": 30.00, "read": 1.50, "output": 75.00},
-        "claude-opus-4":       {"fresh": 15.00, "create_5m": 18.75, "create_1h": 30.00, "read": 1.50, "output": 75.00},
-        "claude-sonnet-4-6":   {"fresh": 3.00,  "create_5m": 3.75,  "create_1h": 6.00,  "read": 0.30, "output": 15.00},
-        "claude-sonnet-4-5":   {"fresh": 3.00,  "create_5m": 3.75,  "create_1h": 6.00,  "read": 0.30, "output": 15.00},
-        "claude-sonnet-4":     {"fresh": 3.00,  "create_5m": 3.75,  "create_1h": 6.00,  "read": 0.30, "output": 15.00},
-        "claude-haiku-4-5":    {"fresh": 1.00,  "create_5m": 1.25,  "create_1h": 2.00,  "read": 0.10, "output": 5.00},
-        # Claude 3.x family (real ID layout: claude-3[-<minor>]-<family>-<date>)
-        "claude-3-7-sonnet-":  {"fresh": 3.00,  "create_5m": 3.75,  "create_1h": 6.00,  "read": 0.30, "output": 15.00},
-        "claude-3-5-sonnet-":  {"fresh": 3.00,  "create_5m": 3.75,  "create_1h": 6.00,  "read": 0.30, "output": 15.00},
-        "claude-3-5-haiku-":   {"fresh": 0.80,  "create_5m": 1.00,  "create_1h": 1.60,  "read": 0.08, "output": 4.00},
-        "claude-3-opus-":      {"fresh": 15.00, "create_5m": 18.75, "create_1h": 30.00, "read": 1.50, "output": 75.00},
-        "claude-3-haiku-":     {"fresh": 0.25,  "create_5m": 0.30,  "create_1h": 0.50,  "read": 0.03, "output": 1.25},
-    }
-    DEFAULT_RATES = MODEL_RATES["claude-opus-4-7"]  # fallback
-    # Attach per-turn cost to each request so it can be shown in top-10 tables
-    # and summed for the totals block below.
-    cost_totals = {"fresh": 0.0, "create_5m": 0.0, "create_1h": 0.0, "read": 0.0, "output": 0.0}
-    fallback_models = set()
+    # Each request at claudit's rates for its own model, time and provider; its cost shows
+    # in the top-10 tables and sums into the totals block below.
+    cost_totals: dict[str, float] = dict.fromkeys(("fresh", "create_5m", "create_1h", "read", "output", "web_search"), 0.0)
+    fallback_models: dict[str, str] = {}
     for r in per_request.values():
-        model = r.get("model", "")
-        rates = None
-        for key, r_map in MODEL_RATES.items():
-            if key in model:
-                rates = r_map
-                break
-        if rates is None:
-            rates = DEFAULT_RATES
-            fallback_models.add(model or "(unknown)")
-        # Split cache_create tokens into 5m / 1h via per-request eph5/eph1h.
-        # Tokens unaccounted for in either bucket (legacy SDK) → charge at 5m.
-        eph5 = r.get("eph5", 0)
-        eph1h = r.get("eph1h", 0)
-        unsplit_create = max(0, r["create"] - eph5 - eph1h)
-        f_cost = r["fresh"] * rates["fresh"] / 1_000_000
-        c5_cost = (eph5 + unsplit_create) * rates["create_5m"] / 1_000_000
-        c1h_cost = eph1h * rates["create_1h"] / 1_000_000
-        rd_cost = r["read"] * rates["read"] / 1_000_000
-        o_cost = r["output"] * rates["output"] / 1_000_000
-        r["cost"] = f_cost + c5_cost + c1h_cost + rd_cost + o_cost
-        cost_totals["fresh"] += f_cost
-        cost_totals["create_5m"] += c5_cost
-        cost_totals["create_1h"] += c1h_cost
-        cost_totals["read"] += rd_cost
-        cost_totals["output"] += o_cost
+        costs, fallback = _pricing.request_cost(
+            r["model"], parse_timestamp(r["first_ts"]), r["provider"], fresh=r["fresh"], create=r["create"],
+            read=r["read"], output=r["output"], eph5=r["eph5"], eph1h=r["eph1h"], searches=r["searches"])
+        if fallback:
+            fallback_models[r["model"]] = fallback
+        r["cost"] = sum(costs.values())
+        for cat, c in costs.items():
+            cost_totals[cat] += c
 
     all_requests = list(per_request.values())
     lines.extend(_top_turns_table(
@@ -1591,17 +1552,11 @@ def compute_cache(meta_events: list[dict]) -> str:
     if total_cost > 0:
         lines.append("")
         lines.append("ESTIMATED API COST")
-        lines.append("  Rates (USD ex-VAT, fresh / 5m_write / 1h_write / read / output per MTok): "
-                     "Fable 5 $10/$12.50/$20/$1/$50, "
-                     "Opus 5 / Opus 4.5+ $5/$6.25/$10/$0.50/$25, "
-                     "Sonnet 5 $2/$2.50/$4/$0.20/$10, "
-                     "Sonnet 4.x $3/$3.75/$6/$0.30/$15, "
-                     "Haiku 4.5 $1/$1.25/$2/$0.10/$5. "
-                     "5m write = 1.25× base input, 1h write = 2× base input. "
-                     "Tokens with no ephemeral_* split (legacy SDK) charged at 5m rate.")
-        if fallback_models:
-            lines.append(f"  NOTE: no rate key matched {', '.join(sorted(fallback_models))} — "
-                         f"priced at the Opus 4.x fallback rate; add it to MODEL_RATES.")
+        lines.append("  Rates (USD ex-VAT): claudit's pricing data, each request at its own model, time and "
+                     "provider, long-context bands included. Cache writes with no ephemeral_* split charged "
+                     "at the 1h rate; web searches at the per-search rate.")
+        for model, fallback in sorted(fallback_models.items()):
+            lines.append(f"  NOTE: no rate row matched {model} — priced at the {fallback} fallback rate.")
         lines.append("")
         lines.append(f"  {'Category':<22} {'Cost':>10}  {'%':>6}")
         lines.append(f"  {'-'*22} {'-'*10}  {'-'*6}")
@@ -1609,8 +1564,11 @@ def compute_cache(meta_events: list[dict]) -> str:
                            ("create_1h", "Cache create 1h"),
                            ("create_5m", "Cache create 5m"),
                            ("output", "Output"),
-                           ("fresh", "Fresh input")]:
+                           ("fresh", "Fresh input"),
+                           ("web_search", "Web search")]:
             c = cost_totals[cat]
+            if cat == "web_search" and not c:
+                continue
             pct = c / total_cost * 100 if total_cost else 0
             lines.append(f"  {label:<22} ${c:>9.2f}  {pct:>5.1f}%")
         lines.append(f"  {'-'*22} {'-'*10}  {'-'*6}")

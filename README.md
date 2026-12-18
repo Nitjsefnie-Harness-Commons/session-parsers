@@ -23,6 +23,15 @@ pip install ./session_parsers-1.0.1-py3-none-any.whl
 
 Each takes `--help`, and each reports its own version with `--version`.
 
+`parse-session --cache` prices each request the way claudit does, at the
+rates for its own model, timestamp and serving provider (`message.provider`)
+in `session_parsers/pricing.json`, a verbatim copy of claudit's
+`src/pricing.json`: long-context bands apply per request, cache writes with
+no `ephemeral_5m`/`ephemeral_1h` split bill at the 1-hour rate, and each web
+search adds its per-search fee. A model no rate row matches is priced at a
+fallback rate that a `NOTE` line names. Updating the rates means copying
+claudit's file over that one.
+
 ## Development
 
 ```sh
