@@ -63,6 +63,9 @@ Examples:
 
 __version__ = "1.4.1"
 
+import functools
+import importlib
+import importlib.util
 import io
 import json
 import lzma
@@ -75,6 +78,23 @@ from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from collections import Counter, defaultdict
 from typing import TextIO
+
+
+def _sibling(name: str):
+    if __package__:
+        return importlib.import_module(f"{__package__}.{name}")
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(f"{name}.py"))
+    if spec is None or spec.loader is None:
+        raise ImportError(f"no {name}.py beside {__file__}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@functools.cache
+def _wire_edits():
+    return _sibling("_wire_edits")
+
 
 # wire.jsonl files may be stored plain or transparently xz-compressed (the R2
 # bucket archives them per-object as `wire.jsonl.xz`). xz is stdlib (`lzma`),
@@ -1189,65 +1209,8 @@ def compute_commands(events: list[dict]) -> str:
 
 
 def compute_edits(events: list[dict], verbose: bool = False) -> str:
-    """Summarize all StrReplaceFile calls."""
-    lines = ["EDITS", "=" * 40]
-    per_file: dict[str, dict[str, int]] = defaultdict(
-        lambda: {"count": 0, "added": 0, "removed": 0})
-    total_count = 0
-
-    for e in events:
-        if not (e["type"] == "tool_call" and e.get(
-                "tool_name") in ("StrReplaceFile", "Edit")):
-            continue
-        inp = e.get("tool_input", {})
-        path = inp.get("path", "?")
-        edits = inp.get("edit", [])
-        if not isinstance(edits, list):
-            edits = [edits] if edits else []
-
-        count = len(edits)
-        total_count += count
-        per_file[path]["count"] += count
-
-        for edit in edits:
-            if not isinstance(edit, dict):
-                continue
-            old_text = edit.get("old", "")
-            new_text = edit.get("new", "")
-            # Rough line count estimate
-            old_lines = old_text.count("\n") + 1 if old_text else 0
-            new_lines = new_text.count("\n") + 1 if new_text else 0
-            per_file[path]["removed"] += old_lines
-            per_file[path]["added"] += new_lines
-
-            if verbose:
-                old_preview = old_text
-                new_preview = new_text
-            else:
-                old_preview = old_text[:100] + \
-                    ("..." if len(old_text) > 100 else "")
-                new_preview = new_text[:100] + \
-                    ("..." if len(new_text) > 100 else "")
-            lines.append(f"L{e['line']:<4} [{short_time(e['ts'])}] {path}")
-            lines.append(f"  - {old_preview!r}")
-            lines.append(f"  + {new_preview!r}")
-            lines.append("")
-
-    if total_count == 0:
-        lines.append("(no edits found)")
-        return "\n".join(lines)
-
-    lines.append("PER-FILE SUMMARY")
-    lines.append("-" * 40)
-    lines.append(f"  {'edits':>5}  {'+lines':>7}  {'-lines':>7}  path")
-    rows = sorted(per_file.items(
-    ), key=lambda kv: (-kv[1]["count"], -(kv[1]["added"] + kv[1]["removed"])))
-    for path, stat in rows:
-        lines.append(
-            f"  {stat['count']:>5}  {stat['added']:>7}  {stat['removed']:>7}  {path}")
-    lines.append("")
-    lines.append(f"TOTAL: {total_count} edits across {len(per_file)} files")
-    return "\n".join(lines)
+    """Summarize all StrReplaceFile and Edit calls."""
+    return _wire_edits().compute(events, short_time, verbose)
 
 
 def compute_writes(events: list[dict], verbose: bool = False) -> str:
