@@ -420,6 +420,14 @@ def test_reply_latency_reads_images_and_usage_free_lines_from_the_file(tmp):
     assert [(dur, ev["line"]) for dur, ev, _model in pairs] == [(2.0, 1)]
 
 
+def test_reply_latency_ends_at_an_assistant_rate_limit_record_whatever_its_message_role(tmp):
+    limit = {**_asst_rec("", 5, "a1", isApiErrorMessage=True, error="rate_limit"), "message": {"content": "x"}}
+    path = _jsonl(os.path.join(tmp, "s.jsonl"), [_user_rec("p", 0, "u1"), limit, _asst_rec("ok", 7, "a2")])
+    events, meta = _PS.extract_events(path)
+
+    assert _PS._collect_reply_latency_pairs(events, None, None, None, meta) == []
+
+
 def test_reply_latency_replayed_prompt_is_invisible(tmp):
     """A re-dispatch replays the user record (same uuid, ORIGINAL ts) later on."""
     def build(second_uuid):

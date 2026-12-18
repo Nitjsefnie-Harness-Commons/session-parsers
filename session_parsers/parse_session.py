@@ -730,6 +730,9 @@ def _process_record_objs(objs, line_num, events, meta_events,
         msg = obj.get("message", {})
         role = msg.get("role", "")
         content = msg.get("content", "")
+        # `in` first: cheaper than .get on the common record. The record type decides, not the role.
+        if "isApiErrorMessage" in obj and obj["isApiErrorMessage"] is True and msg_type == "assistant":
+            meta_events.append(_api_error_marker(obj, line_num, ts))
 
         if role == "user":
             events.extend(_parse_user_content(
@@ -737,9 +740,6 @@ def _process_record_objs(objs, line_num, events, meta_events,
                 obj.get("uuid", ""), obj.get("taskDelivery"), meta_events
             ))
         elif role == "assistant":
-            # `in` first: cheaper than .get on the common record.
-            if "isApiErrorMessage" in obj and obj["isApiErrorMessage"] is True and msg_type == "assistant":
-                meta_events.append(_api_error_marker(obj, line_num, ts))
             usage = msg.get("usage")
             if usage:
                 usage = _flatten_usage(usage)
