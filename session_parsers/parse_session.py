@@ -150,8 +150,9 @@ def _sibling(name: str):
 
 
 _prompts = _sibling("_session_prompts")
-_is_prompt_text, _is_prompt_record, _prompt_lines, _ctx_turn_records = (
-    _prompts.is_prompt_text, _prompts.is_prompt_record, _prompts.prompt_lines, _prompts.ctx_turn_records)
+_is_prompt_text, _is_prompt_record, _prompt_lines, _ctx_turn_records, _MESSAGE_TYPES = (
+    _prompts.is_prompt_text, _prompts.is_prompt_record, _prompts.prompt_lines, _prompts.ctx_turn_records,
+    _prompts.MESSAGE_TYPES)
 
 # Session JSONLs may be stored plain or transparently xz-compressed (the R2
 # bucket archives them per-object as `<name>.jsonl.xz`). xz decompression is
@@ -198,11 +199,10 @@ def short_time(ts: str) -> str:
     return dt.strftime("%Y-%m-%d %H:%M:%S")
 
 
-# Message types to skip outright — noise, no event or meta record emitted.
-# `api-request-blob` is a snapshot of an API request: it replays blocks the
-# transcript already holds, with no timestamp or uuid, so as events the copies
-# would shadow the real tool calls in link_pairs.
-_SKIP_MSG_TYPES = {"progress", "file-history-snapshot", "api-request-blob"}
+# A record of any type but `_MESSAGE_TYPES` with no _META_HANDLERS entry is noise
+# and skipped: progress, file-history-snapshot, and api-request-blob, a snapshot
+# of an API request whose replayed blocks (no timestamp or uuid) would shadow
+# the real tool calls in link_pairs.
 
 _LINE_GREP_CHEAT_SHEET = """\
 --line-grep cheat sheet (verified patterns per mode)
@@ -364,14 +364,14 @@ def _parse_user_content(content, tool_use_result, line_num: int, ts: str,
     it carries one (harness-delivered background-task completion,
     ``origin.kind: task-notification``). It rides on the emitted
     ``user_message`` event so the bg-task read detector can credit the
-    delivery as a read (issue #383). A prompt record (`_is_prompt_record`)
-    flags one of its ``user_message`` events ``prompt``; an image prompt with
-    no such text books a ``prompt`` meta event in ``meta_events`` instead.
+    delivery as a read (issue #383). A record `_is_prompt_record` admits (its
+    rule, kept in step here) flags one of its ``user_message`` events ``prompt``;
+    an image prompt with no such text books a ``prompt`` meta event instead.
     """
     if isinstance(content, str):
         ev = {
             "line": line_num, "type": "user_message", "ts": ts, "detail": content,
-            "uuid": rec_uuid, "prompt": content[:1].isalnum() or _is_prompt_text(content),
+            "uuid": rec_uuid, "prompt": content[:1].isalnum() or _is_prompt_text(content),  # shortcut: repeats is_prompt_text's first test to save a call per record (~0.2% of --stats); drop it once the perf budget has room
         }
         if task_delivery is not None:
             ev["taskDelivery"] = task_delivery
@@ -719,17 +719,15 @@ def _process_record_objs(objs, line_num, events, meta_events,
             rec_uuid = obj.get("uuid")
             if rec_uuid:
                 if rec_uuid in seen_uuids:
-                    if msg_type == "user" and _is_prompt_record(obj):  # a directory sums each file's prompts
+                    if _is_prompt_record(obj):  # a directory sums each file's prompts
                         meta_events.append({"type": "prompt", "line": line_num, "ts": ts})
                     continue
                 seen_uuids.add(rec_uuid)
 
-        if msg_type in _SKIP_MSG_TYPES:
-            continue
-
-        handler = _META_HANDLERS.get(msg_type)
-        if handler:
-            meta_events.append(handler(obj, line_num, ts))
+        if msg_type not in _MESSAGE_TYPES:
+            handler = _META_HANDLERS.get(msg_type)
+            if handler:
+                meta_events.append(handler(obj, line_num, ts))
             continue
 
         msg = obj.get("message", {})

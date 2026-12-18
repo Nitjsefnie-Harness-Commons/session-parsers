@@ -1161,19 +1161,6 @@ def test_context_growth_numbers_turns_and_reports_the_delta(tmp):
         "Total: 3 turns, final context: 3,500 input tokens"
 
 
-def test_context_growth_keeps_the_last_usage_before_a_boundary(tmp):
-    """A turn's context size is its last API call, not the first."""
-    events = [_u("one", 0, 1), _u("two", 4, 4)]
-    meta = [_growth_usage(2, 1, read=1000), _growth_usage(3, 2, read=1500),
-            _growth_usage(5, 4, read=2000)]
-
-    report = _PS.compute_context_growth(events, meta)
-
-    rows = _growth_rows(report)
-    assert [r[4] for r in rows] == ["1,500", "2,000"], rows
-    assert "1,000" not in report, report
-
-
 def test_context_growth_skips_synthetic_usage_records(tmp):
     """A zero-usage `<synthetic>` record never stands for its turn."""
     events = [_u("one", 0, 1)]
@@ -1259,13 +1246,16 @@ _IMAGE = {"type": "image", "source": {"type": "base64", "data": "AAAA"}}
       {"type": "text", "text": "and this"}], True),
     ([{"type": "text", "text": "[Request interrupted by user for tool use]"}], False),
     ([{"type": "text", "text": "one"}, {"type": "text", "text": "two"}, _IMAGE], True),
+    ({**_user_rec("hi", 0, "u1"), "type": "assistant"}, True),  # a record is a message by type,
+    ({**_user_rec("hi", 0, "u1"), "type": "summary"}, False),  # a user record by role
 ])
 def test_prompt_gate_admits_human_text_and_images_only(tmp, content, is_prompt):
-    path = _jsonl(os.path.join(tmp, "gate.jsonl"), [_user_rec(content, 0, "u1")])
+    rec = content if isinstance(content, dict) else _user_rec(content, 0, "u1")
+    path = _jsonl(os.path.join(tmp, "gate.jsonl"), [rec])
 
     events, meta = _PS.extract_events(path)
 
-    assert _PS._is_prompt_record(_user_rec(content, 0, "u1")) is is_prompt
+    assert _PS._is_prompt_record(rec) is is_prompt
     assert len(_PS._prompt_lines(events, meta)) == is_prompt, (events, meta)
 
 
@@ -1276,6 +1266,7 @@ def _usage_rec(at, uuid, read):
 
 
 def test_context_growth_splits_turns_at_prompts_and_stats_counts_them(tmp):
+    """A turn's size is its last call before the next prompt: L4, not L2."""
     notification = _user_rec("<task-notification><task-id>b1</task-id>"
                              "<status>completed</status></task-notification>", 60, "u2")
     path = _jsonl(os.path.join(tmp, "prompts.jsonl"), [
