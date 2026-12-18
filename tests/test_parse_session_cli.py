@@ -738,13 +738,6 @@ def test_run_segment_agents_and_full_force_verbose(tmp):
         assert args.verbose is True
 
 
-def test_run_segment_falls_back_to_a_plain_event_dump(tmp):
-    output = _PS._run_segment(_ns(), _segment_events(), [])
-
-    assert len(output.splitlines()) == 3, output
-    assert "USER: hello" in output, output
-
-
 def test_run_segment_applies_the_path_tool_and_range_filters(tmp):
     # `beta` matches the Read, not the Bash command.
     for flags, present, absent in (
@@ -836,17 +829,33 @@ def test_main_missing_file_exits_one_with_a_message_on_stderr(tmp):
     assert f"File not found: {missing}" in err, err
 
 
-def test_main_stats_mode_reports_the_event_counts(tmp):
-    path = _simple_session(tmp)
+def test_main_api_errors_lists_both_record_shapes_and_keeps_the_assistant_lines(tmp):
+    """An assistant error record gains an --api-errors row and stays an assistant line."""
+    def stub(uuid, second, text, **fields):
+        return _asst_rec(uuid, None, uuid, [{"type": "text", "text": text}], second,
+                         usage={"input_tokens": 0, "output_tokens": 0}, isApiErrorMessage=True, **fields)
+    nested = {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}
+    path = _write_jsonl(tmp, "apierr.jsonl", [
+        _user_rec("u1", None, "run the tests", 0),
+        {"type": "system", "subtype": "api_error", "uuid": "e1", "timestamp": TS.format(5), "level": "error",
+         "error": {"status": 529, "error": nested}, "retryInMs": 1000, "retryAttempt": 1, "maxRetries": 10},
+        stub("a1", 10, "API Error: 529 Overloaded", apiErrorStatus=529, error="server_error"),
+        _user_rec("u2", None, "try again", 20),
+        stub("a2", 21, "You've hit your session limit · resets 3pm", error="rate_limit")])
 
-    code, out, err = _run_main(tmp, [path, "--stats"])
+    code, out, err = _run_main(tmp, [path, "--api-errors", "--and", "--stats"])
 
-    assert code is None, code
-    assert err == "", err
-    assert "SESSION STATISTICS" in out, out
-    assert "User msgs:  1" in out, out
-    assert "Tool calls: 1" in out, out
-    assert "Results:    1 (0 errors)" in out, out
+    assert (code, err) == (None, ""), (code, err)
+    assert out.split("\n===== --stats =====\n")[0].splitlines()[1:] == [  # the system row unwraps error.error.error
+        "===== --api-errors =====", "API ERRORS", "=" * 40,
+        "L2    [2026-07-30 12:00:05] system     kind=overloaded  status=529  type=overloaded_error  attempt=1/10"
+        "  retryIn=1000ms", "  msg: Overloaded",
+        "L3    [2026-07-30 12:00:10] assistant  kind=overloaded", "  msg: API Error: 529 Overloaded",
+        "L5    [2026-07-30 12:00:21] assistant  kind=rate_limit", "  msg: You've hit your session limit · resets 3pm",
+        "Total: 3 API errors, rate-limit hits (account cap): 1"], out
+    assert "SESSION STATISTICS" in out and "Asst msgs:  2" in out, out
+    default = _run_main(tmp, [path])[1]
+    assert re.findall(r"^L(\d) .*ASSISTANT", default, re.M) == ["3", "5"], default
 
 
 def test_main_branches_mode_reads_the_raw_records(tmp):
@@ -948,18 +957,6 @@ def test_main_rejects_a_directory_with_no_jsonl(tmp):
 
     assert code == 1, code
     assert "No *.jsonl files under" in err, err
-
-
-def test_main_chained_segments_print_both_labelled_reports(tmp):
-    path = _simple_session(tmp)
-
-    code, out, _err = _run_main(tmp, [path, "--commands", "--and", "--stats"])
-
-    assert code is None, code
-    assert "===== --commands =====" in out, out
-    assert "===== --stats =====" in out, out
-    # The load happens once and both segments see it.
-    assert out.index("--commands") < out.index("--stats")
 
 
 def test_main_rejects_a_malformed_chain(tmp):

@@ -22,7 +22,7 @@ Tool-specific filters:
 
 Analysis modes:
     --agent-tasks       async Agent launches (agentId, output file, completion)
-    --api-errors        API errors separate from tool errors (system/api_error)
+    --api-errors        API errors, system and assistant records, each with a kind
     --bg-tasks          background Bash task lifecycle (launch/notify/read).
                         Sections: normal lifecycle, LAUNCHED BUT NEVER NOTIFIED
                         (still running or lost), NOTIFIED BUT NEVER READ (result
@@ -153,6 +153,8 @@ _prompts = _sibling("_session_prompts")
 _is_prompt_text, _is_prompt_record, _prompt_lines, _ctx_turn_records, _MESSAGE_TYPES = (
     _prompts.is_prompt_text, _prompts.is_prompt_record, _prompts.prompt_lines, _prompts.ctx_turn_records,
     _prompts.MESSAGE_TYPES)
+_api_errors = _sibling("_session_api_errors")
+_api_error_marker = _api_errors.marker
 
 # Session JSONLs may be stored plain or transparently xz-compressed (the R2
 # bucket archives them per-object as `<name>.jsonl.xz`). xz decompression is
@@ -740,6 +742,9 @@ def _process_record_objs(objs, line_num, events, meta_events,
                 obj.get("uuid", ""), obj.get("taskDelivery"), meta_events
             ))
         elif role == "assistant":
+            # `in` first: cheaper than .get on the common record.
+            if "isApiErrorMessage" in obj and obj["isApiErrorMessage"] is True and msg_type == "assistant":
+                meta_events.append(_api_error_marker(obj, line_num, ts))
             usage = msg.get("usage")
             if usage:
                 usage = _flatten_usage(usage)
@@ -778,7 +783,8 @@ def extract_events(
     - events: conversational events (user/assistant/tool_call/tool_result/thinking)
     - meta_events: queue-operation, system/*, attachment, permission-mode,
       last-prompt — plus assistant usage records (as ``assistant_usage`` meta
-      events) that are needed for per-turn token accounting.
+      events) that are needed for per-turn token accounting, and an
+      ``api_error_message`` meta event per assistant API-error record.
 
     line_filter: optional pre-parse regex applied to the raw JSONL text. Lines
     not matching the pattern are skipped without json.loads — useful as a
@@ -3293,41 +3299,8 @@ def compute_compact(meta_events: list[dict]) -> str:
 
 
 def compute_api_errors(meta_events: list[dict]) -> str:
-    """API errors separate from tool errors (system/api_error)."""
-    lines = ["API ERRORS", "=" * 40]
-    found = 0
-    for m in meta_events:
-        if m["type"] != "system" or m.get("subtype") != "api_error":
-            continue
-        found += 1
-        raw = m["raw"]
-        err = raw.get("error") or {}
-        status = err.get("status", "?")
-        inner = err.get("error") or {}
-        inner_inner = inner.get("error") or {}
-        err_type = (
-            inner_inner.get("type")
-            or inner.get("type")
-            or err.get("type")
-            or "?"
-        )
-        err_msg = inner_inner.get("message") or ""
-        retry_ms = raw.get("retryInMs")
-        retry_attempt = raw.get("retryAttempt")
-        max_retries = raw.get("maxRetries")
-        head = (
-            f"L{m['line']:<4} [{short_time(m['ts'])}] "
-            f"status={status}  type={err_type}  "
-            f"attempt={retry_attempt}/{max_retries}"
-        )
-        if isinstance(retry_ms, (int, float)):
-            head += f"  retryIn={retry_ms:.0f}ms"
-        lines.append(head)
-        if err_msg:
-            lines.append(f"  msg: {err_msg[:200]}")
-    if not found:
-        lines.append("(no api_error events)")
-    return "\n".join(lines)
+    """API errors separate from tool errors, both record shapes."""
+    return _api_errors.report(meta_events, short_time)
 
 
 _SLASH_CMD_RE = re.compile(r"<command-name>([^<]+)</command-name>")
@@ -5184,7 +5157,7 @@ def main():
     # Analysis modes (alphabetical)
     analysis_group = parser.add_argument_group("analysis modes")
     analysis_group.add_argument("--agent-tasks", action="store_true", help="Async Agent launches (agentId, output file, completion)")
-    analysis_group.add_argument("--api-errors", action="store_true", help="API errors (system/api_error)")
+    analysis_group.add_argument("--api-errors", action="store_true", help="API errors (system/api_error and assistant error records)")
     analysis_group.add_argument("--bg-tasks", action="store_true", help="Background Bash task lifecycle (launch/notify/read)")
     analysis_group.add_argument("--branches", action="store_true", help="Conversation-tree rewind branches: genuine forks (collapsing streaming-split + tool_result joins), abandoned branches dumped in full, live branches summarized. Additive — does not change any other mode. --range/--path/--tool don't apply (reconstructs from full session files); --after/--before scope by branch-point time")
     analysis_group.add_argument("--cache", action="store_true", help="Prompt cache hit rate + token totals (per-model)")

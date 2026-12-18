@@ -6,6 +6,8 @@ the shapes the parser emits; nothing touches the filesystem.
 """
 import datetime
 
+import pytest
+
 import _util
 
 _PS = _util.load(_util.script("parse_session.py"))
@@ -18,6 +20,7 @@ _render_hook_success = vars(_PS)["_render_hook_success"]
 _render_hook_blocking_error = vars(_PS)["_render_hook_blocking_error"]
 _render_hook_permission_decision = vars(_PS)["_render_hook_permission_decision"]
 _render_hook_additional_context = vars(_PS)["_render_hook_additional_context"]
+_api_error_marker = vars(_PS)["_api_error_marker"]
 
 _EPOCH = datetime.datetime(2026, 7, 30, 12, 0, 0)
 
@@ -610,44 +613,41 @@ def test_compact_reports_a_session_that_never_compacted(tmp):
 
 # --- compute_api_errors -----------------------------------------------------
 
-def test_api_errors_unwraps_the_doubly_nested_error(tmp):
-    """The real payload nests error.error.error; the outer levels say nothing."""
-    report = _PS.compute_api_errors([
-        _system("api_error", line=4,
-                error={"status": 529,
-                       "error": {"error": {"type": "overloaded_error",
-                                           "message": "Overloaded"}}},
-                retryInMs=1500.0, retryAttempt=2, maxRetries=5),
-    ])
-
-    assert _has(report, "status=529"), report
-    assert _has(report, "type=overloaded_error"), report
-    assert _has(report, "attempt=2/5"), report
-    assert _has(report, "retryIn=1500ms"), report
-    assert _has(report, "msg: Overloaded"), report
+def _api_err(error, text, **fields):
+    """An assistant error record's marker, as extract_events emits it."""
+    rec = {"type": "assistant", "isApiErrorMessage": True, "error": error, **fields,
+           "message": {"model": "<synthetic>", "content": [{"type": "text", "text": text}]}}
+    return _api_error_marker(rec, 1, _ts(1))
 
 
-def test_api_errors_falls_back_through_the_nesting_levels(tmp):
-    report = _PS.compute_api_errors([
-        _system("api_error", line=1, error={"type": "outer_only"}),
-    ])
+@pytest.mark.parametrize("meta, head", [  # retryInMs="soon" is no number, so no retryIn
+    (_api_err("rate_limit", "You've hit your session limit"), "assistant  kind=rate_limit"),
+    (_api_err("rate_limit", "Server is temporarily limiting requests"), "assistant  kind=rate_limit_transient"),
+    (_api_err("server_error", "", apiErrorStatus=529), "assistant  kind=overloaded"),
+    (_api_err("server_error", "", apiErrorStatus="503"), "assistant  kind=server_error"),
+    (_api_err("server_error", "Connection lost mid-response"), "assistant  kind=connection_lost"),
+    (_api_err("invalid_request", "", refusingModel="m"), "assistant  kind=safeguard"),
+    (_api_err("server_error", "Connection lost mid-response", apiError="x", apiErrorStatus=True),
+     "assistant  kind=unknown  error=server_error  apiError=x  apiErrorStatus=true  apiErrorType=?"),
+    (_system("api_error", error={"status": None, "message": "Connection error."}),
+     "system     kind=connection_error  status=None  type=?  attempt=None/None"),
+    (_system("api_error", error={"status": 429}, retryInMs="soon"),
+     "system     kind=rate_limit_transient  status=429  type=?  attempt=None/None"),
+    (_system("api_error", error={"status": "401", "type": "outer_only"}),
+     "system     kind=auth  status=401  type=outer_only  attempt=None/None"),
+    (_system("api_error", error={}), "system     kind=unknown  status=?  type=?  attempt=None/None"),
+])
+def test_api_errors_kinds_each_record_by_the_first_matching_entry(tmp, meta, head):
+    assert _row(_PS.compute_api_errors([meta]), "L1").split("] ", 1)[1] == head, meta
 
-    assert _has(report, "type=outer_only"), report
-    assert _has(report, "status=?"), report
 
-
-def test_api_errors_omits_retry_when_it_is_not_a_number(tmp):
-    report = _PS.compute_api_errors([
-        _system("api_error", line=1, error={}, retryInMs="soon"),
-    ])
-
-    assert not _has(report, "retryIn="), report
-
-
-def test_api_errors_reports_a_clean_session(tmp):
-    report = _PS.compute_api_errors([_system("local_command", line=1)])
-
-    assert _has(report, "(no api_error events)"), report
+def test_api_errors_counts_caps_not_transient_429s_prints_the_outer_message_first_and_skips_other_meta(tmp):
+    report = _PS.compute_api_errors([_api_err("rate_limit", "Limit reached"),
+                                     _api_err("rate_limit", "Request rejected (429)")])
+    assert report.endswith("Total: 2 API errors, rate-limit hits (account cap): 1"), report
+    nested = _system("api_error", error={"message": "outer", "error": {"error": {"message": "nested"}}})
+    assert _PS.compute_api_errors([nested]).splitlines()[3] == "  msg: outer"
+    assert _PS.compute_api_errors([_system("local_command")]).endswith("(no api_error events)")
 
 
 # --- compute_slash ----------------------------------------------------------
