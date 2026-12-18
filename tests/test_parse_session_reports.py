@@ -193,11 +193,13 @@ def test_edits_ignores_non_edit_tools_and_survives_a_non_dict_tool_result(tmp):
 def test_edits_count_lines_from_the_call_unless_a_patch_or_an_error_says_otherwise(tmp):
     patch = {"toolUseResult": {"structuredPatch": [{"lines": ["+a", "+b", "+c"]}]}}
     err = {"is_error": True, "detail": "String to replace not found"}
-    for result, counted in (({}, "+1/-1"), ({"detail": "updated"}, "+1/-1"), (patch, "+3/-0"), (err, "+0/-0"),
-                            ({**err, **patch}, "+0/-0")):
-        edit = {"file_path": "a.py", "old_string": "x = 1\n", "new_string": "x = 2\n", "replace_all": True}
+    one = ("x = 1\n", "x = 2\n")
+    for (old, new), result, counted in (
+            (one, {}, "+1/-1"), (one, {"detail": "updated"}, "+1/-1"), (one, patch, "+3/-0"), (one, err, "+0/-0"), (one, {**err, **patch}, "+0/-0"),
+            (("foo", "foo bar"), {}, "+1/-1"), (("a\nb", "a\nb\nc"), {}, "+2/-1"), (("", "a\nb"), {}, "+2/-0"), (("", "a\nb\n"), {}, "+2/-0"), (("", ""), {}, "+0/-0")):
+        edit = {"file_path": "a.py", "old_string": old, "new_string": new, "replace_all": True}
         report = _PS.compute_edits([_tool_call("Edit", tool_input=edit, paired_result=result)])
-        assert f"{counted} lines across 1 files" in report and f"{counted} lines)" in report, (result, report)
+        assert f"{counted} lines across 1 files" in report and f"{counted} lines)" in report, (old, new, result, report)
 
 
 # --- compute_shell_errors ---------------------------------------------------

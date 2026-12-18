@@ -289,7 +289,7 @@ def request_provider(provider: object) -> str | None:
 
 def request_cost(model: str | None, ts: datetime | None, provider: str | None, *, fresh: int, create: int,
                  read: int, output: int, eph5: int, eph1h: int, searches: int) -> tuple[dict, str | None]:
-    """USD cost by category and the fallback key; unsplit cache writes bill at 1h (SV-COST-SPLIT)."""
+    """USD cost by category and the fallback key; unsplit cache writes bill at 1h."""
     if ts is not None and ts.tzinfo is None:
         ts = ts.replace(tzinfo=timezone.utc)
     rates, fallback = resolve(model, ts, provider)

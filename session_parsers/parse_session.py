@@ -2773,6 +2773,7 @@ def compute_agent_tasks(events: list[dict], meta_events: list[dict]) -> str:
             "result_len": len(detail),
             "notif_result_len": None,
             "fg_result_len": None,
+            "fg_error": False,
         }
         # Foreground agents complete via the synchronous tool_result itself —
         # use that timestamp as the completion signal.
@@ -2877,7 +2878,7 @@ def compute_agent_tasks(events: list[dict], meta_events: list[dict]) -> str:
             lines.append(
                 f"    result delivered in tool result ({entry['fg_result_len']} chars)"
             )
-        elif not entry.get("fg_error"):
+        elif not entry["fg_error"]:
             lines.append("    (output file never read)")
 
     return "\n".join(lines)

@@ -15,7 +15,7 @@ _PS = _util.load(_util.script("parse_session.py"))
 M = 1_000_000
 _SONNET5_ALL = {"input_tokens": M, "cache_creation_input_tokens": 2 * M, "cache_read_input_tokens": M, "output_tokens": M,
                 "cache_creation": {"ephemeral_5m_input_tokens": M, "ephemeral_1h_input_tokens": M}}
-# (model, timestamp, usage, message.provider, claudit's cost); the first six are the issue's snippet.
+# (model, timestamp, usage, message.provider or one per record, claudit's cost); the first six are the issue's snippet.
 _ROWS = [
     ("claude-opus-5-5", "2026-12-01T10:00:01.000Z", {"input_tokens": M, "cache_read_input_tokens": M}, None, 4.20),
     ("claude-haiku-5-5", "2026-12-01T10:00:02.000Z", {"input_tokens": M, "cache_read_input_tokens": M}, None, 0.55),
@@ -35,6 +35,12 @@ _ROWS = [
     ("local/qwen3-coder", "2026-12-01T00:00:00Z", {"input_tokens": M, "output_tokens": M}, None, 0.00),
     ("bonsai-2-27b", "2026-12-01T00:00:00Z", {"input_tokens": M, "output_tokens": M}, None, 0.00),
     ("claude-opus-4-7", "2026-12-01T00:00:00Z", {"input_tokens": M, "server_tool_use": "x"}, 5, 5.00),
+    ("claude-haiku-5-5", "2026-12-01T00:00:00Z", {"input_tokens": 50_000, "cache_read_input_tokens": 60_000}, None, 0.028),
+    ("claude-haiku-5-5", "2026-12-01T00:00:00Z", {"input_tokens": 30_000, "cache_creation_input_tokens": 80_000, "cache_creation": {
+        "ephemeral_5m_input_tokens": 40_000, "ephemeral_1h_input_tokens": 40_000}}, None, 0.08),
+    ("claude-sonnet-5-5", "2026-10-07T18:54:34Z", {"cache_read_input_tokens": M}, None, 0.20),
+    ("claude-sonnet-5-5", "2026-10-07T18:54:35Z", {"cache_read_input_tokens": M}, None, 0.10),
+    ("openai/gpt-oss-120b", "2026-12-01T00:00:00Z", {"input_tokens": M, "output_tokens": M}, [None, "Groq"], 0.75),
 ]
 _FALLBACK = ("claude-xyz-9", "claude-opus-9")
 
@@ -43,10 +49,11 @@ def _report(tmp, rows):
     path = os.path.join(tmp, "s.jsonl")
     with open(path, "w", encoding="utf-8") as fh:
         for n, (model, ts, usage, provider, _cost) in enumerate(rows):
-            message = {"id": f"msg_{n}", "role": "assistant", "model": model, "provider": provider,
-                       "content": [{"type": "text", "text": "hi"}], "usage": usage}
-            fh.write(json.dumps({"type": "assistant", "uuid": f"a{n}", "requestId": f"req_{n}",
-                                 "timestamp": ts, "message": message}) + "\n")
+            for k, each in enumerate(provider if isinstance(provider, list) else [provider]):
+                msg = {"id": f"msg_{n}_{k}", "role": "assistant", "model": model, "provider": each, "usage": usage,
+                       "content": [{"type": "text", "text": "hi"}]}
+                fh.write(json.dumps({"type": "assistant", "uuid": f"a{n}_{k}", "requestId": f"req_{n}", "timestamp": ts,
+                                     "message": msg}) + "\n")
     return _PS.compute_cache(_PS.extract_events(path)[1])
 
 
@@ -68,18 +75,11 @@ def test_each_request_is_priced_at_claudits_rate(tmp, row):
     assert (f"NOTE: no rate row matched {row[0]} " in report) == (row[0] in _FALLBACK)
 
 
-def test_the_issue_snippet_totals_claudits_cost(tmp):
-    report = _report(tmp, _ROWS[:6])
-    assert [_request_cost(report, n) for n in range(6)] == [row[4] for row in _ROWS[:6]]
-    assert {label: _category_cost(report, label) for label in (
-        "Fresh input", "Cache create 5m", "Cache create 1h", "Cache read", "Output", "Web search", "TOTAL")} == {
-        "Fresh input": 4.50, "Cache create 5m": 0.00, "Cache create 1h": 10.00, "Cache read": 0.55,
-        "Output": 0.00, "Web search": 1.00, "TOTAL": 16.05}
+@pytest.mark.parametrize(("rows", "booked"), [
+    (_ROWS[:6], {"Fresh input": 4.50, "Cache create 5m": 0.00, "Cache create 1h": 10.00, "Cache read": 0.55, "Output": 0.00, "Web search": 1.00, "TOTAL": 16.05}),
+    (_ROWS[8:9], {"Fresh input": 2.00, "Cache create 5m": 2.50, "Cache create 1h": 4.00, "Cache read": 0.20, "Output": 10.00})], ids=["the issue snippet", "a split cache write"])
+def test_each_cost_category_gets_its_own_line(tmp, rows, booked):
+    report = _report(tmp, rows)
+    assert [_request_cost(report, n) for n in range(len(rows))] == [row[4] for row in rows]
+    assert {label: _category_cost(report, label) for label in booked} == booked
     assert "NOTE" not in report
-
-
-def test_a_split_cache_write_books_each_ttl_on_its_own_line(tmp):
-    report = _report(tmp, [_ROWS[8]])
-    assert {label: _category_cost(report, label) for label in ("Fresh input", "Cache create 5m", "Cache create 1h",
-            "Cache read", "Output")} == {"Fresh input": 2.00, "Cache create 5m": 2.50, "Cache create 1h": 4.00,
-                                         "Cache read": 0.20, "Output": 10.00}

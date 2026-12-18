@@ -2,9 +2,15 @@
 import difflib
 
 
+def _line_count(text: str) -> int:
+    if not text:
+        return 0
+    return text.count("\n") + (0 if text.endswith("\n") else 1)
+
+
 def replace_churn(old: str, new: str) -> tuple[int, int]:
     if not old:
-        return (new.count("\n") + (0 if new.endswith("\n") else 1) if new else 0), 0
+        return _line_count(new), 0
     # claudit's replace_churn; the sentinel makes a mid-line ending change that line
     a, b = (old + "\0").split("\n"), (new + "\0").split("\n")
     added = removed = 0
