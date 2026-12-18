@@ -34,6 +34,10 @@ parse-pi = "session_parsers.parse_pi:main"
 [tool.setuptools]
 packages = ["session_parsers"]
 
+[tool.setuptools.package-data]
+# claudit's rate data, read by parse_session --cache.
+session_parsers = ["pricing.json"]
+
 [tool.setuptools.dynamic]
 # Single source of truth: the wheel and the package can never disagree.
 version = { attr = "session_parsers.__version__" }
