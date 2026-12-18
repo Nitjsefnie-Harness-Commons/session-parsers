@@ -2149,12 +2149,9 @@ def compute_reply_latency_word(
         for d, prev in examples:
             lines.append(f"      e.g. [{d:6.2f}s] {prev}")
 
-    if not any_hit:
-        lines.append("")
-        lines.append(f'(word "{target}" did not appear in any human prompt)')
-    else:
-        lines.append("")
-        lines.append(f'(total: "{target}" appeared in {grand_with} human prompt(s))')
+    lines.append("")
+    lines.append(f'(total: "{target}" appeared in {grand_with} human prompt(s))' if any_hit
+                 else f'(word "{target}" did not appear in any human prompt)')
     return "\n".join(lines + interrupted)
 
 
@@ -2953,8 +2950,7 @@ def _render_hook_blocking_error(att: dict, verbose: bool) -> list[str]:
         msg = be.get("blockingError", "") or ""
         cmd = be.get("command", "") or ""
     else:
-        msg = str(be)
-        cmd = ""
+        msg, cmd = str(be), ""
     out: list[str] = []
     if cmd:
         out.append(f"  cmd: {_hook_preview(cmd, 400)}")
@@ -3237,11 +3233,7 @@ def compute_shell_errors(events: list[dict]) -> str:
         elif detail:
             detail_preview = detail.replace("\n", " ")[:200]
             lines.append(f"    out: {detail_preview}")
-    if not found:
-        lines.append("(no shell errors found)")
-    else:
-        lines.append("")
-        lines.append(f"Total: {found} shell errors")
+    lines.extend(["", f"Total: {found} shell errors"] if found else ["(no shell errors found)"])
     return "\n".join(lines)
 
 
@@ -4425,13 +4417,9 @@ def _active_mode_flags(args: argparse.Namespace) -> list[str]:
     counts as activating the hooks mode. --hook-event without --hooks
     counts as one mode.
     """
-    active: list[str] = []
-    for name in _MODE_FLAG_NAMES:
-        if getattr(args, name, False):
-            active.append(name)
-    if getattr(args, "hook_event", None):
-        if "hooks" not in active:
-            active.append("hooks")
+    active = [name for name in _MODE_FLAG_NAMES if getattr(args, name, False)]
+    if getattr(args, "hook_event", None) and "hooks" not in active:
+        active.append("hooks")
     return active
 
 
