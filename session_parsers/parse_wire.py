@@ -140,7 +140,8 @@ def parse_timestamp(ts: float | str) -> datetime | None:
     if isinstance(ts, (int, float)):
         return datetime.fromtimestamp(ts, tz=timezone.utc)
     try:
-        return datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)  # a naive stamp is UTC, so it orders against epochs
     except (ValueError, TypeError):
         try:
             return datetime.fromtimestamp(float(ts), tz=timezone.utc)
@@ -1008,10 +1009,12 @@ def format_pair(call: dict, result: dict | None,
 
 def _request_span(meta_events: list[dict]) -> int | None:
     """Seconds between the first and last billed request, halves up as claudit's duration_s casts to bigint."""
-    usages = map(dict.get, meta_events, repeat("token_usage"))  # in C: only a status update carries one, and is_request vets it
-    stamps = [m["ts"] for m in filter(_turns.is_request, compress(meta_events, usages)) if m["ts"]]
-    # Numbers order as they are; only the two ends are parsed, any other stamp is parsed to be ordered.
-    ends = (min(stamps), max(stamps)) if stamps and all(map(isinstance, stamps, repeat((int, float)))) else stamps
+    usages = map(dict.get, meta_events, repeat("token_usage"))  # in C, a prefilter
+    billed = filter(_turns.is_request, compress(meta_events, usages))  # a raw token_usage may be no dict
+    stamps = [m["ts"] for m in billed if m["ts"]]
+    # Numbers order as they are, so only the two ends are parsed; any other stamp is parsed.
+    numeric = all(map(isinstance, stamps, repeat((int, float))))
+    ends = (min(stamps), max(stamps)) if stamps and numeric else stamps
     times = [t for t in map(parse_timestamp, ends) if t]
     return (max(times) - min(times) + timedelta(seconds=0.5)) // timedelta(seconds=1) if times else None
 

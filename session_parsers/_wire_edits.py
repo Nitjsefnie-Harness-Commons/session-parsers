@@ -23,8 +23,8 @@ _line_count = _sibling("_session_edit_churn")._line_count
 
 def _call_edits(inp: dict) -> list:
     """A legacy `edit` (one object or a list), else kimi-code's old_string/new_string as one edit."""
-    if "edit" not in inp and "old_string" in inp and "new_string" in inp:
-        return [{"old": inp["old_string"], "new": inp["new_string"]}]
+    if "edit" not in inp and ("old_string" in inp or "new_string" in inp):
+        return [{"old": inp.get("old_string"), "new": inp.get("new_string")}]
     edits = inp.get("edit", [])
     return edits if isinstance(edits, list) else [edits] if edits else []
 
@@ -51,8 +51,7 @@ def compute(events: list[dict], short_time: Callable[[float | str], str], verbos
         for edit in edits:
             if not isinstance(edit, dict):
                 continue
-            old_text = edit.get("old", "")
-            new_text = edit.get("new", "")
+            old_text, new_text = (t if isinstance(t, str) else "" for t in map(edit.get, ("old", "new")))
             if not errored:
                 per_file[path]["removed"] += _line_count(old_text)
                 per_file[path]["added"] += _line_count(new_text)
