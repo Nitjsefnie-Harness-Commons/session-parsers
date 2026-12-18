@@ -944,20 +944,37 @@ def mode_context_growth(events, args, emit):
     if not reqs:
         emit("no token_count records")
         return 0
-    emit("%-6s %-8s %-16s %14s %12s %12s" % ("#", "time", "model", "context in",
-                                             "output", "delta in"))
-    prev = None
+    turn_of = _turns.locator(_turns.delimit(events))
+    emit("%-6s %-6s %-8s %-16s %14s %12s %12s" % ("#", "turn", "time", "model", "context in",
+                                                  "output", "delta in"))
+    prev, last = None, {}
     for i, req in enumerate(reqs, 1):
-        size = (req["cumulative"] or {}).get("input_tokens", 0)
-        # Context fed to THIS request = its own input delta is not the context;
-        # the request's prompt size is the delta's input_tokens.
+        # A request's prompt size is its input_tokens delta, cached and written input included.
         prompt = req["usage"].get("input_tokens", 0)
         delta = "" if prev is None else "%+d" % (prompt - prev)
         prev = prompt
-        emit("%-6d %-8s %-16s %14s %12s %12s" % (
-            i, fmt_ts(req["ts"]), (req.get("model") or "-")[:16],
+        turn = turn_of(req)
+        number = turn["number"] if turn else "-"
+        if turn and prompt > 0 and (number not in last or req["line"] > last[number]["line"]):
+            last[number] = req
+        emit("%-6d %-6s %-8s %-16s %14s %12s %12s" % (
+            i, number, fmt_ts(req["ts"]), (req.get("model") or "-")[:16],
             f"{prompt:,}", f"{req['usage'].get('output_tokens', 0):,}", delta))
-        del size
+    if not last:
+        return 0
+    emit("")
+    emit("PER TURN  (each turn's last request with input)")
+    emit("%-6s %-8s %-7s %14s %12s %12s" % ("turn", "time", "line", "context in", "output", "delta in"))
+    prev = 0
+    for number in sorted(last):
+        req = last[number]
+        prompt = req["usage"].get("input_tokens", 0)
+        emit("%-6d %-8s L%-6d %14s %12s %12s" % (
+            number, fmt_ts(req["ts"]), req["line"], f"{prompt:,}",
+            f"{req['usage'].get('output_tokens', 0):,}", f"{prompt - prev:+,}"))
+        prev = prompt
+    emit("")
+    emit("Total: %d turns, final context: %s input tokens" % (len(last), f"{prev:,}"))
     return 0
 
 
@@ -1299,7 +1316,7 @@ def build_parser():
     m.add_argument("--cache", action="store_true",
                    help="token totals + API-rate cost, per model")
     m.add_argument("--context-growth", action="store_true",
-                   help="prompt size per request over time")
+                   help="prompt size per request and per turn")
     m.add_argument("--turns", action="store_true",
                    help="per-turn duration, time-to-first-token, aborted and open turns")
     m.add_argument("--latency", action="store_true",

@@ -226,6 +226,10 @@ _SPAN = [_meta_line(_ts(0), "s-1"), _at(0.1, _ST), _model_line(_ts(0.2), "gpt-5.
          _tok(65, (2500, 0, 200), (1500, 0, 100)), _at(300, _DONE)]
 _SEARCHED = [*_SPAN[:5], _at(70, "web_search_call", "response_item"), _tok(90.5, (2500, 0, 200), (1500, 0, 100)), _SPAN[5]]
 _STATS = r"Start|End|Duration|Req span|Turns|BILLED"
+_GROWTH = [_meta_line(_ts(0), "s-1"), _model_line(_ts(0.05), "gpt-5.6-luna"), _tok(0.1, (800, 0, 100), (800, 0, 100)), _at(0.2, _ST),
+           _tok(5, (1800, 0, 200)), _tok(9, (3300, 1000, 300), (1500, 1000, 100)), _at(10, _DONE), _at(60, _ST),
+           *[_tok(65 + n, (5300, 2500, 400), (2000, 1500, 100)) for n in (0, 2)], _at(70, _DONE)]
+_GROWTH.insert(9, _SEARCHED[5])  # a search, then a snapshot that does not advance: no request row
 
 
 @pytest.mark.parametrize("records,mode,rows,shown", [
@@ -240,6 +244,10 @@ _STATS = r"Start|End|Duration|Req span|Turns|BILLED"
                                 "Turns: 1 completed, 0 aborted, 0 open", "BILLED REQUESTS: 2 (see --cache for tokens and cost)"]),
     (_SEARCHED, "--stats", "Req|BILLED", ["Req span: 1m 26s (wall, request span)", "BILLED REQUESTS: 2 (see --cache for tokens and cost)"]),
     (_SPAN[:2] + _SPAN[5:], "--stats", "Duration|Req|BILLED", ["Duration: 5m 00s (wall, event span)"]),
+    (_GROWTH, "--context-growth", r"\d|Total", ["1 - 10:00:00 gpt-5.6-luna 800 100", "2 1 10:00:05 gpt-5.6-luna 1,000 100 +200",
+                                                "3 1 10:00:09 gpt-5.6-luna 1,500 100 +500", "4 2 10:01:05 gpt-5.6-luna 2,000 100 +500",
+                                                "1 10:00:09 L6 1,500 100 +1,500", "2 10:01:05 L9 2,000 100 +500",
+                                                "Total: 2 turns, final context: 2,000 input tokens"]),
 ])
 def test_turn_reports_match_claudit(tmp, capsys, records, mode, rows, shown):
     assert _PC.main([_write(tmp, "rollout.jsonl", records), mode]) == 0
