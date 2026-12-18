@@ -150,7 +150,6 @@ def test_edits_aggregates_per_file_and_totals_the_lines(tmp):
         _edit("same.py", added=1, removed=0, line=3, replace_all=True),
         _edit("b.py", added=2, removed=4, line=4),
     ])
-
     # One row for the file, carrying three edits — not three rows.
     assert report.count("\n      3     0        3        0  same.py") == 1 and "[replace_all]" in report, report
     assert "TOTAL: 4 edits (4 accepted, 0 user-modified), +5/-4 lines across 2 files" in report, report

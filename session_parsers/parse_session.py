@@ -1535,6 +1535,8 @@ def compute_cache(meta_events: list[dict]) -> str:
     cost_totals: dict[str, float] = dict.fromkeys(("fresh", "create_5m", "create_1h", "read", "output", "web_search"), 0.0)
     fallback_models: dict[str, str] = {}
     for r in per_request.values():
+        # Unsplit writes are priced at the 1h rate, so the tables show them in that column.
+        r["eph1h"] += max(0, r["create"] - r["eph5"] - r["eph1h"])
         costs, fallback = _pricing().request_cost(
             r["model"], parse_timestamp(r["first_ts"]), r["provider"], fresh=r["fresh"], create=r["create"],
             read=r["read"], output=r["output"], eph5=r["eph5"], eph1h=r["eph1h"], searches=r["searches"])

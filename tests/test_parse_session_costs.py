@@ -83,3 +83,13 @@ def test_each_cost_category_gets_its_own_line(tmp, rows, booked):
     assert [_request_cost(report, n) for n in range(len(rows))] == [row[4] for row in rows]
     assert {label: _category_cost(report, label) for label in booked} == booked
     assert "NOTE" not in report
+
+
+@pytest.mark.parametrize(("split", "shown"), [
+    ({}, ["1,000,000", "0"]),
+    ({"ephemeral_5m_input_tokens": 400_000, "ephemeral_1h_input_tokens": 100_000}, ["600,000", "400,000"]),
+    ({"ephemeral_5m_input_tokens": 300_000, "ephemeral_1h_input_tokens": 700_000}, ["700,000", "300,000"])], ids=["unsplit", "partly split", "split"])
+def test_top_tables_show_a_cache_write_in_the_column_it_was_priced_at(tmp, split, shown):
+    report = _report(tmp, [("claude-opus-4-7", "2026-12-01T10:00:03Z", {"cache_creation_input_tokens": M, "cache_creation": split}, None, 0)])
+    by_output, by_create = [line.split()[4:9] for line in report.splitlines() if " req_0 " in line]
+    assert (by_output[2:4], by_create[:2]) == (shown, shown), report
