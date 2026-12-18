@@ -31,7 +31,7 @@ class ShellWord(str):
     unquoted_expansion: bool
     double_paren: bool
     brace_unknown: bool
-    brace_raw: str
+    brace_raw: str | None
 
     def __new__(cls, value: str, literal: bool = True, operator: bool = False) -> "ShellWord":
         word = super().__new__(cls, value)
@@ -40,6 +40,8 @@ class ShellWord(str):
         word.expansion = value
         word.unquoted_expansion = False
         word.double_paren = False
+        word.brace_unknown = False
+        word.brace_raw = None
         return word
 
 

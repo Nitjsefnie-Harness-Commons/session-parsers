@@ -172,7 +172,7 @@ class _Scan:
             if _words.literal_path(path) or _paths.looks_like_path(path):
                 self.add(path)
 
-    def _captured(self, prefix: list[str], inner: list) -> None:
+    def _captured(self, prefix: list[str], inner: list[ShellWord]) -> None:
         """A `NAME=$( … )` capture's inner commands run for real: their writes join this scan's."""
         if self.depth >= _words.MAX_NESTED_GROUP_DEPTH:
             return
