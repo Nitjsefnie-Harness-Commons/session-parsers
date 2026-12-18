@@ -852,7 +852,11 @@ def mode_edits(events, args, emit):
 
 
 def _rate_text(rate):
-    return "%.2f" % rate if round(rate, 2) == rate else repr(rate)
+    """Two places, else plain decimals to the last digit repr() gives."""
+    if round(rate, 2) == rate:
+        return "%.2f" % rate
+    digits, _, exponent = repr(rate).partition("e")
+    return "%.*f" % (max(0, len(digits.partition(".")[2]) - int(exponent or 0)), rate)
 
 
 def mode_cache(events, args, emit):

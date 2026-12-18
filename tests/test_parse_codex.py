@@ -88,8 +88,8 @@ _COST_ROWS = [  # (requests, extra argv, expected costs, lines shown, estimate n
     ([("2026-12-01T00:00:00Z", "gpt-6.1-sol", 272_000, 0, 0, 0), ("2026-12-01T00:01:00Z", "GPT6.1-Sol", 300_000, 0, 0, 1_000),
       ("2026-12-01T00:02:00Z", "gpt-9-zeta", 300_000, 0, 0, 1_000)], [], {"gpt-6.1-sol": 0.544, "GPT6.1-Sol": 1.215, "gpt-9-zeta": 3.0375}, [], 1),
     (_SNIPPET[:1], ["--rates", "output=100"], {"gpt-6.1-sol": 0.129}, ["in=2.00 cached=0.10 write=2.50 out=100.00  [--rates override]"], 0),
-    ([("2026-12-01T10:00:05Z", "gpt-9-zeta", *_ONE)], ["--rates", "input=1,cached=0.125,cache_write=1,output=1.25"],
-     {"gpt-9-zeta": 0.0225}, ["in=1.00 cached=0.125 write=1.00 out=1.25  [--rates override]"], 0),
+    ([("2026-12-01T10:00:05Z", "gpt-9-zeta", *_ONE)], ["--rates", "input=1,cached=0.125,cache_write=0.00001,output=1.25"],
+     {"gpt-9-zeta": 0.0225}, ["in=1.00 cached=0.125 write=0.00001 out=1.25  [--rates override]"], 0),
     # A fork's leading requests take the file's first declared model, by line, not timestamp.
     (_FORK, [], {"gpt-5.6-luna": 0.015, "gpt-5.6-terra": 0.05, "TOTAL": 0.065}, [], 0),
     ([_FORK[0], _FORK[3], ("2026-09-01T09:00:00Z", "gpt-5.6-luna", *_ONE)], [], {"gpt-5.6-terra": 0.1, "gpt-5.6-luna": 0.005}, [], 0),
