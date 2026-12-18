@@ -132,39 +132,28 @@ def _edit(path, added, removed, line=1, user_modified=False, **inp):
     )
 
 
-def test_edits_totals_added_and_removed_lines(tmp):
-    report = _PS.compute_edits([
-        _edit("a.py", added=3, removed=1, line=1),
-        _edit("b.py", added=2, removed=4, line=2),
-    ])
-
-    assert _has(report, "a.py"), report
-    assert _has(report, "b.py"), report
-    # 5 added, 5 removed across the two files.
-    assert "5" in report, report
-
-
-def test_edits_separates_accepted_from_user_modified(tmp):
-    """A user-modified edit is not what the model wrote."""
-    report = _PS.compute_edits([
-        _edit("a.py", added=1, removed=0, line=1),
-        _edit("a.py", added=1, removed=0, line=2, user_modified=True),
-    ])
-
-    assert "USER-MODIFIED" in report, report
+def test_edits_separates_accepted_from_user_modified_and_failed(tmp):
+    """A user-modified edit is not what the model wrote; an errored one wrote nothing and is no edit to the file."""
+    failed = dict(_edit("a.py", added=1, removed=0, line=3), paired_result={"is_error": True, "detail": "String to replace not found"})
+    for edits, present, absent in (
+            ([_edit("a.py", 1, 0, line=1), _edit("a.py", 1, 0, line=2, user_modified=True)], ["USER-MODIFIED", "TOTAL: 2 edits (1 accepted, 1 user-modified)"], ["failed"]),
+            ([_edit("a.py", 1, 0, line=1), failed], ["[ERROR]", "    1     0        1        0  a.py", "TOTAL: 1 edits (1 accepted, 0 user-modified, 1 failed)"], []),
+            ([failed], ["[ERROR]", "(no edit applied; 1 failed)"], ["TOTAL", "PER-FILE", "(no edits found)"])):
+        report = _PS.compute_edits(edits)
+        assert all(p in report for p in present) and not any(x in report for x in absent), (present, absent, report)
 
 
-def test_edits_aggregates_per_file(tmp):
+def test_edits_aggregates_per_file_and_totals_the_lines(tmp):
     report = _PS.compute_edits([
         _edit("same.py", added=1, removed=0, line=1),
         _edit("same.py", added=1, removed=0, line=2),
         _edit("same.py", added=1, removed=0, line=3, replace_all=True),
+        _edit("b.py", added=2, removed=4, line=4),
     ])
 
     # One row for the file, carrying three edits — not three rows.
-    assert report.count("same.py") >= 1, report
-    assert "3" in report, report
-    assert "replace_all" in report, report
+    assert report.count("\n      3     0        3        0  same.py") == 1 and "[replace_all]" in report, report
+    assert "TOTAL: 4 edits (4 accepted, 0 user-modified), +5/-4 lines across 2 files" in report, report
 
 
 def test_edits_truncates_long_strings_unless_verbose(tmp):
@@ -199,7 +188,7 @@ def test_edits_count_lines_from_the_call_unless_a_patch_or_an_error_says_otherwi
             (("foo", "foo bar"), {}, "+1/-1"), (("a\nb", "a\nb\nc"), {}, "+2/-1"), (("", "a\nb"), {}, "+2/-0"), (("", "a\nb\n"), {}, "+2/-0"), (("", ""), {}, "+0/-0")):
         edit = {"file_path": "a.py", "old_string": old, "new_string": new, "replace_all": True}
         report = _PS.compute_edits([_tool_call("Edit", tool_input=edit, paired_result=result)])
-        assert f"{counted} lines across 1 files" in report and f"{counted} lines)" in report, (old, new, result, report)
+        assert (f"{counted} lines across 1 files" in report) == (not result.get("is_error")) and f"{counted} lines)" in report, (old, new, result, report)
 
 
 # --- compute_shell_errors ---------------------------------------------------

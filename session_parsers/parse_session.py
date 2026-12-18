@@ -1268,6 +1268,7 @@ def compute_edits(events: list[dict], verbose: bool = False) -> str:
     )
     total_accepted = 0
     total_modified = 0
+    total_failed = 0
     total_added = 0
     total_removed = 0
 
@@ -1286,19 +1287,24 @@ def compute_edits(events: list[dict], verbose: bool = False) -> str:
         if not isinstance(tur, dict):
             tur = {}
         user_modified = bool(tur.get("userModified"))
-        added, removed = (0, 0) if call_errored(e) else _edit_churn().edit_lines(inp, tur.get("structuredPatch") or [])
+        errored = call_errored(e)
+        added, removed = (0, 0) if errored else _edit_churn().edit_lines(inp, tur.get("structuredPatch") or [])
 
-        stat = per_file[path]
-        stat["count"] += 1
-        stat["added"] += added
-        stat["removed"] += removed
-        if user_modified:
-            stat["modified_count"] += 1
-            total_modified += 1
+        # An errored call changed nothing: it is listed below but is no edit to the file.
+        if errored:
+            total_failed += 1
         else:
-            total_accepted += 1
-        total_added += added
-        total_removed += removed
+            stat = per_file[path]
+            stat["count"] += 1
+            stat["added"] += added
+            stat["removed"] += removed
+            if user_modified:
+                stat["modified_count"] += 1
+                total_modified += 1
+            else:
+                total_accepted += 1
+            total_added += added
+            total_removed += removed
 
         if verbose:
             old_preview = old
@@ -1321,7 +1327,7 @@ def compute_edits(events: list[dict], verbose: bool = False) -> str:
         lines.append("")
 
     if total_accepted + total_modified == 0:
-        lines.append("(no edits found)")
+        lines.append(f"(no edit applied; {total_failed} failed)" if total_failed else "(no edits found)")
         return "\n".join(lines)
 
     # Per-file summary
@@ -1341,9 +1347,10 @@ def compute_edits(events: list[dict], verbose: bool = False) -> str:
                 f"{stat['added']:>7}  {stat['removed']:>7}  {path}"
             )
         lines.append("")
+        failed_note = f", {total_failed} failed" if total_failed else ""
         lines.append(
             f"TOTAL: {total_accepted + total_modified} edits "
-            f"({total_accepted} accepted, {total_modified} user-modified), "
+            f"({total_accepted} accepted, {total_modified} user-modified{failed_note}), "
             f"+{total_added}/-{total_removed} lines across {len(per_file)} files"
         )
 
