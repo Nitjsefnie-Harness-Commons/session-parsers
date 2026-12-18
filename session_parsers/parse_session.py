@@ -781,8 +781,10 @@ def extract_events(
     - meta_events: queue-operation, system/*, attachment, permission-mode,
       last-prompt — plus assistant usage records (as ``assistant_usage`` meta
       events) that are needed for per-turn token accounting, an
-      ``api_error_message`` meta event per assistant API-error record, and an
-      ``assistant_line`` one per other assistant line that opens no request.
+      ``api_error_message`` meta event per assistant API-error record, an
+      ``assistant_line`` one per other assistant line that opens no request, and
+      a ``prompt`` one for an image-only prompt and for a prompt record whose
+      uuid is already in ``seen_uuids`` (skipped, but its marker is still booked).
 
     line_filter: optional pre-parse regex applied to the raw JSONL text. Lines
     not matching the pattern are skipped without json.loads — useful as a
@@ -1033,6 +1035,7 @@ def compute_stats(events: list[dict], meta_events: list[dict] | None = None) -> 
     turn_duration_count = 0
     # The request span, as claudit's duration_s: each merged request's first line, but no
     # <synthetic> stub and no rate-limit error record (its marker precedes its usage).
+    # shortcut: claudit drops these lines before merging, here one can open or join a merge key; no real transcript does (stubs carry unique message ids, no requestId), so revisit if one ever does
     request_ts: list[str] = []
     rate_limited: set[tuple] = set()
     for m in meta_events:
@@ -1802,10 +1805,10 @@ def _is_word(tok: str) -> bool:
 
 # A user-role record whose STRING content starts with one of these markers is
 # harness/synthetic (a notification, observer payload, slash-command expansion,
-# bash IO) — NOT a human-typed prompt. The parser stores both as `user_message`
-# string content with no structural flag, so word attribution distinguishes them
-# by leading marker (see _is_human_prompt). Real tool_results are a separate
-# event type and never anchor a reply-latency pair to begin with.
+# bash IO) — NOT a human-typed prompt. Events carry a structural `prompt` flag,
+# but the word modes deliberately keep this leading-marker rule of their own
+# (see _is_human_prompt). Real tool_results are a separate event type and never
+# anchor a reply-latency pair to begin with.
 _NON_HUMAN_PROMPT_PREFIXES = _INSTRUMENTATION_USER_PREFIXES + (
     "<task-notification>",
     "<observed_from_primary_session>",
@@ -1822,8 +1825,8 @@ _INJECTED_BLOCK_RE = re.compile(
 def _is_human_prompt(event: dict) -> bool:
     """True if a reply-latency anchor is a genuine human-typed prompt, not a
     harness/synthetic user-role event (notification, observer payload, command
-    expansion, bash IO). Distinguishes only by leading marker — the parser stores
-    both kinds as `user_message` string content with no structural flag."""
+    expansion, bash IO). Distinguishes only by leading marker, deliberately not by
+    the events' `prompt` flag: the word modes keep their own rule."""
     text = (event.get("detail") or "").lstrip()
     return bool(text) and not text.startswith(_NON_HUMAN_PROMPT_PREFIXES)
 
@@ -4879,6 +4882,11 @@ def find_linegrep(jsonl_path: str, args0: argparse.Namespace, max_tests: int = 1
     files = _gather_jsonl(jsonl_path)
     if not files:
         lines.append(f"(no *.jsonl under {jsonl_path})")
+        return "\n".join(lines)
+
+    if args0.context_growth and Path(jsonl_path).is_dir():
+        lines.append("(--context-growth on a directory prints one section per file, re-read whole: "
+                     "--line-grep does not apply, so there is no filter to find. Point at one file.)")
         return "\n".join(lines)
 
     # Parse every file ONCE; all candidate filters below reuse these caches

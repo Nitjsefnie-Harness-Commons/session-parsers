@@ -2,8 +2,8 @@
 turn tables and context growth.
 
 A wrong number still renders as a number, so every assertion is on a value the
-report states. Each reply-latency exclusion (hook reminder, interrupt marker,
-replayed prompt) is pinned differentially. Input is synthetic.
+report states. Each reply-latency rule is pinned differentially: user text, hook output included, starts a wait;
+an interrupt ends one, its wait listed not counted; a replayed prompt is invisible. Input is synthetic.
 """
 # pylint: disable=protected-access
 import datetime as dt

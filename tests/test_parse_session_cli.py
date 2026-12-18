@@ -1180,13 +1180,16 @@ def test_find_linegrep_falls_back_to_a_two_way_union(tmp):
     assert '"userType":' in report.rsplit("RECOMMEND", 1)[1], report
 
 
-def test_find_linegrep_reports_an_empty_corpus(tmp):
+def test_find_linegrep_reports_a_folder_it_cannot_search(tmp):
     folder = os.path.join(tmp, "empty")
     os.makedirs(folder, exist_ok=True)
 
     report = _PS.find_linegrep(folder, _ns(commands=True, jsonl=folder))
 
     assert report.endswith(f"(no *.jsonl under {folder})"), report
+    _simple_session(tmp)
+    report = _PS.find_linegrep(tmp, _ns(context_growth=True, jsonl=tmp))
+    assert "does not apply" in report and "RECOMMEND" not in report, report
 
 
 def test_try_or_union_returns_none_when_no_pair_preserves_the_result(tmp):
