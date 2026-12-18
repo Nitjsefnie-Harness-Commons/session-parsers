@@ -96,6 +96,11 @@ def _wire_edits():
     return _sibling("_wire_edits")
 
 
+@functools.cache
+def _wire_pricing():
+    return _sibling("_wire_pricing")
+
+
 # wire.jsonl files may be stored plain or transparently xz-compressed (the R2
 # bucket archives them per-object as `wire.jsonl.xz`). xz is stdlib (`lzma`),
 # so reading either form needs no third-party dependency.
@@ -116,95 +121,6 @@ def _wire_file(d: Path):
         if w.is_file():
             return w
     return None
-
-
-# Hardcoded model transition.  Anchor = now - 12h; effective cutoff =
-# anchor - 12h.  Sessions whose first event is strictly before this UTC
-# epoch are treated as kimi-k2-6, everything else as kimi-k2-7-code.
-MODEL_CUTOFF_EPOCH = 1781217035
-MODEL_CUTOFF_DT = datetime.fromtimestamp(MODEL_CUTOFF_EPOCH, tz=timezone.utc)
-
-# K3_CUTOFF applies ONLY to records that carry no wire model string at all.
-# A model string that is present but unrecognized is not the "no model string"
-# case, so it must never be promoted to k3 by date alone — k3 is ~3x the k2
-# rates and a wrong undercount beats a wrong overcount.
-K3_CUTOFF_EPOCH = 1784213155      # 2026-07-16 14:45:55 UTC, earliest observed
-                                  # k3 usage.record
-K3_CUTOFF_DT = datetime.fromtimestamp(K3_CUTOFF_EPOCH, tz=timezone.utc)
-
-K2_6_RATES = {
-    "fresh": 0.95,
-    "cache_read": 0.16,
-    "cache_create": 0.0,
-    "output": 4.00}
-K2_7_CODE_RATES = {
-    "fresh": 0.95,
-    "cache_read": 0.19,
-    "cache_create": 0.0,
-    "output": 4.00}
-K3_RATES = {
-    "fresh": 3.00,
-    "cache_read": 0.30,
-    "cache_create": 0.0,
-    "output": 15.00}
-
-# Raw provider id -> canonical rates. Only ids that identify a pricing model on
-# their own belong here; "kimi-for-coding" deliberately does not (it spans both
-# k2.6 and k2.7-code, so only a date can separate those two).
-_WIRE_MODEL_MAP = {"k3": K3_RATES}
-
-
-def _label_for_rates(rates: dict) -> str:
-    """Name the model a rate dict came from, for display only."""
-    for label, known in (("kimi-k3", K3_RATES),
-                         ("kimi-k2-7-code", K2_7_CODE_RATES),
-                         ("kimi-k2-6", K2_6_RATES)):
-        if rates is known:
-            return label
-    return "(custom rates)"
-
-
-def _rates_for_session(events: list[dict], meta_events: list[dict]) -> dict:
-    """Pick default rates based on the session's first event timestamp.
-
-    Only reached for records with NO wire model string, so the k3 rung is in
-    play here (see K3_CUTOFF_DT).
-    """
-    first_ts = None
-    for coll in (events, meta_events):
-        for e in coll:
-            ts = e.get("ts")
-            if ts:
-                first_ts = ts
-                break
-        if first_ts is not None:
-            break
-    dt = parse_timestamp(first_ts) if first_ts else None
-    if dt is None:
-        return K2_7_CODE_RATES
-    if dt < MODEL_CUTOFF_DT:
-        return K2_6_RATES
-    if dt < K3_CUTOFF_DT:
-        return K2_7_CODE_RATES
-    return K3_RATES
-
-
-def _rates_for_model(model: str | None) -> dict:
-    """Pick rates from a kimi-code usage.record model name.
-
-    The wire wins when it names a model unambiguously. An id may arrive
-    provider-prefixed ("kimi-code/k3"), so match on the last path segment too.
-    """
-    if not model:
-        return K2_6_RATES
-    tail = model.rsplit("/", 1)[-1]
-    if tail in _WIRE_MODEL_MAP:
-        return _WIRE_MODEL_MAP[tail]
-    if "kimi-k3" in model:
-        return K3_RATES
-    if "kimi-k2-7-code" in model:
-        return K2_7_CODE_RATES
-    return K2_6_RATES
 
 
 def parse_timestamp(ts: float | str) -> datetime | None:
@@ -1239,9 +1155,9 @@ def compute_writes(events: list[dict], verbose: bool = False) -> str:
 def compute_cache(meta_events: list[dict], rates: dict | None = None,
                   events: list[dict] | None = None) -> str:
     """Compute token usage from StatusUpdate / usage.record events. Optionally estimate billing."""
-    # Default rates depend on the session's first event timestamp.
-    # Override with --rates "fresh=0.95,cache_read=0.16,output=4.00"
-    session_default_rates = _rates_for_session(events or [], meta_events)
+    # Override with --rates "fresh=0.95,cache_read=0.16,cache_create=0.95,output=4.00"
+    first_ts = next((parse_timestamp(e["ts"]) for coll in (events or [], meta_events)
+                     for e in coll if e.get("ts")), None)
     override_rates = rates or {}
 
     lines = ["CACHE / TOKEN USAGE", "=" * 40]
@@ -1251,8 +1167,8 @@ def compute_cache(meta_events: list[dict], rates: dict | None = None,
     total_cache_create = 0
     count = 0
     total_cost = 0.0
-    detected_model: str | None = None
-    detected_rates: dict | None = None
+    detected_model = ""
+    detected_rates: dict = {}
     # Accumulated per-record so the category breakdown reconciles with TOTAL
     # even when a session switches model mid-flight (observed: kimi-for-coding
     # -> k3, 24s apart). Re-deriving these from summed tokens against one
@@ -1275,18 +1191,11 @@ def compute_cache(meta_events: list[dict], rates: dict | None = None,
         total_cache_read += cr
         total_cache_create += cc
 
-        # kimi-code usage.record carries its own model; legacy falls back to
-        # session timestamp heuristic, or --rates if provided.
-        if override_rates:
-            rec_rates = override_rates
-        elif m.get("model"):
-            rec_rates = _rates_for_model(m["model"])
-            if detected_model is None:
-                detected_model, detected_rates = m["model"], rec_rates
-        else:
-            rec_rates = session_default_rates
-            if detected_model is None:
-                detected_model, detected_rates = _label_for_rates(rec_rates), rec_rates
+        label, rec_rates = _wire_pricing().request_rates(
+            m.get("model"), parse_timestamp(m["ts"]) or first_ts)
+        rec_rates = override_rates or rec_rates
+        if count == 1:
+            detected_model, detected_rates = label, rec_rates
 
         cost_by_cat["fresh"] += io * rec_rates["fresh"] / 1_000_000
         cost_by_cat["cache_read"] += cr * rec_rates["cache_read"] / 1_000_000
@@ -1317,15 +1226,13 @@ def compute_cache(meta_events: list[dict], rates: dict | None = None,
     cache_read_cost = cost_by_cat["cache_read"]
     cache_create_cost = cost_by_cat["cache_create"]
     output_cost = cost_by_cat["output"]
-    display_model = detected_model or _label_for_rates(session_default_rates)
-    display_rates = override_rates or detected_rates or session_default_rates
     lines.append("")
     lines.append("ESTIMATED BILLING")
-    lines.append(f"  Detected model: {display_model}")
-    lines.append(f"  Rates (USD per 1M tokens): fresh=${display_rates['fresh']:.2f}  "
-                 f"cache_read=${display_rates['cache_read']:.2f}  "
-                 f"cache_create=${display_rates['cache_create']:.2f}  "
-                 f"output=${display_rates['output']:.2f}")
+    lines.append(f"  Detected model: {detected_model}")
+    lines.append(f"  Rates (USD per 1M tokens): fresh=${detected_rates['fresh']:.2f}  "
+                 f"cache_read=${detected_rates['cache_read']:.2f}  "
+                 f"cache_create=${detected_rates['cache_create']:.2f}  "
+                 f"output=${detected_rates['output']:.2f}")
     lines.append(f"  {'Category':<20} {'Cost':>10}")
     lines.append(f"  {'-' * 20} {'-' * 10}")
     if fresh_cost:
@@ -2041,7 +1948,7 @@ def main():
     parser.add_argument("--rates", metavar="SPEC", help=(
         "Override pricing rates for --cache billing estimate. "
         'Format: "fresh=N,cache_read=N,cache_create=N,output=N" (USD per 1M tokens). '
-        "Default: Kimi K2.6 rates (fresh=$0.95, cache_read=$0.16, output=$4.00)."
+        "Default: each record's own Kimi model rates."
     ))
     analysis_group.add_argument(
         "--context-growth",

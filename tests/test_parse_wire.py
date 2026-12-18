@@ -305,13 +305,14 @@ def test_wire_model_string_prices_the_record(tmp):
     _events, meta = _PW.extract_events(path)
     report = _PW.compute_cache(meta)
 
-    # 1M fresh @ $3.00 + 2M cache_read @ $0.30 + 0.5M cache_create @ $0
+    # 1M fresh @ $3.00 + 2M cache_read @ $0.30 + 0.5M cache_create @ $3.00
     # + 0.1M output @ $15.00
     assert _category_cost(report, "Fresh input") == 3.00
     assert _category_cost(report, "Cache read") == 0.60
+    assert _category_cost(report, "Cache create") == 1.50
     assert _category_cost(report, "Output") == 1.50
-    assert _total(report) == 5.10
-    assert "Detected model: k3" in report
+    assert _total(report) == 6.60
+    assert "Detected model: kimi-k3" in report
     assert "input total:        3,500,000" in report
 
 
@@ -327,38 +328,13 @@ def test_a_mid_session_model_switch_reconciles_with_the_total(tmp):
     _events, meta = _PW.extract_events(path)
     report = _PW.compute_cache(meta)
 
-    # k2.6 rates for the ambiguous id, k3 rates for the named one.
+    # k2.7-code rates for the ambiguous id, k3 rates for the named one.
     assert _category_cost(report, "Fresh input") == 0.95 + 3.00
     assert _category_cost(report, "Output") == 4.00 + 15.00
     assert _total(report) == 22.95
     assert (_category_cost(report, "Fresh input")
             + _category_cost(report, "Output")) == _total(report)
     assert "PER TURN" in report and "(2 turns)" in report
-
-
-def test_an_unrecognised_model_is_never_promoted_to_k3_by_date(tmp):
-    """The date rung applies only to records with NO model string at all."""
-    assert _PW._rates_for_model("k3") is _PW.K3_RATES
-    assert _PW._rates_for_model("kimi-code/k3") is _PW.K3_RATES
-    assert _PW._rates_for_model("moonshot/kimi-k3-preview") is _PW.K3_RATES
-    assert _PW._rates_for_model("kimi-k2-7-code") is _PW.K2_7_CODE_RATES
-    assert _PW._rates_for_model("kimi-for-coding") is _PW.K2_6_RATES
-    assert _PW._rates_for_model(None) is _PW.K2_6_RATES
-
-
-def test_a_record_with_no_model_is_priced_by_the_sessions_first_timestamp(tmp):
-    before = _PW.MODEL_CUTOFF_EPOCH - 1
-    between = _PW.K3_CUTOFF_EPOCH - 1
-    after = _PW.K3_CUTOFF_EPOCH
-
-    assert _PW._rates_for_session([{"ts": before}], []) is _PW.K2_6_RATES
-    assert _PW._rates_for_session([{"ts": between}], []) is _PW.K2_7_CODE_RATES
-    assert _PW._rates_for_session([{"ts": after}], []) is _PW.K3_RATES
-    # No timestamp anywhere: the middle rung, not the most expensive one.
-    assert _PW._rates_for_session([], []) is _PW.K2_7_CODE_RATES
-    # meta_events are consulted when the event list carries no timestamp.
-    assert _PW._rates_for_session([{"ts": ""}], [{"ts": before}]) is \
-        _PW.K2_6_RATES
 
 
 def test_legacy_status_updates_price_through_the_session_default(tmp):
