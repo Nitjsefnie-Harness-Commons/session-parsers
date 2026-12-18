@@ -35,7 +35,7 @@ parse-pi = "session_parsers.parse_pi:main"
 packages = ["session_parsers"]
 
 [tool.setuptools.package-data]
-# claudit's rate data, read by parse_session --cache.
+# claudit's rate data, read by parse_session --cache and parse_codex --cache.
 session_parsers = ["pricing.json"]
 
 [tool.setuptools.dynamic]

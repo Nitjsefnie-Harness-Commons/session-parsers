@@ -29,7 +29,9 @@ in `session_parsers/pricing.json`, a verbatim copy of claudit's
 `src/pricing.json`: long-context bands apply per request, cache writes with
 no `ephemeral_5m`/`ephemeral_1h` split bill at the 1-hour rate, and each web
 search adds its per-search fee. A model no rate row matches is priced at a
-fallback rate that a `NOTE` line names. Updating the rates means copying
+fallback rate that a `NOTE` line names. `parse-codex --cache` prices from
+the same file the same way, at each request's model and timestamp, with the
+per-search fee for each `web_search_call`. Updating the rates means copying
 claudit's file over that one.
 
 ## Development
