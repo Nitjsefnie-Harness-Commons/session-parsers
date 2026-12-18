@@ -24,7 +24,7 @@ def _sibling(name: str):
 
 
 _shell = _sibling("_shell_writes")
-_FILE_TOOLS = {"Edit": "file_path", "Write": "file_path", "NotebookEdit": "notebook_path"}
+_FILE_TOOLS = {"Edit": ("file_path",), "Write": ("file_path",), "NotebookEdit": ("notebook_path", "file_path")}
 _EXIT_CODE = re.compile(r"\s*Exit code \d+")
 _SUFFIXES = (".jsonl", ".jsonl.xz")
 
@@ -58,7 +58,7 @@ def _result_text(content) -> str:
 
 def _call_paths(name: str, args: dict, cwd: str) -> list[str]:
     if name in _FILE_TOOLS:
-        path = args.get(_FILE_TOOLS[name])
+        path = next(filter(None, map(args.get, _FILE_TOOLS[name])), None)
         return [path] if isinstance(path, str) and path else []
     command = args.get("command")
     return _shell.write_paths(command, cwd) if name == "Bash" and isinstance(command, str) else []
@@ -77,7 +77,7 @@ def file_paths(path: str, open_text: Callable) -> set[str]:
                 continue
             if block.get("type") == "tool_result":
                 if block.get("is_error"):
-                    errored[ident] = _result_text(block.get("content")).strip()
+                    errored[ident] = _result_text(block.get("content"))
                 else:
                     errored.pop(ident, None)
             elif isinstance(block.get("name"), str) and isinstance(block.get("input"), dict):
