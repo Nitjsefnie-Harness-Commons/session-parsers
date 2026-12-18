@@ -25,11 +25,6 @@ def test_the_ladder_picks_the_canonical_model(model, epoch, label):
     assert _WP.canonical_model(model, _at(epoch)) == label
 
 
-def _cache(tmp, records):
-    path = _util.write_jsonl(f"{tmp}/wire.jsonl", records)
-    return _util.run_main(_PW, tmp, [path, "--cache"])[1]
-
-
 def _total(report):
     return float(next(ln for ln in report.splitlines() if "TOTAL" in ln).split("$")[1])
 
@@ -54,5 +49,6 @@ _RECORD = {"type": "usage.record", "model": "kimi-code/kimi-for-coding", "usageS
     ([_META, _turn(CUT - 60), _status(None, "m1")], "kimi-k2-6", "0.16", 1.60),
 ], ids=["kimi-code-after-the-cutover", "legacy-either-side-of-the-cutover", "legacy-without-a-timestamp"])
 def test_each_record_bills_at_its_own_time_by_the_ladder(tmp, records, model, cache_read, total):
-    report = _cache(tmp, records)
-    assert f"Detected model: {model}" in report and f"cache_read=${cache_read}" in report and _total(report) == total
+    path = _util.write_jsonl(f"{tmp}/wire.jsonl", records)
+    for report in (_util.run_main(_PW, tmp, [path, "--cache"])[1], _PW.compute_cache(_PW.extract_events(path)[1])):  # the latter: no event list, so a stamp comes from the meta events
+        assert f"Detected model: {model}" in report and f"cache_read=${cache_read}" in report and _total(report) == total
