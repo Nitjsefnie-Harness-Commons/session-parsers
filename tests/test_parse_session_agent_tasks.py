@@ -65,8 +65,8 @@ def test_agent_tasks_reports_a_foreground_result_as_delivered(tmp):
             # One measure per entry: the completion summary counts the stripped text too.
             ("\n final answer \n", False, ["result delivered in tool result (12 chars)",
                                            "(FG result, 12 chars)"], ["never read"]),
-            ("PreToolUse:Agent hook error: no", True, ["(output file never read)"],
-             ["delivered in tool result"]),
+            ("PreToolUse:Agent hook error\nmore", True, ["status=error", "summary: PreToolUse:Agent hook error"],
+             ["delivered in tool result", "never read", "completed", "more"]),
             (" \n", False, ["(output file never read)"], ["delivered in tool result"])):
         spawn = _agent(False, {"detail": detail, "is_error": is_error,
                                "ts": _ts(3), "line": 2})

@@ -2826,13 +2826,13 @@ def compute_agent_tasks(events: list[dict], meta_events: list[dict]) -> str:
         # Foreground agents complete via the synchronous tool_result itself —
         # use that timestamp as the completion signal.
         if not is_bg and result:
-            entry["notify_ts"] = result.get("ts")
-            entry["notify_line"] = result.get("line")
-            entry["status"] = "completed"
-            entry["summary"] = f"(FG result, {len(detail.strip())} chars)"
-            # A blocked or rejected launch returns an error, not a result.
-            if detail.strip() and not result.get("is_error"):
-                entry["fg_result_len"] = len(detail.strip())
+            entry["notify_ts"], entry["notify_line"] = result.get("ts"), result.get("line")
+            body = detail.strip()
+            # A blocked or rejected launch returns an error: no agent ran.
+            failed = entry["fg_error"] = bool(result.get("is_error"))
+            entry["status"] = "error" if failed else "completed"
+            entry["summary"] = body.partition("\n")[0] if failed else f"(FG result, {len(body)} chars)"
+            entry["fg_result_len"] = None if failed or not body else len(body)
         agents[e.get("tool_use_id") or f"anon-L{e['line']}"] = entry
         if agent_id:
             agent_id_to_tool_use[agent_id] = e.get("tool_use_id") or ""
@@ -2926,7 +2926,7 @@ def compute_agent_tasks(events: list[dict], meta_events: list[dict]) -> str:
             lines.append(
                 f"    result delivered in tool result ({entry['fg_result_len']} chars)"
             )
-        else:
+        elif not entry.get("fg_error"):
             lines.append("    (output file never read)")
 
     return "\n".join(lines)
