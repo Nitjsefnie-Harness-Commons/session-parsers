@@ -56,3 +56,4 @@ def test_reply_latency_windows(tmp, records, files, rows):
         path = _util.write_jsonl(os.path.join(tmp, name, "wire.jsonl"), records)
     out = _util.run_main(_PW, tmp, [tmp if files > 1 else path, "--reply-latency"])[1]
     assert re.findall(r"L\d+ +([\d.]+)s  (.*)", out) == rows and (f"count: {len(rows)} " in out or not rows), out
+    assert "(gap from a prompt or steer's delivery to the first reply output; legacy: TurnBegin to a billed turn's first output)" in out

@@ -29,7 +29,7 @@ Analysis modes:
     --cache             prompt cache + token totals from StatusUpdate events
     --context-growth    context size over time (turn number, timestamp, input tokens, output tokens)
     --latency           rank tool calls by wall-clock latency (result_ts - call_ts)
-    --reply-latency     gap from a prompt or steer's delivery to the first reply output (legacy: TurnBegin to a billed turn's)
+    --reply-latency     gap from a prompt or steer's delivery to the first reply output (legacy: TurnBegin to a billed turn's first output)
     --shell-errors      Shell calls with stderr, interrupted, or non-zero exit
     --tool-orphans      tool calls without a matching tool_result (crashed/dropped calls)
     --turns             per-turn overview; a turn that billed no request is listed as unbilled
@@ -1476,7 +1476,8 @@ def compute_reply_latency(events: list[dict], meta_events: list[dict], top_n: in
     """Wall-clock gap from each reply window's anchor (a prompt, a steer's delivery) to the reply's first event."""
     lines = ["REPLY LATENCY", "=" * 40]
     lines.append(
-        "(gap from each user message to the assistant's first response event)")
+        "(gap from a prompt or steer's delivery to the first reply output; "
+        "legacy: TurnBegin to a billed turn's first output)")
     lines.append("")
 
     pairs: list[tuple[float, dict]] = []
