@@ -703,10 +703,16 @@ def mode_stats(events, args, emit):
     kinds = Counter(e["kind"] for e in events)
     emit("SESSION STATISTICS")
     emit("=" * 40)
-    emit("Start:      %s" % fmt_full(start))
-    emit("End:        %s" % fmt_full(end))
+    emit("Start:      %s  (event span)" % fmt_full(start))
+    emit("End:        %s  (event span)" % fmt_full(end))
     if start and end:
-        emit("Duration:   %s  (wall)" % fmt_dur((end - start).total_seconds()))
+        emit("Duration:   %s  (wall, event span)" % fmt_dur((end - start).total_seconds()))
+    reqs = request_usage(events)
+    first = next((req["ts"] for req in reqs if req["ts"]), None)
+    if first:
+        # reqs run untimed first, then by time; whole seconds, half up, as claudit's duration_s casts to bigint.
+        span = (reqs[-1]["ts"] - first + timedelta(seconds=0.5)) // timedelta(seconds=1)
+        emit("Req span:   %s  (wall, request span)" % fmt_dur(span))
     files = sorted({source_key(e) for e in events})
     emit("Files:      %d" % len(files))
     sessions = {e.get("session_id") for e in events if e["kind"] == "meta"}
@@ -748,7 +754,7 @@ def mode_stats(events, args, emit):
         for name, count in apis.most_common():
             emit("  %-24s %d" % (name, count))
 
-    billed = sum(1 for req in request_usage(events) if req["advances"])
+    billed = sum(1 for req in reqs if req["advances"])
     if billed:
         emit("")
         emit("BILLED REQUESTS: %d  (see --cache for tokens and cost)" % billed)

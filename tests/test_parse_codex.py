@@ -222,6 +222,10 @@ _REPLIES = [_meta_line(_ts(0), "s-1"), _at(0, _ST, turn_id="u1"), _model_line(_t
             # No value: a turn that ends before its request, a prompt with no task_started, a negative gap.
             _at(180, _ST), _at(181, "agent_message"), _at(182, _DONE), _tok(183, (4000, 0, 400)), _at(184, "user_message"),
             _at(185, "agent_message"), _tok(186, (5000, 0, 500)), _at(240, _ST), _at(239, "reasoning", "response_item"), _tok(241, (6000, 0, 600))]
+_SPAN = [_meta_line(_ts(0), "s-1"), _at(0.1, _ST), _model_line(_ts(0.2), "gpt-5.6-luna"), _tok(5, (1000, 0, 100)),
+         _tok(65, (2500, 0, 200), (1500, 0, 100)), _at(300, _DONE)]
+_SEARCHED = [*_SPAN[:5], _at(70, "web_search_call", "response_item"), _tok(90.5, (2500, 0, 200), (1500, 0, 100)), _SPAN[5]]
+_STATS = r"Start|End|Duration|Req span|Turns|BILLED"
 
 
 @pytest.mark.parametrize("records,mode,rows,shown", [
@@ -231,6 +235,11 @@ _REPLIES = [_meta_line(_ts(0), "s-1"), _at(0, _ST, turn_id="u1"), _model_line(_t
     (_TURNS, "--stats", "Turns", ["Turns: 2 completed, 0 aborted, 2 open"]),
     (_REPLIES, "--reply-latency", r"[\d.]+s |\d+ replies", ["6.0s 10:00:00 L2 first prompt", "7.0s 10:01:00 L9 second prompt",
                                                             "3.0s 10:02:00 L15 third prompt", "3 replies, mean 5.3s"]),
+    (_SPAN, "--stats", _STATS, ["Start: 2026-09-01 10:00:00 UTC (event span)", "End: 2026-09-01 10:05:00 UTC (event span)",
+                                "Duration: 5m 00s (wall, event span)", "Req span: 1m 00s (wall, request span)",
+                                "Turns: 1 completed, 0 aborted, 0 open", "BILLED REQUESTS: 2 (see --cache for tokens and cost)"]),
+    (_SEARCHED, "--stats", "Req|BILLED", ["Req span: 1m 26s (wall, request span)", "BILLED REQUESTS: 2 (see --cache for tokens and cost)"]),
+    (_SPAN[:2] + _SPAN[5:], "--stats", "Duration|Req|BILLED", ["Duration: 5m 00s (wall, event span)"]),
 ])
 def test_turn_reports_match_claudit(tmp, capsys, records, mode, rows, shown):
     assert _PC.main([_write(tmp, "rollout.jsonl", records), mode]) == 0
