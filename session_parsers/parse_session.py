@@ -250,7 +250,9 @@ Almost-clean (filter loses some annotations but core data matches):
   --edits                 '"name":"Edit"'           patch-based +N/-N and
                                                     the zero for an errored
                                                     edit (paired tool_result);
-                                                    the argument count stays
+                                                    the argument count stays;
+                                                    a failed Edit counts as
+                                                    applied
   --writes                '"name":"Write"'          the NOT WRITTEN split of
                                                     errored calls (their
                                                     paired tool_result): a
@@ -1314,7 +1316,7 @@ def compute_edits(events: list[dict], verbose: bool = False) -> str:
             new_preview = new[:100] + ("..." if len(new) > 100 else "")
         ra = " [replace_all]" if replace_all else ""
         status_tag = " [USER-MODIFIED]" if user_modified else ""
-        err_tag = " [ERROR]" if result.get("is_error") else ""
+        err_tag = " [ERROR]" if errored else ""
 
         lines.append(
             f"L{e['line']:<4} [{short_time(e['ts'])}] {path}{ra}{status_tag}{err_tag}"
@@ -2794,7 +2796,7 @@ def compute_agent_tasks(events: list[dict], meta_events: list[dict]) -> str:
             "result_len": len(detail),
             "notif_result_len": None,
             "fg_result_len": None,
-            "fg_error": False,
+            "launch_error": False,
         }
         # A foreground agent completes via the synchronous tool_result itself, and a blocked or
         # rejected launch (error result, either mode) ends there too: no agent ran.
@@ -2802,7 +2804,7 @@ def compute_agent_tasks(events: list[dict], meta_events: list[dict]) -> str:
         if result and (failed or not is_bg):
             entry["notify_ts"], entry["notify_line"] = result.get("ts"), result.get("line")
             body = detail.strip()
-            entry["fg_error"] = failed
+            entry["launch_error"] = failed
             entry["status"] = "error" if failed else "completed"
             entry["summary"] = body.partition("\n")[0] if failed else f"(FG result, {len(body)} chars)"
             entry["fg_result_len"] = None if failed or not body else len(body)
@@ -2899,7 +2901,7 @@ def compute_agent_tasks(events: list[dict], meta_events: list[dict]) -> str:
             lines.append(
                 f"    result delivered in tool result ({entry['fg_result_len']} chars)"
             )
-        elif not entry["fg_error"]:
+        elif not entry["launch_error"]:
             lines.append("    (output file never read)")
 
     return "\n".join(lines)
