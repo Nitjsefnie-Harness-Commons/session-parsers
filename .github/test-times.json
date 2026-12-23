@@ -292,7 +292,8 @@
         3.4,
         1.88,
         3.79,
-        5.23
+        5.23,
+        5.12
       ],
       "tests/test_parse_codex.py": [
         0.04
@@ -318,7 +319,8 @@
       ],
       "tests/test_parse_session_cli.py": [
         0.49,
-        3.66
+        3.66,
+        0.84
       ],
       "tests/test_parse_session_costs.py": [
         0.02
@@ -336,7 +338,8 @@
         0.31
       ],
       "tests/test_parse_session_reports_extra.py": [
-        0.39
+        0.39,
+        1.56
       ],
       "tests/test_parse_session_task_notifications.py": [
         0.05
@@ -348,10 +351,12 @@
         0.23
       ],
       "tests/test_parse_wire.py": [
-        0.14
+        0.14,
+        2.39
       ],
       "tests/test_parse_wire_edits.py": [
-        0.16
+        0.16,
+        4.14
       ],
       "tests/test_parse_wire_latency.py": [
         0.11

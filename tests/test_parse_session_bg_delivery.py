@@ -7,7 +7,6 @@ whatever ``result.isError`` says. Fixtures run through the real pipeline, so
 an ingest drop fails here too.
 """
 import json
-import os
 
 import _util
 
@@ -17,25 +16,18 @@ T0 = "2026-09-30T10:00:00Z"
 
 
 def _ts(n):
-    # Deterministic ascending timestamps: 10:00:00, 10:00:01, ...
     minute, sec = divmod(n, 60)
     return f"2026-09-30T10:{minute:02d}:{sec:02d}Z"
-
-
-# ---------------------------------------------------------------- fixtures
 
 
 def _launch_pair(tid, out, tuid="tu-launch"):
     """Assistant Bash tool_use + its 'running in background' tool_result."""
     return [
-        {"type": "assistant", "timestamp": _ts(0), "message": {"role": "assistant", "content": [
-            {"type": "tool_use", "id": tuid, "name": "Bash",
-             "input": {"command": "echo bg-output", "run_in_background": True}}]}},
-        {"type": "user", "timestamp": _ts(1), "message": {"role": "user", "content": [
-            {"type": "tool_result", "tool_use_id": tuid,
-             "content": (f"Command running in background with ID: {tid}\n"
-                         f"Output is being written to: {out}. You will be "
-                         f"notified when it finishes.")}]}},
+        _util.tool_use(_ts(0), tuid, "Bash",
+                       {"command": "echo bg-output", "run_in_background": True}),
+        _util.tool_result(_ts(1), tuid, (
+            f"Command running in background with ID: {tid}\nOutput is being "
+            f"written to: {out}. You will be notified when it finishes.")),
     ]
 
 
@@ -69,15 +61,8 @@ def _gettask_call_pair(tid, status="completed", text="success deadbeef",
     """GetTask tool_use + its result: ``toolUseResult`` and its JSON as content."""
     tur = _task_delivery(tid, status=status, text=text, is_error=is_error,
                          include_result=include_result)
-    return [
-        {"type": "assistant", "timestamp": _ts(3), "message": {"role": "assistant", "content": [
-            {"type": "tool_use", "id": tuid, "name": "GetTask",
-             "input": {"taskId": tid}}]}},
-        {"type": "user", "timestamp": _ts(4), "toolUseResult": tur,
-         "message": {"role": "user", "content": [
-             {"type": "tool_result", "tool_use_id": tuid,
-              "content": json.dumps(tur)}]}},
-    ]
+    return [_util.tool_use(_ts(3), tuid, "GetTask", {"taskId": tid}),
+            _util.tool_result(_ts(4), tuid, json.dumps(tur), toolUseResult=tur)]
 
 
 def _taskdelivery_user_record(td, tid, out):
@@ -99,27 +84,14 @@ def _taskdelivery_attachment_record(td):
             "attachment": {"type": "queued_command", "taskDelivery": td}}
 
 
-# ---------------------------------------------------------------- plumbing
-
-
-def _write_jsonl(tmp, records):
-    return _util.write_jsonl(os.path.join(tmp, "session.jsonl"), records)
-
-
 def _report(tmp, records):
-    path = _write_jsonl(tmp, records)
-    events, meta = _PS.extract_events(path)
-    _PS.annotate_parallel(events)
-    _PS.link_pairs(events)
-    return _PS.compute_bg_tasks(events, meta)
+    return _PS.compute_bg_tasks(*_util.linked_events(_PS, tmp, records))
 
 
 def _scenario(tmp, read_record_builder=None):
     """The --bg-tasks report of launch -> enqueue -> (optional) read."""
     tid = "bt383aa1"
-    out = os.path.join(tmp, f"{tid}.output")
-    with open(out, "w", encoding="utf-8") as f:
-        f.write("task stdout\n")
+    out = _util.output_file(tmp, f"{tid}.output")
     records = _launch_pair(tid, out)
     records.append(_enqueue(tid, out))
     if read_record_builder is not None:
@@ -229,22 +201,12 @@ def test_unread_task_still_flagged(tmp):
 def test_delivery_cited_over_later_redundant_file_read(tmp):
     # A delivery before a file Read is the FIRST consumption: it keeps the citation.
     tid = "bt383aa5"
-    out = os.path.join(tmp, f"{tid}.output")
-    with open(out, "w", encoding="utf-8") as f:
-        f.write("task stdout\n")
+    out = _util.output_file(tmp, f"{tid}.output")
     records = _launch_pair(tid, out)
     records.append(_enqueue(tid, out))
     records.append(_taskdelivery_user_record(_task_delivery(tid), tid, out))
-    records.append(
-        {"type": "assistant", "timestamp": _ts(6), "message": {"role": "assistant", "content": [
-            {"type": "tool_use", "id": "tu-read", "name": "Read",
-             "input": {"file_path": out}}]}},
-    )
-    records.append(
-        {"type": "user", "timestamp": _ts(7), "message": {"role": "user", "content": [
-            {"type": "tool_result", "tool_use_id": "tu-read",
-             "content": "task stdout"}]}},
-    )
+    records.append(_util.tool_use(_ts(6), "tu-read", "Read", {"file_path": out}))
+    records.append(_util.tool_result(_ts(7), "tu-read", "task stdout"))
     report = _report(tmp, records)
     assert "1 full" in report, report
     assert "read=L4 [" in report, report
@@ -254,13 +216,10 @@ def test_delivery_cited_over_later_redundant_file_read(tmp):
 def test_user_record_taskdelivery_survives_ingest(tmp):
     # Ingest carries taskDelivery from the user record onto the user_message.
     tid = "bt383aa2"
-    out = os.path.join(tmp, f"{tid}.output")
-    with open(out, "w", encoding="utf-8") as f:
-        f.write("task stdout\n")
+    out = _util.output_file(tmp, f"{tid}.output")
     records = _launch_pair(tid, out)
     records.append(_taskdelivery_user_record(_task_delivery(tid), tid, out))
-    path = _write_jsonl(tmp, records)
-    events, _meta = _PS.extract_events(path)
+    events, _meta = _util.linked_events(_PS, tmp, records)
     carrying = [e for e in events
                 if e.get("type") == "user_message" and e.get("taskDelivery")]
     assert carrying, "no user_message event carries taskDelivery"
@@ -271,9 +230,7 @@ def test_user_record_taskdelivery_survives_ingest(tmp):
 def test_gettask_branch_ignores_nested_is_error_only(tmp):
     # A hook-BLOCKED GetTask never counts; a nested result.isError still does.
     tid = "bt383aa3"
-    out = os.path.join(tmp, f"{tid}.output")
-    with open(out, "w", encoding="utf-8") as f:
-        f.write("task stdout\n")
+    out = _util.output_file(tmp, f"{tid}.output")
     blocked = _gettask_call_pair(tid, is_error=True)
     blocked[1]["message"]["content"][0]["is_error"] = True
     records = _launch_pair(tid, out) + [_enqueue(tid, out)] + blocked + \
@@ -282,9 +239,7 @@ def test_gettask_branch_ignores_nested_is_error_only(tmp):
     assert "1 notified-never-read" in report, report
     # And the genuine nonzero-exit result (block-level is_error absent):
     tid2 = "bt383aa4"
-    out2 = os.path.join(tmp, f"{tid2}.output")
-    with open(out2, "w", encoding="utf-8") as f:
-        f.write("task stdout\n")
+    out2 = _util.output_file(tmp, f"{tid2}.output")
     records2 = _launch_pair(tid2, out2) + [_enqueue(tid2, out2)] + \
         _gettask_call_pair(tid2, is_error=True) + [_dequeue()]
     report2 = _report(tmp, records2)

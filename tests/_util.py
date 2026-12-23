@@ -53,6 +53,33 @@ def write_jsonl(path, records, compact=False):
     return path
 
 
+def output_file(tmp, name, content=b"task stdout\n"):
+    """An output file that exists, so never-read is not reported as expired."""
+    out = os.path.join(tmp, name)
+    Path(out).write_bytes(content)
+    return out
+
+
+def tool_use(ts, tuid, name, tool_input, **fields):
+    """An assistant record of one tool call."""
+    return {"type": "assistant", "timestamp": ts, "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "id": tuid, "name": name, "input": tool_input}]}, **fields}
+
+
+def tool_result(ts, tuid, content, **fields):
+    """The user record answering a `tool_use`."""
+    return {"type": "user", "timestamp": ts, "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": tuid, "content": content}]}, **fields}
+
+
+def linked_events(parser, tmp, records):
+    """(events, meta events) of `records`, as the reports take them."""
+    events, meta = parser.extract_events(write_jsonl(os.path.join(tmp, "session.jsonl"), records))
+    parser.annotate_parallel(events)
+    parser.link_pairs(events)
+    return events, meta
+
+
 def run_main(module, tmp, argv):
     """Call `module.main()` as `parse_session.py argv` with HOME/USERPROFILE in `tmp`.
 

@@ -6,7 +6,7 @@
   "baseline": {
     "session_parsers/parse_codex.py": 1538,
     "session_parsers/parse_pi.py": 698,
-    "session_parsers/parse_session.py": 5254,
+    "session_parsers/parse_session.py": 5247,
     "session_parsers/parse_wire.py": 2266,
     "tests/test_parse_pi.py": 595,
     "tests/test_parse_session_cli.py": 1177,
