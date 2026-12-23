@@ -2642,53 +2642,26 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
     )
     lines.append("")
 
-    if full:
-        lines.append("FULL LIFECYCLES:")
-        for t in sorted(full, key=lambda x: x["launch_line"] or 0):
+    def add_group(header: str, group: list[dict], order: str, *details: str) -> None:
+        if not group:
+            return
+        lines.append(header)
+        for t in sorted(group, key=lambda x: x[order] or 0):
             lines.append(fmt_task(t))
-            if t.get("command"):
+            if "command" in details and t["command"]:
                 cmd_excerpt = t["command"].replace("\n", " ")[:100]
                 lines.append(f"    cmd: {cmd_excerpt}")
-            if t.get("summary"):
+            if "summary" in details and t["summary"]:
                 lines.append(f"    summary: {t['summary'][:120]}")
         lines.append("")
 
-    if launched_never_notified:
-        lines.append("LAUNCHED BUT NEVER NOTIFIED:")
-        for t in sorted(launched_never_notified, key=lambda x: x["launch_line"] or 0):
-            lines.append(fmt_task(t))
-            if t.get("command"):
-                cmd_excerpt = t["command"].replace("\n", " ")[:100]
-                lines.append(f"    cmd: {cmd_excerpt}")
-        lines.append("")
-
-    if notified_never_read:
-        lines.append("NOTIFIED BUT NEVER READ:")
-        for t in sorted(notified_never_read, key=lambda x: x["notified_line"] or 0):
-            lines.append(fmt_task(t))
-            if t.get("summary"):
-                lines.append(f"    summary: {t['summary'][:120]}")
-        lines.append("")
-
-    if notified_in_flight:
-        lines.append(
-            "NOTIFIED IN FLIGHT (queued in current turn — first readable next turn):"
-        )
-        for t in sorted(notified_in_flight, key=lambda x: x["notified_line"] or 0):
-            lines.append(fmt_task(t))
-            if t.get("summary"):
-                lines.append(f"    summary: {t['summary'][:120]}")
-        lines.append("")
-
-    if expired:
-        lines.append(
-            "EXPIRED (output file removed since notification — read no longer possible):"
-        )
-        for t in sorted(expired, key=lambda x: x["notified_line"] or 0):
-            lines.append(fmt_task(t))
-            if t.get("summary"):
-                lines.append(f"    summary: {t['summary'][:120]}")
-        lines.append("")
+    add_group("FULL LIFECYCLES:", full, "launch_line", "command", "summary")
+    add_group("LAUNCHED BUT NEVER NOTIFIED:", launched_never_notified, "launch_line", "command")
+    add_group("NOTIFIED BUT NEVER READ:", notified_never_read, "notified_line", "summary")
+    add_group("NOTIFIED IN FLIGHT (queued in current turn — first readable next turn):",
+              notified_in_flight, "notified_line", "summary")
+    add_group("EXPIRED (output file removed since notification — read no longer possible):",
+              expired, "notified_line", "summary")
 
     return "\n".join(lines)
 
