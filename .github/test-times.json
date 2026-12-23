@@ -408,7 +408,8 @@
       ],
       "tests/test_parse_session_extract.py": [
         0.57,
-        1.97
+        1.97,
+        4.54
       ],
       "tests/test_parse_session_latency.py": [
         1.23,
