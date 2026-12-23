@@ -3,7 +3,6 @@
 The drive-spelling tests need a real file at a drive-letter path (a missing
 output file is never flagged), so they run on Windows only.
 """
-import json
 import os
 
 import _util
@@ -54,9 +53,7 @@ def _events(win_out, read_event=None):
 
 
 def _report(tmp, read_event):
-    win_out = os.path.join(tmp, "abc123.output")
-    with open(win_out, "w", encoding="utf-8") as f:
-        f.write("output\n")
+    win_out = _util.output_file(tmp, "abc123.output")
     events, meta = _events(win_out, read_event)
     return _PS.compute_bg_tasks(events, meta)
 
@@ -132,12 +129,6 @@ def test_request_snapshot_copy_of_a_launch_does_not_hide_the_task(tmp):
         {"type": "api-request-blob", "sessionId": "s", "hash": "x",
          "message": {"role": "assistant", "content": [use]}},
     ]
-    path = os.path.join(tmp, "session.jsonl")
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("".join(json.dumps(r) + "\n" for r in records))
-    events, meta = _PS.extract_events(path)
-    _PS.annotate_parallel(events)
-    _PS.link_pairs(events)
-    report = _PS.compute_bg_tasks(events, meta)
+    report = _PS.compute_bg_tasks(*_util.linked_events(_PS, tmp, records))
     assert "Totals: 1 tasks" in report, report
     assert "1 launched-never-notified" in report, report
