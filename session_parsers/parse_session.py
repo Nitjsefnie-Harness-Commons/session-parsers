@@ -25,10 +25,11 @@ Analysis modes:
     --api-errors        API errors, system and assistant records, each with a kind
     --bg-tasks          background Bash task lifecycle (launch/notify/read).
                         Sections: normal lifecycle, LAUNCHED BUT NEVER NOTIFIED
-                        (still running or lost), NOTIFIED BUT NEVER READ (result
-                        ignored — may indicate dropped work). TaskStop calls
-                        count as terminal notifications (status=stopped) — an
-                        explicitly-killed task is NOT an orphan.
+                        (still running or lost), STOPPED WITHOUT OUTPUT (killed
+                        by TaskStop before it printed anything), NOTIFIED BUT
+                        NEVER READ (result ignored — may indicate dropped work).
+                        A TaskStop call counts as a terminal notification
+                        (status=stopped).
     --cache             prompt cache hit rate + token totals (per-model if mixed)
     --cache-anomalies   single-turn outliers: cache_create >=25% of session
                         total, cache_read >=1M (approaching 1M limit), or
@@ -2252,10 +2253,21 @@ def _new_task_record(
         "notified_ts": None,
         "notified_line": None,
         "status": None,
+        "stopped_by_agent": False,
         "summary": "",
         "read_ts": None,
         "read_line": None,
     }
+
+
+def _holds_no_command_output(output_path: str) -> bool:
+    """True when the file is blank but for the ``[killed]`` marker Claude Code
+    writes for a stopped command; False when it cannot be read."""
+    try:
+        with open(output_path, "rb") as f:
+            return all(line.strip() in (b"", b"[killed]") for line in f)
+    except OSError:
+        return False
 
 
 def _delivered_bg_text(delivery: dict | None) -> str:
@@ -2366,9 +2378,8 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
         if m_summary:
             task["summary"] = m_summary.group(1).strip()
 
-    # Pass 2.5: TaskStop calls terminate a task — treat as a notification with
-    # status="stopped". An agent that explicitly killed a task isn't waiting for
-    # its output, so it should NOT show up in launched-never-notified.
+    # Pass 2.5: a TaskStop call notifies the task it stops: the agent is not
+    # waiting for it, so it is not launched-never-notified.
     for e in events:
         if e["type"] != "tool_call":
             continue
@@ -2385,6 +2396,7 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
             task["notified_ts"] = e["ts"]
             task["notified_line"] = e["line"]
             task["status"] = "stopped"
+            task["stopped_by_agent"] = True
             task["summary"] = "Stopped by agent (TaskStop)"
 
     # Pass 3: find successful Read / Bash / TaskOutput access of each task.
@@ -2563,12 +2575,13 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
 
     # `delivered` only categorizes (in-flight vs never-read); notify fields stay.
 
-    # Categorize (skip agent tasks — their summary is in the notification)
+    # Categorize
     launched_never_notified = []
     notified_never_read = []
     notified_in_flight = []
     full = []
-    expired = []  # output file no longer exists on disk
+    expired = []
+    stopped_without_output = []
     for t in tasks.values():
         if not t["launch_ts"]:
             continue  # Agent task — no Bash launch, summary delivered inline
@@ -2581,7 +2594,9 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
             if outf and not os.path.exists(outf):
                 expired.append(t)
                 continue
-            if t.get("status") == "stopped":
+            if t["stopped_by_agent"] and outf and _holds_no_command_output(outf):
+                stopped_without_output.append(t)
+            elif t.get("status") == "stopped":
                 # TaskStop is its own terminal signal: no delivery check.
                 notified_never_read.append(t)
             else:
@@ -2631,6 +2646,7 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
         + len(notified_never_read)
         + len(notified_in_flight)
         + len(expired)
+        + len(stopped_without_output)
     )
     lines.append(
         f"Totals: {counted} tasks  "
@@ -2638,7 +2654,8 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
         f"{len(launched_never_notified)} launched-never-notified, "
         f"{len(notified_never_read)} notified-never-read, "
         f"{len(notified_in_flight)} notified-in-flight, "
-        f"{len(expired)} expired)"
+        f"{len(expired)} expired, "
+        f"{len(stopped_without_output)} stopped-without-output)"
     )
     lines.append("")
 
@@ -2657,6 +2674,9 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
 
     add_group("FULL LIFECYCLES:", full, "launch_line", "command", "summary")
     add_group("LAUNCHED BUT NEVER NOTIFIED:", launched_never_notified, "launch_line", "command")
+    # Before never-read: a Stop hook takes every task after that header as unread.
+    add_group("STOPPED WITHOUT OUTPUT (nothing to read):",
+              stopped_without_output, "notified_line", "summary")
     add_group("NOTIFIED BUT NEVER READ:", notified_never_read, "notified_line", "summary")
     add_group("NOTIFIED IN FLIGHT (queued in current turn — first readable next turn):",
               notified_in_flight, "notified_line", "summary")

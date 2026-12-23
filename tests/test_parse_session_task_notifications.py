@@ -2,7 +2,8 @@
 
 A lead records one as a ``queue-operation`` enqueue; a subagent as a
 ``task-notification`` ``queued_command`` attachment, which is delivery too. A
-lead's own such attachments leave its reports unchanged.
+lead's own such attachments leave its reports unchanged. A ``TaskStop`` call
+notifies the task it stops.
 """
 import os
 
@@ -137,6 +138,62 @@ def test_bg_monitor_event_attachment_is_not_a_notification(tmp):
     report, _ = _reports(tmp, records)
 
     assert "1 launched-never-notified" in report, report
+
+
+# --------------------------------------------- TaskStop: --bg-tasks
+
+
+def _stop(tid):
+    return _util.tool_use(_ts(3), "t-stop", "TaskStop", {"task_id": tid})
+
+
+def test_bg_task_stopped_before_any_output_has_nothing_to_read(tmp):
+    for content in (b"\n[killed]\n", b"", b" \n\n"):
+        out = _util.output_file(tmp, "b1.output", content)
+        report, _ = _reports(tmp, _bash_launch("b1", out) + [_stop("b1")])
+
+        assert "Totals: 1 tasks" in report, (content, report)
+        assert "1 stopped-without-output" in report, (content, report)
+        assert "0 notified-never-read" in report, (content, report)
+        assert "NOTIFIED BUT NEVER READ:" not in report, (content, report)
+        listed = report.partition("STOPPED WITHOUT OUTPUT (nothing to read):\n")[2]
+        assert listed.startswith("  task=b1 "), (content, report)
+        assert "status=stopped\n    summary: Stopped by agent" in listed, (content, report)
+
+
+def test_bg_stopped_task_with_output_or_no_readable_file_is_never_read(tmp):
+    unreadable = os.path.join(tmp, "dir.output")
+    os.mkdir(unreadable)
+    # "" is a launch whose result names no output path.
+    for out in (_util.output_file(tmp, "b1.output", b"\xff rows\n\n[killed]\n"), unreadable, ""):
+        report, _ = _reports(tmp, _bash_launch("b1", out) + [_stop("b1")])
+
+        assert "1 notified-never-read" in report, (out, report)
+        assert "0 stopped-without-output" in report, (out, report)
+
+
+def test_bg_stopped_status_from_the_harness_is_not_an_agent_stop(tmp):
+    """The harness notifies ``stopped`` for a command lost with its previous session."""
+    out = _util.output_file(tmp, "b1.output", b"")
+    lost = _notification("b1", out).replace(">completed<", ">stopped<")
+    report, _ = _reports(tmp, _bash_launch("b1", out) + [_notification_attachment(lost)])
+
+    assert "status=stopped" in report, report
+    assert "1 notified-never-read" in report, report
+    assert "0 stopped-without-output" in report, report
+
+
+def test_bg_stopped_without_output_precedes_never_read(tmp):
+    """A Stop hook takes every ``task=`` after the never-read header as unread."""
+    silent = _util.output_file(tmp, "b1.output", b"\n[killed]\n")
+    unread = _util.output_file(tmp, "b2.output")
+    notified = _notification_attachment(_notification("b2", unread, tuid="t3"))
+    report, _ = _reports(tmp, _bash_launch("b1", silent)
+                         + _bash_launch("b2", unread, tuid="t3") + [_stop("b1"), notified])
+
+    before, _, after = report.partition("NOTIFIED BUT NEVER READ:")
+    assert "STOPPED WITHOUT OUTPUT (nothing to read):\n  task=b1 " in before, report
+    assert "task=b2 " in after and "task=b1 " not in after, report
 
 
 # ---------------------------------------------- subagent: --agent-tasks
