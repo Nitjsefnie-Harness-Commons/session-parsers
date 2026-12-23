@@ -28,8 +28,8 @@ Analysis modes:
                         (still running or lost), STOPPED WITHOUT OUTPUT (killed
                         by TaskStop before it printed anything), NOTIFIED BUT
                         NEVER READ (result ignored — may indicate dropped work).
-                        A TaskStop call counts as a terminal notification
-                        (status=stopped).
+                        A TaskStop counts as a terminal notification
+                        (status=stopped) unless it failed.
     --cache             prompt cache hit rate + token totals (per-model if mixed)
     --cache-anomalies   single-turn outliers: cache_create >=25% of session
                         total, cache_read >=1M (approaching 1M limit), or
@@ -2378,12 +2378,12 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
         if m_summary:
             task["summary"] = m_summary.group(1).strip()
 
-    # Pass 2.5: a TaskStop call notifies the task it stops: the agent is not
-    # waiting for it, so it is not launched-never-notified.
+    # Pass 2.5: a TaskStop notifies its task: the agent no longer waits for
+    # it, so it is not launched-never-notified.
     for e in events:
         if e["type"] != "tool_call":
             continue
-        if e.get("tool_name") != "TaskStop":
+        if e.get("tool_name") != "TaskStop" or call_errored(e):
             continue
         ti = e.get("tool_input") or {}
         task_id = ti.get("task_id") or ti.get("shell_id") or ""
