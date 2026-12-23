@@ -1,10 +1,9 @@
 """Suite for --bg-tasks shell reads whose command exited nonzero.
 
 An ``Exit code N`` shell result ran and is a read; a result that never ran
-(hook block, tool_use_error, rejection) or found no output file is not. The
-report's ``read=L<n>`` names the crediting call: L4 errored, L6 a clean read.
+(hook block, tool_use_error, rejection) or found no output file is not.
+``read=L<n>`` names the crediting call: L4 errored, L6 a clean read.
 """
-import json
 import os
 
 import _util
@@ -34,9 +33,7 @@ def _tool_result(n, tuid, content, is_error=False):
 
 def _records(tmp, errored_content, errored_command=None, **errored_call):
     """Launch + notification, errored call (`errored_call` swaps its tool), read."""
-    out = os.path.join(tmp, f"{TID}.output")
-    with open(out, "w", encoding="utf-8") as f:
-        f.write("3 failed, 10 passed in 1.0s\n")
+    out = _util.output_file(tmp, f"{TID}.output", b"3 failed, 10 passed in 1.0s\n")
     if errored_command is None:
         errored_command = f"O={tmp}; tail -3 $O/{TID}.output; false"
     notification = (
@@ -59,20 +56,14 @@ def _records(tmp, errored_content, errored_command=None, **errored_call):
 
 
 def _report(tmp, errored_content, errored_command=None, **errored_call):
-    path = os.path.join(tmp, "session.jsonl")
-    with open(path, "w", encoding="utf-8") as f:
-        for r in _records(tmp, errored_content, errored_command, **errored_call):
-            f.write(json.dumps(r) + "\n")
-    events, meta = _PS.extract_events(path)
-    _PS.annotate_parallel(events)
-    _PS.link_pairs(events)
-    return _PS.compute_bg_tasks(events, meta)
+    records = _records(tmp, errored_content, errored_command, **errored_call)
+    return _PS.compute_bg_tasks(*_util.linked_events(_PS, tmp, records))
 
 
 def test_exit_code_result_of_a_shell_call_counts_as_read(tmp):
     for content in (
             "Exit code 1\n3 failed, 10 passed in 1.0s",
-            # A bare `Exit code 1` (empty file, no-match grep) still ran against the file.
+            # A bare `Exit code 1` (empty file, no-match grep) still ran.
             "Exit code 1",
             # The missing-file clause only drops the task whose output it names,
             "Exit code 1\n3 failed\ncat: other.txt: No such file or directory",
