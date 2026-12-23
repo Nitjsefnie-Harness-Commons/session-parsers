@@ -4,7 +4,6 @@ A lead records one as a ``queue-operation`` enqueue; a subagent as a
 ``task-notification`` ``queued_command`` attachment, which is delivery too. A
 lead's own such attachments leave its reports unchanged.
 """
-import json
 import os
 
 import _util
@@ -27,31 +26,22 @@ def _sidechain_prompt():
 
 def _bash_launch(tid, out, tuid="t2"):
     return [
-        {"type": "assistant", "isSidechain": True, "timestamp": _ts(1),
-         "message": {"role": "assistant", "content": [
-             {"type": "tool_use", "id": tuid, "name": "Bash",
-              "input": {"command": "make test", "run_in_background": True}}]}},
-        {"type": "user", "isSidechain": True, "timestamp": _ts(2),
-         "message": {"role": "user", "content": [
-             {"type": "tool_result", "tool_use_id": tuid,
-              "content": (f"Command running in background with ID: {tid}. "
-                          f"Output is being written to: {out}")}]}},
+        _util.tool_use(_ts(1), tuid, "Bash", {
+            "command": "make test", "run_in_background": True}, isSidechain=True),
+        _util.tool_result(_ts(2), tuid, (
+            f"Command running in background with ID: {tid}. "
+            f"Output is being written to: {out}"), isSidechain=True),
     ]
 
 
 def _agent_launch(agent_id, out, tuid="t2"):
     return [
-        {"type": "assistant", "isSidechain": True, "timestamp": _ts(1),
-         "message": {"role": "assistant", "content": [
-             {"type": "tool_use", "id": tuid, "name": "Agent",
-              "input": {"description": "survey", "prompt": "survey the code",
-                        "subagent_type": "Explore",
-                        "run_in_background": True}}]}},
-        {"type": "user", "isSidechain": True, "timestamp": _ts(2),
-         "message": {"role": "user", "content": [
-             {"type": "tool_result", "tool_use_id": tuid,
-              "content": ("Async agent launched successfully.\n"
-                          f"agentId: {agent_id}\noutput_file: {out}")}]}},
+        _util.tool_use(_ts(1), tuid, "Agent", {
+            "description": "survey", "prompt": "survey the code",
+            "subagent_type": "Explore", "run_in_background": True}, isSidechain=True),
+        _util.tool_result(_ts(2), tuid, (
+            "Async agent launched successfully.\n"
+            f"agentId: {agent_id}\noutput_file: {out}"), isSidechain=True),
     ]
 
 
@@ -89,37 +79,15 @@ def _queue_op(operation, ts_n, content=None):
 
 
 def _read(out, ts_n=10):
-    return [
-        {"type": "assistant", "timestamp": _ts(ts_n),
-         "message": {"role": "assistant", "content": [
-             {"type": "tool_use", "id": "t-read", "name": "Read",
-              "input": {"file_path": out}}]}},
-        {"type": "user", "timestamp": _ts(ts_n + 1),
-         "message": {"role": "user", "content": [
-             {"type": "tool_result", "tool_use_id": "t-read",
-              "content": "ok"}]}},
-    ]
-
-
-def _output_file(tmp, name):
-    """An output file that exists, so never-read is not reported as expired."""
-    out = os.path.join(tmp, name)
-    with open(out, "w", encoding="utf-8") as f:
-        f.write("task stdout\n")
-    return out
+    return [_util.tool_use(_ts(ts_n), "t-read", "Read", {"file_path": out}),
+            _util.tool_result(_ts(ts_n + 1), "t-read", "ok")]
 
 
 # ---------------------------------------------------------------- plumbing
 
 
 def _reports(tmp, records):
-    path = os.path.join(tmp, "session.jsonl")
-    with open(path, "w", encoding="utf-8") as f:
-        for r in records:
-            f.write(json.dumps(r) + "\n")
-    events, meta = _PS.extract_events(path)
-    _PS.annotate_parallel(events)
-    _PS.link_pairs(events)
+    events, meta = _util.linked_events(_PS, tmp, records)
     return (_PS.compute_bg_tasks(events, meta),
             _PS.compute_agent_tasks(events, meta))
 
@@ -128,7 +96,7 @@ def _reports(tmp, records):
 
 
 def test_bg_task_notified_by_attachment_counts_as_notified_delivered_and_read(tmp):
-    out = _output_file(tmp, "bxyz12345.output")
+    out = _util.output_file(tmp, "bxyz12345.output")
     records = ([_sidechain_prompt()] + _bash_launch("bxyz12345", out)
                + [_notification_attachment(_notification("bxyz12345", out))])
 
@@ -148,7 +116,7 @@ def test_bg_task_notified_by_attachment_counts_as_notified_delivered_and_read(tm
 
 def test_bg_typed_prompt_quoting_a_notification_is_not_a_notification(tmp):
     """A human message queued mid-turn may paste a notification; it notifies nothing."""
-    out = _output_file(tmp, "bxyz12345.output")
+    out = _util.output_file(tmp, "bxyz12345.output")
     typed = _notification_attachment(
         "look at this:\n" + _notification("bxyz12345", out))
     typed["attachment"].update(commandMode="prompt", origin={"kind": "human"})
@@ -161,7 +129,7 @@ def test_bg_typed_prompt_quoting_a_notification_is_not_a_notification(tmp):
 
 
 def test_bg_monitor_event_attachment_is_not_a_notification(tmp):
-    out = _output_file(tmp, "bxyz12345.output")
+    out = _util.output_file(tmp, "bxyz12345.output")
     text = _notification("bxyz12345", out, summary="Monitor event: line 3")
     records = ([_sidechain_prompt()] + _bash_launch("bxyz12345", out)
                + [_notification_attachment(text)])
@@ -199,7 +167,7 @@ def test_agent_notified_by_attachment_is_delivered_by_its_result(tmp):
 
 def _lead_records(tmp, closing_op, attachment):
     """A bg command and agent, each enqueued, an optional attachment each, `closing_op`."""
-    out = _output_file(tmp, "bxyz12345.output")
+    out = _util.output_file(tmp, "bxyz12345.output")
     agent_out = os.path.join(tmp, "a0f1e2d3.output")
     bash_text = _notification("bxyz12345", out)
     agent_text = _notification("a0f1e2d3", agent_out, tuid="t-agent",
