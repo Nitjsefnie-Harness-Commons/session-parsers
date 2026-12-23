@@ -172,6 +172,17 @@ def test_bg_stopped_task_with_output_or_no_readable_file_is_never_read(tmp):
         assert "0 stopped-without-output" in report, (out, report)
 
 
+def test_bg_failed_task_stop_leaves_the_task_launched(tmp):
+    refused = _util.tool_result(_ts(4), "t-stop", "PreToolUse:TaskStop hook error: not allowed")
+    refused["message"]["content"][0]["is_error"] = True
+    out = _util.output_file(tmp, "b1.output", b"")
+    report, _ = _reports(tmp, _bash_launch("b1", out) + [_stop("b1"), refused])
+
+    for count in ("1 launched-never-notified", "0 notified-never-read", "0 stopped-without-output"):
+        assert count in report, report
+    assert "status=stopped" not in report and "Stopped by agent" not in report, report
+
+
 def test_bg_stopped_status_from_the_harness_is_not_an_agent_stop(tmp):
     """The harness notifies ``stopped`` for a command lost with its previous session."""
     out = _util.output_file(tmp, "b1.output", b"")
