@@ -92,10 +92,10 @@ class Repairs:
     def reset(self) -> None:
         self.active = False
         self.ignored: set[tuple] = set()
+        self.told = 0  # ignored values a note has already counted
 
     def run(self, loaded: tuple[list[dict], ...], step: Callable, *args, **kwargs):
         """`step(...)`; if a value fails it, repair the `loaded` lists and run it once more."""
-        told = len(self.ignored)
         if not self.active:
             try:
                 return step(*args, **kwargs)
@@ -108,7 +108,7 @@ class Repairs:
         try:
             return step(*args, **kwargs)
         finally:
-            count = len(self.ignored) - told
+            count, self.told = len(self.ignored) - self.told, len(self.ignored)
             if count:
                 values = "1 value of the wrong type was" if count == 1 else f"{count} values of the wrong type were"
                 print(f"note: {values} ignored", file=sys.stderr)

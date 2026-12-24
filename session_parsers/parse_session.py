@@ -119,7 +119,7 @@ Examples:
                                                           # 3 modes, single load
 """
 
-__version__ = "1.38.2"
+__version__ = "1.38.3"
 # Cross-platform: must work on Linux AND Windows. No POSIX-only calls.
 # Bump __version__ (SemVer) on every change to this module's behaviour, and in the
 # same release that changes it: `--version` is how a consumer tells builds apart.
