@@ -20,8 +20,9 @@ disable=
 # an f-string states padding arithmetic. Converting one file to f-strings to
 # satisfy a preference would leave the repo with two formatting dialects.
     consider-using-f-string,
-# Three parsers for three unrelated transcript formats, deliberately sharing no
-# code -- each must be readable and changeable without regard to the others.
+# Four parsers for four unrelated transcript formats, deliberately sharing only
+# the modules session_parsers/__init__.py names -- each must be readable and
+# changeable without regard to the others.
 # They land on the same idioms for argument parsing and table emission, and
 # that repetition is the price of the independence, not an oversight.
     duplicate-code,
