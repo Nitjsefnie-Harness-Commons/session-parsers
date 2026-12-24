@@ -52,7 +52,7 @@ def test_malformed_records_are_skipped(tmp):
     records = ["not json", "[]", "7", '{"message": "x"}', '{"message": {"content": "x"}}', bad_call,
                {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": 3, "content": None}]}},
                _call("ok", "Write", file_path="/w/ok.txt")]
-    path = _util.write_jsonl(os.path.join(tmp, "m.jsonl"), records)  # not through main: the event loader chokes on these first
+    path = _util.write_jsonl(os.path.join(tmp, "m.jsonl"), records)  # written_paths directly: its own line reader is under test
     assert _PS._written().written_paths([path], _PS._open_text) == ["/w/ok.txt"]
 
 

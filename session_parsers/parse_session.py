@@ -734,6 +734,8 @@ def _process_record_objs(objs, line_num, events, meta_events,
         })
         return
     for obj in objs:
+        if not isinstance(obj, dict):
+            continue
         ts = obj.get("timestamp", "")
         msg_type = obj.get("type", "")
         if seen_uuids is not None:
@@ -864,9 +866,8 @@ def extract_events(
                 line = line[:-1]
             if not line:
                 continue
-            # Pre-parse line filter (fast path): skip json.loads when the
-            # raw line doesn't match. Substantially faster than parsing every
-            # line and discarding post-format.
+            # Pre-parse line filter (fast path): a raw line that doesn't match is
+            # never decoded, far cheaper than discarding its events post-format.
             if literal_substring is not None:
                 if literal_substring not in line:
                     continue
