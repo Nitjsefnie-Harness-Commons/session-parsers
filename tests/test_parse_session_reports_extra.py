@@ -855,10 +855,7 @@ def test_redirect_read_recognizes_every_redirect_form(tmp):
     """POSIX `&>`, PowerShell `*>`, and both PowerShell pipeline forms."""
     for cmd in ("make &> o.txt", "make *> o.txt", "make | Out-File o.txt",
                 "make | Tee-Object -FilePath o.txt"):
-        report = _PS.compute_redirect_read([
-            _redirect(cmd, line=1),
-            _reader("o.txt", line=2, detail="x"),
-        ])
+        report = _PS.compute_redirect_read([_redirect(cmd, line=1), _reader("o.txt", line=2, detail="x")])
         assert _has(report, "redirect target: o.txt"), (cmd, report)
 
 

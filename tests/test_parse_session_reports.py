@@ -242,10 +242,7 @@ def _timed(name, seconds, line=1):
 
 
 def test_latency_report_is_produced_for_timed_calls(tmp):
-    report = _PS.compute_latency([
-        _timed("Bash", 3, line=1),
-        _timed("Read", 1, line=2),
-    ])
+    report = _PS.compute_latency([_timed("Bash", 3, line=1), _timed("Read", 1, line=2)])
 
     assert isinstance(report, str)
     assert "TOOL LATENCY" in report, report
