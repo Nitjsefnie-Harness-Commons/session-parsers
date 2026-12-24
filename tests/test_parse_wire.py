@@ -24,13 +24,6 @@ def _write(tmp, records, name="wire.jsonl"):
     return _util.write_jsonl(os.path.join(tmp, name), records)
 
 
-def _write_raw(tmp, text, name="wire.jsonl"):
-    path = os.path.join(tmp, name)
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write(text)
-    return path
-
-
 def _kc_meta(ts_ms=T0_MS):
     return {"type": "metadata", "created_at": ts_ms,
             "protocol_version": "1.1"}
@@ -426,7 +419,7 @@ def test_a_torn_record_is_salvaged_rather_than_dropped(tmp):
 
 
 def test_an_unsalvageable_line_becomes_a_parse_error_event(tmp):
-    path = _write_raw(tmp, json.dumps(_kc_meta()) + "\nnot json at all\n")
+    path = _write(tmp, [_kc_meta(), "not json at all"])
     events, _meta = _PW.extract_events(path)
     assert _types(events) == ["parse_error"]
     assert "line 2" in events[0]["detail"]
@@ -523,3 +516,5 @@ def test_timestamps_parse_from_every_form_the_formats_use(tmp):
     ])
     report = _PW.compute_stats(*_PW.extract_events(path))
     assert "User msgs:  1" in report
+    huge = _write(tmp, [_kc_meta(10 ** 400), _loop(10 ** 400, {"type": "step.begin", "turnId": "0", "step": 1})])
+    assert "Steps:      1" in _PW.compute_stats(*_PW.extract_events(huge))

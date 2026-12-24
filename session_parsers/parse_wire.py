@@ -269,8 +269,6 @@ def _detect_format(lines: list[str]) -> str:
         if not raw or not raw.strip():
             continue
         raw = raw.rstrip("\n")
-        if not raw:
-            continue
         try:
             obj = json.loads(raw)
         except json.JSONDecodeError:
@@ -362,6 +360,14 @@ def _kc_origin_kind(record: dict) -> str | None:
     return origin.get("kind") if isinstance(origin, dict) else None
 
 
+def _kc_seconds(ts_ms: object) -> float | str:
+    """A millisecond stamp in seconds; "" when it is missing or too large for a float."""
+    try:
+        return ts_ms / 1000.0 if isinstance(ts_ms, (int, float)) else ""
+    except OverflowError:
+        return ""
+
+
 def _content_parts_to_events(
     parts: list[dict], line_num: int, ts: float | str, events: list[dict]
 ) -> None:
@@ -433,8 +439,6 @@ def _extract_kimi_code_events(
         }
 
     for line_num, raw_line in enumerate(lines, 1):
-        if not raw_line:
-            continue
         line = raw_line[:-1] if raw_line and raw_line[-1] == "\n" else raw_line
         if not line:
             continue
@@ -453,8 +457,7 @@ def _extract_kimi_code_events(
         for obj in objs:
             typ = obj.get("type")
             if typ == "metadata":
-                ts_ms = obj.get("created_at")
-                ts = ts_ms / 1000.0 if isinstance(ts_ms, (int, float)) else ""
+                ts = _kc_seconds(obj.get("created_at"))
                 meta_events.append({
                     "line": line_num, "type": "metadata", "ts": ts,
                     "protocol_version": obj.get("protocol_version"),
@@ -462,8 +465,7 @@ def _extract_kimi_code_events(
                 })
                 continue
 
-            ts_ms = obj.get("time")
-            ts = ts_ms / 1000.0 if isinstance(ts_ms, (int, float)) else ""
+            ts = _kc_seconds(obj.get("time"))
 
             if typ in ("turn.prompt", "turn.steer"):
                 text = _join_text(obj.get("input") or [])
@@ -535,8 +537,7 @@ def _extract_kimi_code_events(
                     continue
 
                 if et == "content.part":
-                    part = ev.get("part") or {}
-                    _content_parts_to_events([part], line_num, ts, events)
+                    _content_parts_to_events([ev.get("part", {})], line_num, ts, events)
                     continue
 
                 if et == "tool.call":
@@ -562,7 +563,6 @@ def _extract_kimi_code_events(
                     })
                     continue
 
-                # Other loop event types fall through to catch-all meta
                 meta_events.append({
                     "line": line_num, "type": f"loop_{et}", "ts": ts, "raw": ev,
                 })
