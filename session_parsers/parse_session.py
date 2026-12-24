@@ -796,9 +796,10 @@ def _process_record_objs(objs, line_num, events, meta_events,
                 events.extend(parsed)
     except _BAD_RECORD:  # the line is the unit: take back all it appended
         for items in (events, meta_events):
-            items[:] = [item for item in items if item["line"] != line_num]
-        for key in [k for k, ev in seen_request_events.items() if ev["line"] == line_num]:
-            del seen_request_events[key]
+            while items and items[-1]["line"] == line_num:
+                del items[-1]
+        while seen_request_events and next(reversed(seen_request_events.values()))["line"] == line_num:
+            seen_request_events.popitem()
         if fresh and seen_uuids:
             seen_uuids.discard(fresh)
         events.append({"line": line_num, "type": "parse_error", "ts": "", "detail": f"Malformed record at line {line_num}"})
