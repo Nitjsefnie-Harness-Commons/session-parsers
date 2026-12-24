@@ -544,7 +544,7 @@ _TORN = "_torn_truncated"  # consumers key off this marker to know a record is p
     # A torn array must round-trip without a dict marker.
     ('[1, 2, 3', [1, 2, 3]),
     # Closing braces cannot repair a cut mid-key, mid-number or mid-escape.
-    ('{"a": {"b', None), ('{"a": 12, "b":', None), ('{"a": "x\\', None), ('', None),
+    ('{"a": {"b', None), ('{"a": 12, "b":', None), ('{"a": "x\\', None), ('', None), ('{"a": ' + _util.LONG_INT, None),
 ])
 def test_close_torn_prefix_closes_what_is_open_or_gives_up(tmp, text, expected):
     got = _PS._close_torn_prefix(text)
@@ -658,7 +658,7 @@ def test_extract_events_records_a_bad_line_and_keeps_reading(tmp):
     path = _write(tmp, "bad.jsonl", [
         _user_rec("first", uuid="u1", second=1),
         '{"type": "user", "message": {"role": "user", "content": ',
-        "this line is not json at all",
+        '{"type": "user", "n": %s, "message": {"role": "user"}}' % _util.LONG_INT,  # intact: no fragment of it is a record
         _user_rec("last", uuid="u2", second=2),
     ])
 
@@ -668,8 +668,8 @@ def test_extract_events_records_a_bad_line_and_keeps_reading(tmp):
     assert _types(events) == ["user_message", "parse_error", "parse_error",
                               "user_message"]
     assert [e["line"] for e in events] == [1, 2, 3, 4]
-    assert events[0]["detail"] == "first"
-    assert events[3]["detail"] == "last"
+    assert (events[0]["detail"], events[3]["detail"]) == ("first", "last")
+    assert _PS._build_from_cache(_PS._cache_parse(path), path, None, None)[0] == events
 
 
 def test_extract_events_salvages_a_torn_line_from_a_real_file(tmp):

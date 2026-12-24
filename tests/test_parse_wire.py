@@ -188,6 +188,9 @@ def test_tool_call_arguments_survive_every_shape_they_arrive_in(tmp):
     assert _PW._kc_args_to_input("{not json") == {"_raw": "{not json"}
     assert _PW._kc_args_to_input(7) == {"_raw": 7}
     assert _PW._kc_parse_tool_call({"type": "custom"}) == ("", None, "")
+    args = '{"n": %s}' % _util.LONG_INT
+    assert _PW._kc_args_to_input(args) == {"_raw": args}
+    assert _PW._close_torn_prefix(args[:-1]) is None
 
 
 # --------------------------------------------------------- turn accounting
@@ -394,14 +397,15 @@ def test_legacy_records_extract_into_the_same_event_shapes(tmp):
     assert "explore" in _PW.compute_subagents(events, meta)
 
 
-def test_legacy_tool_arguments_that_are_not_json_are_preserved(tmp):
+@pytest.mark.parametrize("args", ["{truncated", '{"n": %s}' % _util.LONG_INT], ids=["truncated", "long-integer"])
+def test_legacy_tool_arguments_that_are_not_json_are_preserved(tmp, args):
     path = _write(tmp, [
         _legacy("2026-06-01T10:00:00Z", "ToolCall",
                 {"id": "c1", "function": {"name": "Shell",
-                                          "arguments": "{truncated"}}),
+                                          "arguments": args}}),
     ])
     events, _meta = _PW.extract_events(path)
-    assert events[0]["tool_input"] == {"_raw": "{truncated"}
+    assert events[0]["tool_input"] == {"_raw": args}
 
 
 # ------------------------------------------- damaged and compressed files
@@ -418,11 +422,12 @@ def test_a_torn_record_is_salvaged_rather_than_dropped(tmp):
     assert objs[1]["model"] == "k3"
 
 
-def test_an_unsalvageable_line_becomes_a_parse_error_event(tmp):
-    path = _write(tmp, [_kc_meta(), "not json at all"])
-    events, _meta = _PW.extract_events(path)
-    assert _types(events) == ["parse_error"]
-    assert "line 2" in events[0]["detail"]
+@pytest.mark.parametrize("bad, errors", [("not json at all", 1), ('{"type": "x", "time": %s}' % _util.LONG_INT, 1)])
+def test_an_unsalvageable_line_becomes_a_parse_error_event(tmp, bad, errors):
+    for meta, good in ((_kc_meta(), {"type": "turn.prompt"}), ({"type": "metadata"}, _legacy(1.0, "TurnBegin", {}))):
+        events, _meta = _PW.extract_events(_write(tmp, [bad, meta, good]))  # bad first: format detection reads it too
+        assert _types(events) == ["parse_error"] * errors + ["user_message"]
+        assert not errors or "line 1" in events[0]["detail"]
 
 
 @pytest.mark.parametrize("line", ["not json at all", json.dumps({"message": {"type": "TurnEnd", "payload": {}}})],

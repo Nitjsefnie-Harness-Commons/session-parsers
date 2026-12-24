@@ -91,6 +91,7 @@ def _corpus():
                    model="openai/gpt-y"),
         _assistant(T3, [], usage=None, stop="error", error="boom"),
         _assistant(T3, [], usage=None, stop="aborted", error="ctrl-c"),
+        '{"n": %s}' % _util.LONG_INT,
         {"type": "weird", "timestamp": T3},
         {"type": "message", "timestamp": T3, "message": {"role": "system"}},
         "{not json",
@@ -193,7 +194,7 @@ def test_every_entry_type_becomes_its_own_event_kind(tmp):
     assert kinds.count("custom") == 1
     assert kinds.count("compact") == 1
     # Unknown type, role and unparseable line; the JSON array line is dropped.
-    assert kinds.count("other") == 3
+    assert kinds.count("other") == 4
 
 
 def test_meta_event_carries_identity(tmp):
@@ -261,9 +262,7 @@ def test_compaction_custom_and_change_events(tmp):
 def test_unparseable_line_is_an_other_event_with_its_line_number(tmp):
     _, evs = _events(tmp)
     notes = [(e["line"], e["note"]) for e in evs if e["kind"] == "other"]
-    assert (15, "unparseable line") in notes
-    assert (13, "type=weird") in notes
-    assert (14, "role=system") in notes
+    assert {(13, "unparseable line"), (14, "type=weird"), (15, "role=system"), (16, "unparseable line")} <= set(notes)
 
 
 def test_line_grep_skips_lines_before_parsing(tmp):
