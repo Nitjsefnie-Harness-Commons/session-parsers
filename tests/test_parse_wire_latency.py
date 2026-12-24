@@ -30,6 +30,7 @@ TWO_PROMPTS = [KIMI[0], _prompt("one", 1000), _util.wire_loop(T + 1100, 1), _par
 STEERS = [KIMI[0], _prompt("p0", 500), _prompt("p", 1000), _part(1500, "x"), _prompt("p2", 2000), _prompt("s1", 2500, "turn.steer"),
           _prompt("s2", 2600, "turn.steer"), wire_context("s2", "user", T + 3000), _part(4000, "y"), wire_context("s1", "user", T + 5000),
           _prompt("", 5100, "turn.steer"), wire_context("", "injection", T + 5200), _part(7000, "z")]
+IMAGE = [{"type": "image_url", "image_url": {"url": "file:///x.png"}}]
 UNSTAMPED = {"timestamp": "unparseable", "message": {"type": "ContentPart", "payload": {"type": "text", "text": "x"}}}
 GLUED, C = json.dumps(_legacy(302, "TurnEnd")) + json.dumps(_legacy(310, "TurnBegin", user_input="q2")), _turn(200, "c", (3, "text"), (4, "billed"))
 LEGACY_EDGES = [LEGACY[0], *_turn(0, "a", (4, "billed"), (6, "text")), *_turn(100, "b", (2, "think"), (5, "text"), (6, "billed")), C[0], UNSTAMPED,
@@ -48,8 +49,9 @@ LEGACY_EDGES = [LEGACY[0], *_turn(0, "a", (4, "billed"), (6, "text")), *_turn(10
     ([KIMI[0], _prompt("one", 1000), _util.wire_loop(T + 2000, 1, type="content.part", part={"type": "image_url", "image_url": {"url": "u"}}), _part(4000, "b")], 1, [("1.00", "one")]),
     (TWO_PROMPTS, 1, [("5.00", "two"), ("2.00", "one")]),
     (TWO_PROMPTS, 2, [("5.00", "two"), ("5.00", "two"), ("2.00", "one"), ("2.00", "one")]),
+    ([KIMI[0], _prompt("look", 1000), wire_context("look", "user", T + 1100), _part(3000, "ok"), _prompt("", 5000, "turn.steer") | {"input": IMAGE}, wire_context(IMAGE, "user", T + 5100), _part(8000, "a png")], 1, [("2.90", ""), ("2.00", "look")]),
 ], ids=["prompt-and-steer-delivery", "delivery-without-steer", "steer-without-delivery", "replaced-anchors-and-fifo-steers",
-        "legacy-billed-turn-only", "legacy-turn-end-clears", "legacy-first-stamped-output", "kimi-first-stamped-output", "kimi-image-part-ends-window", "kimi-turn-end-keeps-window", "directory-of-two"])
+        "legacy-billed-turn-only", "legacy-turn-end-clears", "legacy-first-stamped-output", "kimi-first-stamped-output", "kimi-image-part-ends-window", "kimi-turn-end-keeps-window", "directory-of-two", "steer-without-text"])
 def test_reply_latency_windows(tmp, records, files, rows):
     for name in ("a", "b") if files == 2 else ("",):  # a directory's wires are merged by time
         os.makedirs(os.path.join(tmp, name), exist_ok=True)

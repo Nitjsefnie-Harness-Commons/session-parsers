@@ -61,7 +61,7 @@ Examples:
     parse_wire.py <wire.jsonl> --path web/browse.py           # all events touching file
 """
 
-__version__ = "1.5.0"
+__version__ = "1.5.1"
 
 import functools
 import importlib
@@ -472,7 +472,7 @@ def _extract_kimi_code_events(
                 event_type = "steer_input" if typ == "turn.steer" else "user_message"
                 events.append({
                     "line": line_num, "type": event_type, "ts": ts,
-                    "detail": text, "origin": _kc_origin_kind(obj),
+                    "detail": text, "steer_key": text or obj.get("input"), "origin": _kc_origin_kind(obj),
                 })
                 _close_turn(line_num, ts)
                 _open_turn(line_num, ts, raw=obj)
@@ -485,9 +485,10 @@ def _extract_kimi_code_events(
 
                 if role == "user":
                     # The echo of a prompt or steer, or injected content: listed, never counted.
+                    text = _join_text(content)
                     events.append({
                         "line": line_num, "type": "user_message", "ts": ts,
-                        "detail": _join_text(content),
+                        "detail": text, "steer_key": text or content,
                         "origin": _kc_origin_kind(msg), "delivery": True,
                     })
                 elif role == "assistant":
@@ -627,7 +628,6 @@ def extract_events(wire_path: str) -> tuple[list[dict], list[dict]]:
             line = line[:-1]
         if not line:
             continue
-        # Skip metadata line
         if line.startswith('{"type": "metadata"'):
             continue
 

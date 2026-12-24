@@ -37,12 +37,12 @@ def _file_windows(records: Iterable[dict], out: list, stamped: Callable[[float |
         if kind == "user_message":
             if not r.get("delivery"):
                 anchor, first = r, None
-            elif r["detail"] in steers:  # first in, first out
-                del steers[:steers.index(r["detail"]) + 1]
+            elif r["steer_key"] in steers:  # first in, first out
+                del steers[:steers.index(r["steer_key"]) + 1]
                 anchor, first = r, None
         elif kind == "steer_input":
-            if "origin" in r and r["detail"]:
-                steers.append(r["detail"])
+            if "origin" in r and r["steer_key"]:
+                steers.append(r["steer_key"])
         elif anchor is None:
             continue
         elif kind in _ASSISTANT:
