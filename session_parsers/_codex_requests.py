@@ -53,6 +53,17 @@ def backfill_models(events: list[dict]) -> int:
     return filled
 
 
+def carry_models(events: list[dict]) -> None:
+    """Give each event again its file's last declared model, as the loader did before a wrong one was repaired."""
+    current: dict[str, str] = {}
+    for ev in sorted(events, key=lambda e: e["line"]):
+        key = source_key(ev)
+        if ev["kind"] == "model" and ev.get("model_name"):
+            current[key] = ev["model_name"]
+        ev["model"] = current.get(key)
+    backfill_models(events)
+
+
 def file_requests(events: list[dict]) -> list[list[dict]]:
     """Each file's billed requests in line order; `advances` False only books pending `search_events` on `booked_on`."""
     per_file = defaultdict(list)
