@@ -113,6 +113,16 @@ class Repairs:
                 values = "1 value of the wrong type was" if count == 1 else f"{count} values of the wrong type were"
                 print(f"note: {values} ignored", file=sys.stderr)
 
+    def order(self, events: list[dict], meta_events: list[dict], *steps: Callable) -> tuple[list[dict], list[dict]]:
+        """Sort both loaded lists by time, then run each of `steps` on the events."""
+        loaded = events, meta_events
+        for items in loaded:
+            self.reread(items)
+            self.run(loaded, items.sort, key=lambda e: e.get("ts") or "￿")
+        for step in steps:
+            self.run(loaded, step, events)
+        return loaded
+
     def reread(self, items: list[dict]) -> list[dict]:
         if self.active:
             for item in items:

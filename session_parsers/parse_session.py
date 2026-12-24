@@ -4712,11 +4712,12 @@ def _load_from_caches(caches, line_filter):
         ev, me = _build_from_cache(records, path, line_filter, seen)
         events.extend(ev)
         meta_events.extend(me)
-    events.sort(key=lambda e: e.get("ts") or "￿")
-    meta_events.sort(key=lambda m: m.get("ts") or "￿")
-    annotate_parallel(events)
-    link_pairs(events)
-    return events, meta_events
+    return _repairs.order(events, meta_events, annotate_parallel, link_pairs)
+
+
+def _run_over_caches(seg, caches, line_filter) -> str:
+    events, meta_events = loaded = _load_from_caches(caches, line_filter)
+    return _repairs.run(loaded, _run_segment, seg, events, meta_events)
 
 
 def _scan_linegrep_candidates(files: list[str], mode_tools: "str | None"):
@@ -4805,7 +4806,7 @@ def _try_or_union(caches, base_seg, baseline, cands, total, pool: int = 12):
         for j in range(i + 1, len(pool_pats)):
             a, b = pool_pats[i], pool_pats[j]
             pat = f"{re.escape(a)}|{re.escape(b)}"
-            if _run_segment(base_seg, *_load_from_caches(caches, pat)) == baseline:
+            if _run_over_caches(base_seg, caches, pat) == baseline:
                 cnt = _count_admitted(caches, pat)
                 # `best is None` short-circuits before the subscript.
                 # pylint: disable-next=unsubscriptable-object
@@ -4857,8 +4858,7 @@ def find_linegrep(jsonl_path: str, args0: argparse.Namespace, max_tests: int = 1
     # (no re-read, no re-parse) — the json.loads is the dominant per-candidate cost.
     caches = [(f, _cache_parse(f)) for f in files]
 
-    base_ev, base_me = _load_from_caches(caches, None)
-    baseline = _run_segment(base_seg, base_ev, base_me)
+    baseline = _run_over_caches(base_seg, caches, None)
     baseline_n = baseline.count("\n") + 1
 
     total, counts = _scan_linegrep_candidates(files, getattr(args0, "tool", None))
@@ -4872,7 +4872,7 @@ def find_linegrep(jsonl_path: str, args0: argparse.Namespace, max_tests: int = 1
     # baseline, the output doesn't depend on any record — the mode matched
     # nothing on this corpus, so every filter is trivially "safe" and a
     # recommendation would be meaningless (the --thinking-with-no-thinking trap).
-    empty_out = _run_segment(base_seg, *_load_from_caches(caches, "\x00\x00no_match\x00\x00"))
+    empty_out = _run_over_caches(base_seg, caches, "\x00\x00no_match\x00\x00")
     if empty_out == baseline:
         lines.append("")
         lines.append("(baseline output is data-independent: this mode matched nothing on this "
@@ -4892,7 +4892,7 @@ def find_linegrep(jsonl_path: str, args0: argparse.Namespace, max_tests: int = 1
     safe_singles: list[tuple[str, int]] = []
     first_safe = None
     for pat, cnt in cands[:max_tests]:
-        safe = _run_segment(base_seg, *_load_from_caches(caches, pat)) == baseline
+        safe = _run_over_caches(base_seg, caches, pat) == baseline
         literal = _REGEX_META.search(pat) is None
         lines.append(f"  {cnt:>9,} ({100.0 * cnt / total:5.1f}%)  {'Y' if literal else 'n'}    "
                      f"{'SAFE' if safe else 'diff'}     {pat}")
@@ -4925,7 +4925,7 @@ def find_linegrep(jsonl_path: str, args0: argparse.Namespace, max_tests: int = 1
         chosen = [t for t in chosen if not any(t != u and t in u for u in chosen)]
         if len(chosen) >= 2 and chosen_cnt < first_safe[1]:
             and_pat = "".join(f"(?=.*{re.escape(t)})" for t in chosen)
-            if _run_segment(base_seg, *_load_from_caches(caches, and_pat)) == baseline:
+            if _run_over_caches(base_seg, caches, and_pat) == baseline:
                 and_rec = (and_pat, chosen_cnt, chosen, first_safe[0], first_safe[1])
 
     # ---- OR: union two patterns when NO single covers the needed lines ----
@@ -5194,8 +5194,7 @@ def main():
             _tick(f"extract_events ({len(events):,} ev / {len(meta_events):,} meta, "
                   f"{len(seen_uuids):,} unique record uuids)", t0)
             t0 = time.perf_counter()
-            _repairs.run((events, meta_events), events.sort, key=lambda e: e.get("ts") or "￿")
-            _repairs.run((events, meta_events), meta_events.sort, key=lambda m: m.get("ts") or "￿")
+            _repairs.order(events, meta_events)
             _tick("sort by ts", t0)
         else:
             t0 = time.perf_counter()
