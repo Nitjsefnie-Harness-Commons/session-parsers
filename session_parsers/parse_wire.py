@@ -235,6 +235,7 @@ def _iter_json_objects(line: str):
 
 # getattr: typeshed's JSONDecoder stub leaves out the scanner attribute every instance sets.
 _scan_once = getattr(json.JSONDecoder(), "scan_once")
+_BAD_RECORD = (ArithmeticError, AttributeError, LookupError, TypeError, ValueError)
 
 
 def _loads_line(line: str):
@@ -268,9 +269,6 @@ def _detect_format(lines: list[str]) -> str:
         "ContentPart"}
 
     for raw in lines:
-        if not raw or not raw.strip():
-            continue
-        raw = raw.rstrip("\n")
         obj = next(_iter_json_objects(raw), None)
         if not isinstance(obj, dict):
             continue
@@ -279,12 +277,12 @@ def _detect_format(lines: list[str]) -> str:
         if obj.get("type") == "metadata":
             return "kimi-code" if "created_at" in obj else "legacy"
 
-        if obj.get("type") in kimi_code_envelope_types:
+        if str(obj.get("type")) in kimi_code_envelope_types:  # str: an object or a list is unhashable
             return "kimi-code"
 
         if "timestamp" in obj:
-            msg = obj.get("message") or {}
-            if msg.get("type") in legacy_message_types:
+            msg = obj.get("message")
+            if isinstance(msg, dict) and str(msg.get("type")) in legacy_message_types:
                 return "legacy"
 
     return "legacy"
@@ -318,16 +316,23 @@ def _kc_parse_tool_call(tc: dict) -> tuple[str, str | None, str]:
 
 
 def _kc_args_to_input(args) -> dict:
-    if args is None:
-        return {}
-    if isinstance(args, dict):
+    if isinstance(args, dict):  # first: on the usual shape every other test is paid for nothing
         return args
-    if isinstance(args, str):
-        try:
-            return json.loads(args) if args else {}
-        except ValueError:
-            return {"_raw": args}
-    return {"_raw": args}
+    if args is None or args == "":
+        return {}
+    try:
+        value = json.loads(args) if isinstance(args, str) else args
+    except ValueError:
+        value = None
+    return value if isinstance(value, dict) else {"_raw": args}
+
+
+def _reject_line(line_num: int, events: list, meta_events: list, what: str = "Malformed record") -> None:
+    """Report `line_num` as a parse_error, taking back whatever the line had appended."""
+    for items in (events, meta_events):
+        while items and items[-1]["line"] == line_num:
+            del items[-1]
+    events.append({"line": line_num, "type": "parse_error", "ts": "", "detail": f"{what} at line {line_num}"})
 
 
 def _kc_result_detail(result: object) -> str:
@@ -443,156 +448,156 @@ def _extract_kimi_code_events(
         except ValueError:
             objs = list(_iter_json_objects(line))
             if not objs:
-                events.append({
-                    "line": line_num, "type": "parse_error", "ts": "",
-                    "detail": f"Invalid JSON at line {line_num}",
-                })
+                _reject_line(line_num, events, meta_events, "Invalid JSON")
                 continue
 
-        for obj in objs:
-            if not isinstance(obj, dict):
-                continue
-            typ = obj.get("type")
-            if typ == "metadata":
-                ts = _kc_seconds(obj.get("created_at"))
-                meta_events.append({
-                    "line": line_num, "type": "metadata", "ts": ts,
-                    "protocol_version": obj.get("protocol_version"),
-                    "raw": obj,
-                })
-                continue
-
-            ts = _kc_seconds(obj.get("time"))
-
-            if typ in ("turn.prompt", "turn.steer"):
-                text = _join_text(obj.get("input") or [])
-                event_type = "steer_input" if typ == "turn.steer" else "user_message"
-                events.append({
-                    "line": line_num, "type": event_type, "ts": ts,
-                    "detail": text, "steer_key": text or obj.get("input"), "origin": _kc_origin_kind(obj),
-                })
-                _close_turn(line_num, ts)
-                _open_turn(line_num, ts, raw=obj)
-                continue
-
-            if typ == "context.append_message":
-                msg = obj.get("message") or {}
-                role = msg.get("role")
-                content = msg.get("content") or []
-
-                if role == "user":
-                    # The echo of a prompt or steer, or injected content: listed, never counted.
-                    text = _join_text(content)
-                    events.append({
-                        "line": line_num, "type": "user_message", "ts": ts,
-                        "detail": text, "steer_key": text or content,
-                        "origin": _kc_origin_kind(msg), "delivery": True,
+        good_ts = ts
+        try:
+            for obj in objs:
+                typ = obj.get("type")
+                if typ == "metadata":
+                    ts = _kc_seconds(obj.get("created_at"))
+                    meta_events.append({
+                        "line": line_num, "type": "metadata", "ts": ts,
+                        "protocol_version": obj.get("protocol_version"),
+                        "raw": obj,
                     })
-                elif role == "assistant":
-                    _content_parts_to_events(content, line_num, ts, events)
-                    for tc in msg.get("toolCalls") or []:
-                        name, args, tcid = _kc_parse_tool_call(tc)
+                    continue
+
+                ts = _kc_seconds(obj.get("time"))
+
+                if typ in ("turn.prompt", "turn.steer"):
+                    text = _join_text(obj.get("input") or [])
+                    event_type = "steer_input" if typ == "turn.steer" else "user_message"
+                    events.append({
+                        "line": line_num, "type": event_type, "ts": ts,
+                        "detail": text, "steer_key": text or obj.get("input"), "origin": _kc_origin_kind(obj),
+                    })
+                    _close_turn(line_num, ts)
+                    _open_turn(line_num, ts, raw=obj)
+                    continue
+
+                if typ == "context.append_message":
+                    msg = obj.get("message") or {}
+                    role = msg.get("role")
+                    content = msg.get("content") or []
+
+                    if role == "user":
+                        # The echo of a prompt or steer, or injected content: listed, never counted.
+                        text = _join_text(content)
+                        events.append({
+                            "line": line_num, "type": "user_message", "ts": ts,
+                            "detail": text, "steer_key": text or content,
+                            "origin": _kc_origin_kind(msg), "delivery": True,
+                        })
+                    elif role == "assistant":
+                        _content_parts_to_events(content, line_num, ts, events)
+                        for tc in msg.get("toolCalls") or []:
+                            name, args, tcid = _kc_parse_tool_call(tc)
+                            events.append({
+                                "line": line_num, "type": "tool_call", "ts": ts,
+                                "tool_name": name,
+                                "tool_input": _kc_args_to_input(args),
+                                "tool_call_id": tcid,
+                                "detail": "",
+                            })
+                    elif role == "tool":
+                        events.append({
+                            "line": line_num, "type": "tool_result", "ts": ts,
+                            "tool_call_id": msg.get("toolCallId", ""),
+                            "is_error": bool(msg.get("isError")),
+                            "detail": _join_text(content),
+                            "message": "",
+                        })
+                    continue
+
+                if typ == "context.append_loop_event":
+                    ev = obj.get("event") or {}
+                    et = ev.get("type")
+                    turn_id = ev.get("turnId")
+
+                    if et == "step.begin":
+                        if turn_id != current_turn_id:
+                            _close_turn(line_num, ts)
+                            current_turn_id = turn_id
+                            _open_turn(line_num, ts, raw=ev)
+                        meta_events.append({
+                            "line": line_num, "type": "step_begin", "ts": ts,
+                            "n": ev.get("step", 0), "raw": ev,
+                        })
+                        continue
+
+                    if et == "step.end":
+                        meta_events.append({
+                            "line": line_num, "type": "step_end", "ts": ts,
+                            "usage": ev.get("usage"),
+                            "finish_reason": ev.get("finishReason"),
+                            "raw": ev,
+                        })
+                        continue
+
+                    if et == "content.part":
+                        _content_parts_to_events([ev.get("part", {})], line_num, ts, events)
+                        continue
+
+                    if et == "tool.call":
                         events.append({
                             "line": line_num, "type": "tool_call", "ts": ts,
-                            "tool_name": name,
-                            "tool_input": _kc_args_to_input(args),
-                            "tool_call_id": tcid,
+                            "tool_name": str(ev.get("name", "")),
+                            "tool_input": _kc_args_to_input(ev.get("args")),
+                            "tool_call_id": str(ev.get("toolCallId", "")),
                             "detail": "",
                         })
-                elif role == "tool":
-                    events.append({
-                        "line": line_num, "type": "tool_result", "ts": ts,
-                        "tool_call_id": msg.get("toolCallId", ""),
-                        "is_error": bool(msg.get("isError")),
-                        "detail": _join_text(content),
-                        "message": "",
-                    })
-                continue
+                        continue
 
-            if typ == "context.append_loop_event":
-                ev = obj.get("event") or {}
-                et = ev.get("type")
-                turn_id = ev.get("turnId")
+                    if et == "tool.result":
+                        events.append({
+                            "line": line_num, "type": "tool_result", "ts": ts,
+                            "tool_call_id": str(ev.get("toolCallId", "")),
+                            "is_error": bool(
+                                (ev.get("result") or {}).get("isError")
+                                or (ev.get("result") or {}).get("is_error")
+                            ),
+                            "detail": _kc_result_detail(ev.get("result")),
+                            "message": "",
+                        })
+                        continue
 
-                if et == "step.begin":
-                    if turn_id != current_turn_id:
-                        _close_turn(line_num, ts)
-                        current_turn_id = turn_id
-                        _open_turn(line_num, ts, raw=ev)
                     meta_events.append({
-                        "line": line_num, "type": "step_begin", "ts": ts,
-                        "n": ev.get("step", 0), "raw": ev,
+                        "line": line_num, "type": f"loop_{et}", "ts": ts, "raw": ev,
                     })
                     continue
 
-                if et == "step.end":
-                    meta_events.append({
-                        "line": line_num, "type": "step_end", "ts": ts,
-                        "usage": ev.get("usage"),
-                        "finish_reason": ev.get("finishReason"),
-                        "raw": ev,
-                    })
+                if typ == "usage.record":
+                    model = obj.get("model")
+                    usage = obj.get("usage") or {}
+                    meta_events.append(
+                        _make_status_update(line_num, ts, usage, model, obj)
+                    )
                     continue
 
-                if et == "content.part":
-                    _content_parts_to_events([ev.get("part", {})], line_num, ts, events)
-                    continue
-
-                if et == "tool.call":
+                if typ == "llm.error":
                     events.append({
-                        "line": line_num, "type": "tool_call", "ts": ts,
-                        "tool_name": str(ev.get("name", "")),
-                        "tool_input": _kc_args_to_input(ev.get("args")),
-                        "tool_call_id": str(ev.get("toolCallId", "")),
-                        "detail": "",
+                        "line": line_num,
+                        "type": "api_error",
+                        "ts": ts,
+                        "kind": str(obj.get("kind") or "other"),
+                        "retryable": bool(obj.get("retryable")),
+                        "status_code": obj.get("statusCode"),
+                        "error_name": str(obj.get("errorName") or ""),
+                        "model": obj.get("model"),
+                        "detail": str(obj.get("message") or ""),
+                        "raw": obj,
                     })
                     continue
 
-                if et == "tool.result":
-                    events.append({
-                        "line": line_num, "type": "tool_result", "ts": ts,
-                        "tool_call_id": str(ev.get("toolCallId", "")),
-                        "is_error": bool(
-                            (ev.get("result") or {}).get("isError")
-                            or (ev.get("result") or {}).get("is_error")
-                        ),
-                        "detail": _kc_result_detail(ev.get("result")),
-                        "message": "",
-                    })
-                    continue
-
+                # Catch-all for other kimi-code record types (goal.*, etc.)
                 meta_events.append({
-                    "line": line_num, "type": f"loop_{et}", "ts": ts, "raw": ev,
+                    "line": line_num, "type": str(typ).lower(), "ts": ts, "raw": obj,
                 })
-                continue
-
-            if typ == "usage.record":
-                model = obj.get("model")
-                usage = obj.get("usage") or {}
-                meta_events.append(
-                    _make_status_update(line_num, ts, usage, model, obj)
-                )
-                continue
-
-            if typ == "llm.error":
-                events.append({
-                    "line": line_num,
-                    "type": "api_error",
-                    "ts": ts,
-                    "kind": str(obj.get("kind") or "other"),
-                    "retryable": bool(obj.get("retryable")),
-                    "status_code": obj.get("statusCode"),
-                    "error_name": str(obj.get("errorName") or ""),
-                    "model": obj.get("model"),
-                    "detail": str(obj.get("message") or ""),
-                    "raw": obj,
-                })
-                continue
-
-            # Catch-all for other kimi-code record types (goal.*, etc.)
-            meta_events.append({
-                "line": line_num, "type": str(typ).lower(), "ts": ts, "raw": obj,
-            })
+        except _BAD_RECORD:
+            ts = good_ts  # the closing turn_end takes the last good record's time
+            _reject_line(line_num, events, meta_events)
 
     _close_turn(len(lines), ts if ts != "" else "")
 
@@ -633,221 +638,214 @@ def extract_events(wire_path: str) -> tuple[list[dict], list[dict]]:
         except ValueError:
             objs = list(_iter_json_objects(line))
             if not objs:
-                events.append({
-                    "line": line_num, "type": "parse_error", "ts": "",
-                    "detail": f"Invalid JSON at line {line_num}",
-                })
+                _reject_line(line_num, events, meta_events, "Invalid JSON")
                 continue
 
-        for obj in objs:
-            if not isinstance(obj, dict):
-                continue
-            ts = obj.get("timestamp", "")
-            msg = obj.get("message", {})
-            msg_type = msg.get("type", "")
-            payload = msg.get("payload", {})
+        try:
+            for obj in objs:
+                ts = obj.get("timestamp", "")
+                msg = obj.get("message", {})
+                msg_type = msg.get("type", "")
+                payload = msg.get("payload", {})
 
-            if msg_type == "TurnBegin":
-                user_input = payload.get("user_input", "")
-                if isinstance(user_input, list):
-                    user_input = " ".join(
-                        p.get("text", "") for p in user_input if isinstance(p, dict)
-                    )
-                events.append({
-                    "line": line_num, "type": "user_message", "ts": ts,
-                    "detail": str(user_input),
-                })
-                meta_events.append({
-                    "line": line_num, "type": "turn_begin", "ts": ts,
-                    "raw": obj,
-                })
-
-            elif msg_type == "TurnEnd":
-                meta_events.append({
-                    "line": line_num, "type": "turn_end", "ts": ts,
-                    "raw": obj,
-                })
-
-            elif msg_type == "StepBegin":
-                meta_events.append({
-                    "line": line_num, "type": "step_begin", "ts": ts,
-                    "n": payload.get("n", 0), "raw": obj,
-                })
-
-            elif msg_type == "StepInterrupted":
-                meta_events.append({
-                    "line": line_num, "type": "step_interrupted", "ts": ts,
-                    "raw": obj,
-                })
-
-            elif msg_type == "StepRetry":
-                meta_events.append({
-                    "line": line_num, "type": "step_retry", "ts": ts,
-                    "n": payload.get("n", 0),
-                    "next_attempt": payload.get("next_attempt", 0),
-                    "max_attempts": payload.get("max_attempts", 0),
-                    "wait_s": payload.get("wait_s", 0),
-                    "error_type": payload.get("error_type", ""),
-                    "raw": obj,
-                })
-
-            elif msg_type == "CompactionBegin":
-                meta_events.append({
-                    "line": line_num, "type": "compaction_begin", "ts": ts,
-                    "raw": obj,
-                })
-            elif msg_type == "CompactionEnd":
-                meta_events.append({
-                    "line": line_num, "type": "compaction_end", "ts": ts,
-                    "raw": obj,
-                })
-
-            elif msg_type == "StatusUpdate":
-                meta_events.append({
-                    "line": line_num, "type": "status_update", "ts": ts,
-                    "context_usage": payload.get("context_usage"),
-                    "context_tokens": payload.get("context_tokens"),
-                    "max_context_tokens": payload.get("max_context_tokens"),
-                    "token_usage": payload.get("token_usage"),
-                    "message_id": payload.get("message_id"),
-                    "plan_mode": payload.get("plan_mode"),
-                    "raw": obj,
-                })
-
-            elif msg_type == "ContentPart":
-                part_type = payload.get("type", "")
-                if part_type == "text":
-                    events.append({
-                        "line": line_num, "type": "assistant_text", "ts": ts,
-                        "detail": payload.get("text", ""),
-                    })
-                elif part_type == "think":
-                    events.append({
-                        "line": line_num, "type": "thinking", "ts": ts,
-                        "detail": payload.get("think", ""),
-                    })
-                elif part_type in ("image_url", "audio_url", "video_url"):
-                    events.append({
-                        "line": line_num, "type": "media", "ts": ts,
-                        "detail": f"[{part_type}] {payload.get(part_type, {}).get('url', '')[:80]}...",
-                    })
-
-            elif msg_type == "ToolCall":
-                func = payload.get("function", {})
-                tool_name = func.get("name", "")
-                arguments = func.get("arguments", "")
-                try:
-                    tool_input = json.loads(arguments) if arguments else {}
-                except ValueError:
-                    tool_input = {"_raw": arguments}
-                events.append({
-                    "line": line_num, "type": "tool_call", "ts": ts,
-                    "tool_name": tool_name,
-                    "tool_input": tool_input,
-                    "tool_call_id": payload.get("id", ""),
-                    "detail": "",
-                })
-
-            elif msg_type == "ToolCallPart":
-                # Streaming argument fragment — skip for now or append to last ToolCall
-                pass
-
-            elif msg_type == "ToolResult":
-                return_value = payload.get("return_value", {})
-                detail = ""
-                if isinstance(return_value, dict):
-                    output = return_value.get("output", "")
-                    if isinstance(output, list):
-                        detail = "\n".join(
-                            (x.get("text", "") if isinstance(x, dict) else str(x))
-                            for x in output
+                if msg_type == "TurnBegin":
+                    user_input = payload.get("user_input", "")
+                    if isinstance(user_input, list):
+                        user_input = " ".join(
+                            p.get("text", "") for p in user_input if isinstance(p, dict)
                         )
-                    else:
-                        detail = str(output)
-                events.append({
-                    "line": line_num, "type": "tool_result", "ts": ts,
-                    "tool_call_id": payload.get("tool_call_id", ""),
-                    "is_error": return_value.get("is_error", False) if isinstance(return_value, dict) else False,
-                    "detail": detail,
-                    "message": return_value.get("message", "") if isinstance(return_value, dict) else "",
-                })
+                    events.append({
+                        "line": line_num, "type": "user_message", "ts": ts,
+                        "detail": str(user_input),
+                    })
+                    meta_events.append({
+                        "line": line_num, "type": "turn_begin", "ts": ts,
+                        "raw": obj,
+                    })
 
-            elif msg_type == "ApprovalRequest":
-                events.append({
-                    "line": line_num, "type": "approval_request", "ts": ts,
-                    "tool_call_id": payload.get("tool_call_id", ""),
-                    "sender": payload.get("sender", ""),
-                    "action": payload.get("action", ""),
-                    "description": payload.get("description", ""),
-                    "detail": f"Approval: {payload.get('action', '')} — {payload.get('description', '')}",
-                })
+                elif msg_type == "TurnEnd":
+                    meta_events.append({
+                        "line": line_num, "type": "turn_end", "ts": ts,
+                        "raw": obj,
+                    })
 
-            elif msg_type == "ApprovalResponse":
-                events.append({
-                    "line": line_num, "type": "approval_response", "ts": ts,
-                    "request_id": payload.get("request_id", ""),
-                    "response": payload.get("response", ""),
-                    "detail": f"ApprovalResponse: {payload.get('response', '')}",
-                })
+                elif msg_type == "StepBegin":
+                    meta_events.append({
+                        "line": line_num, "type": "step_begin", "ts": ts,
+                        "n": payload.get("n", 0), "raw": obj,
+                    })
 
-            elif msg_type == "SubagentEvent":
-                events.append({
-                    "line": line_num, "type": "subagent_event", "ts": ts,
-                    "parent_tool_call_id": payload.get("parent_tool_call_id", ""),
-                    "agent_id": payload.get("agent_id", ""),
-                    "subagent_type": payload.get("subagent_type", ""),
-                    "event": payload.get("event", {}),
-                    "detail": f"Subagent({payload.get('subagent_type', '?')}, {payload.get('agent_id', '?')})",
-                })
+                elif msg_type == "StepInterrupted":
+                    meta_events.append({
+                        "line": line_num, "type": "step_interrupted", "ts": ts,
+                        "raw": obj,
+                    })
 
-            elif msg_type == "BtwBegin":
-                meta_events.append({
-                    "line": line_num, "type": "btw_begin", "ts": ts,
-                    "id": payload.get("id", ""),
-                    "question": payload.get("question", ""),
-                    "raw": obj,
-                })
-            elif msg_type == "BtwEnd":
-                meta_events.append({
-                    "line": line_num, "type": "btw_end", "ts": ts,
-                    "id": payload.get("id", ""),
-                    "response": payload.get("response"),
-                    "error": payload.get("error"),
-                    "raw": obj,
-                })
+                elif msg_type == "StepRetry":
+                    meta_events.append({
+                        "line": line_num, "type": "step_retry", "ts": ts,
+                        "n": payload.get("n", 0),
+                        "next_attempt": payload.get("next_attempt", 0),
+                        "max_attempts": payload.get("max_attempts", 0),
+                        "wait_s": payload.get("wait_s", 0),
+                        "error_type": payload.get("error_type", ""),
+                        "raw": obj,
+                    })
 
-            elif msg_type == "SteerInput":
-                user_input = payload.get("user_input", "")
-                if isinstance(user_input, list):
-                    user_input = " ".join(
-                        p.get("text", "") for p in user_input if isinstance(p, dict)
-                    )
-                events.append({
-                    "line": line_num, "type": "steer_input", "ts": ts,
-                    "detail": str(user_input),
-                })
+                elif msg_type == "CompactionBegin":
+                    meta_events.append({
+                        "line": line_num, "type": "compaction_begin", "ts": ts,
+                        "raw": obj,
+                    })
+                elif msg_type == "CompactionEnd":
+                    meta_events.append({
+                        "line": line_num, "type": "compaction_end", "ts": ts,
+                        "raw": obj,
+                    })
 
-            elif msg_type == "PlanDisplay":
-                events.append({
-                    "line": line_num, "type": "plan_display", "ts": ts,
-                    "file_path": payload.get("file_path", ""),
-                    "detail": payload.get("content", ""),
-                })
+                elif msg_type == "StatusUpdate":
+                    meta_events.append({
+                        "line": line_num, "type": "status_update", "ts": ts,
+                        "context_usage": payload.get("context_usage"),
+                        "context_tokens": payload.get("context_tokens"),
+                        "max_context_tokens": payload.get("max_context_tokens"),
+                        "token_usage": usage if isinstance(usage := payload.get("token_usage"), dict) else None,
+                        "message_id": payload.get("message_id"),
+                        "plan_mode": payload.get("plan_mode"),
+                        "raw": obj,
+                    })
 
-            elif msg_type in ("HookTriggered", "HookResolved"):
-                meta_events.append({
-                    "line": line_num, "type": msg_type.lower(), "ts": ts,
-                    "event_type": payload.get("event", ""),
-                    "target": payload.get("target", ""),
-                    "raw": obj,
-                })
+                elif msg_type == "ContentPart":
+                    part_type = payload.get("type", "")
+                    if part_type == "text":
+                        events.append({
+                            "line": line_num, "type": "assistant_text", "ts": ts,
+                            "detail": payload.get("text", ""),
+                        })
+                    elif part_type == "think":
+                        events.append({
+                            "line": line_num, "type": "thinking", "ts": ts,
+                            "detail": payload.get("think", ""),
+                        })
+                    elif part_type in ("image_url", "audio_url", "video_url"):
+                        events.append({
+                            "line": line_num, "type": "media", "ts": ts,
+                            "detail": f"[{part_type}] {payload.get(part_type, {}).get('url', '')[:80]}...",
+                        })
 
-            else:
-                # Catch-all for unhandled wire message types
-                meta_events.append({
-                    "line": line_num, "type": msg_type.lower() or "unknown", "ts": ts,
-                    "raw": obj,
-                })
+                elif msg_type == "ToolCall":
+                    func = payload.get("function", {})
+                    tool_name = func.get("name", "")
+                    events.append({
+                        "line": line_num, "type": "tool_call", "ts": ts,
+                        "tool_name": tool_name,
+                        "tool_input": _kc_args_to_input(func.get("arguments")),
+                        "tool_call_id": payload.get("id", ""),
+                        "detail": "",
+                    })
+
+                elif msg_type == "ToolCallPart":
+                    # Streaming argument fragment — skip for now or append to last ToolCall
+                    pass
+
+                elif msg_type == "ToolResult":
+                    return_value = payload.get("return_value", {})
+                    detail = ""
+                    if isinstance(return_value, dict):
+                        output = return_value.get("output", "")
+                        if isinstance(output, list):
+                            detail = "\n".join(
+                                (x.get("text", "") if isinstance(x, dict) else str(x))
+                                for x in output
+                            )
+                        else:
+                            detail = str(output)
+                    events.append({
+                        "line": line_num, "type": "tool_result", "ts": ts,
+                        "tool_call_id": payload.get("tool_call_id", ""),
+                        "is_error": return_value.get("is_error", False) if isinstance(return_value, dict) else False,
+                        "detail": detail,
+                        "message": return_value.get("message", "") if isinstance(return_value, dict) else "",
+                    })
+
+                elif msg_type == "ApprovalRequest":
+                    events.append({
+                        "line": line_num, "type": "approval_request", "ts": ts,
+                        "tool_call_id": payload.get("tool_call_id", ""),
+                        "sender": payload.get("sender", ""),
+                        "action": payload.get("action", ""),
+                        "description": payload.get("description", ""),
+                        "detail": f"Approval: {payload.get('action', '')} — {payload.get('description', '')}",
+                    })
+
+                elif msg_type == "ApprovalResponse":
+                    events.append({
+                        "line": line_num, "type": "approval_response", "ts": ts,
+                        "request_id": payload.get("request_id", ""),
+                        "response": payload.get("response", ""),
+                        "detail": f"ApprovalResponse: {payload.get('response', '')}",
+                    })
+
+                elif msg_type == "SubagentEvent":
+                    events.append({
+                        "line": line_num, "type": "subagent_event", "ts": ts,
+                        "parent_tool_call_id": payload.get("parent_tool_call_id", ""),
+                        "agent_id": payload.get("agent_id", ""),
+                        "subagent_type": payload.get("subagent_type", ""),
+                        "event": sub if isinstance(sub := payload.get("event"), dict) else {},
+                        "detail": f"Subagent({payload.get('subagent_type', '?')}, {payload.get('agent_id', '?')})",
+                    })
+
+                elif msg_type == "BtwBegin":
+                    meta_events.append({
+                        "line": line_num, "type": "btw_begin", "ts": ts,
+                        "id": payload.get("id", ""),
+                        "question": payload.get("question", ""),
+                        "raw": obj,
+                    })
+                elif msg_type == "BtwEnd":
+                    meta_events.append({
+                        "line": line_num, "type": "btw_end", "ts": ts,
+                        "id": payload.get("id", ""),
+                        "response": payload.get("response"),
+                        "error": payload.get("error"),
+                        "raw": obj,
+                    })
+
+                elif msg_type == "SteerInput":
+                    user_input = payload.get("user_input", "")
+                    if isinstance(user_input, list):
+                        user_input = " ".join(
+                            p.get("text", "") for p in user_input if isinstance(p, dict)
+                        )
+                    events.append({
+                        "line": line_num, "type": "steer_input", "ts": ts,
+                        "detail": str(user_input),
+                    })
+
+                elif msg_type == "PlanDisplay":
+                    events.append({
+                        "line": line_num, "type": "plan_display", "ts": ts,
+                        "file_path": payload.get("file_path", ""),
+                        "detail": payload.get("content", ""),
+                    })
+
+                elif msg_type in ("HookTriggered", "HookResolved"):
+                    meta_events.append({
+                        "line": line_num, "type": msg_type.lower(), "ts": ts,
+                        "event_type": payload.get("event", ""),
+                        "target": payload.get("target", ""),
+                        "raw": obj,
+                    })
+
+                else:
+                    # Catch-all for unhandled wire message types
+                    meta_events.append({
+                        "line": line_num, "type": msg_type.lower() or "unknown", "ts": ts,
+                        "raw": obj,
+                    })
+        except _BAD_RECORD:
+            _reject_line(line_num, events, meta_events)
 
     for e in events:
         e["src"] = wire_path
@@ -1009,7 +1007,7 @@ def format_pair(call: dict, result: dict | None,
 def _request_span(meta_events: list[dict]) -> int | None:
     """Seconds between the first and last billed request, halves up as claudit's duration_s casts to bigint."""
     usages = map(dict.get, meta_events, repeat("token_usage"))  # in C, a prefilter
-    billed = filter(_turns.is_request, compress(meta_events, usages))  # a raw token_usage may be no dict
+    billed = filter(_turns.is_request, compress(meta_events, usages))
     stamps = [m["ts"] for m in billed if m["ts"]]
     # Numbers order as they are, so only the two ends are parsed; any other stamp is parsed.
     numeric = all(map(isinstance, stamps, repeat((int, float))))

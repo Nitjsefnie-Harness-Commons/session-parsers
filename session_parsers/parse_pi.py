@@ -56,6 +56,7 @@ __version__ = "1.0.1"
 DEFAULT_ROOT = os.path.expanduser("~/.pi/agent/sessions")
 
 TRUNCATE = 96
+_BAD_RECORD = (ArithmeticError, AttributeError, LookupError, TypeError, ValueError)
 
 
 # ---------------------------------------------------------------------------
@@ -154,13 +155,11 @@ def extract_events(files, line_grep=None):
                     continue
                 try:
                     entry = json.loads(line)
-                except ValueError:
+                    if isinstance(entry, dict):
+                        events.extend(_entry_events(entry, path, lineno))
+                except _BAD_RECORD:
                     events.append({"kind": "other", "file": path, "line": lineno,
                                    "ts": None, "note": "unparseable line"})
-                    continue
-                if not isinstance(entry, dict):
-                    continue
-                events.extend(_entry_events(entry, path, lineno))
     return events
 
 

@@ -49,9 +49,10 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-__version__ = "1.2.0"
+__version__ = "1.2.1"
 
 DEFAULT_ROOT = os.path.expanduser("~/.codex/sessions")
+_BAD_RECORD = (ArithmeticError, AttributeError, LookupError, TypeError, ValueError)
 
 
 # --------------------------------------------------------------------------
@@ -324,29 +325,27 @@ def extract_events(files, line_grep=None):
                     continue
                 try:
                     rec = json.loads(raw)
-                except (ValueError, TypeError):
+                    payload = rec.get("payload")
+                    payload = payload if isinstance(payload, dict) else {}
+                    ev = {
+                        "line": lineno,
+                        "src": src,
+                        "path": path,
+                        "ts": parse_ts(rec.get("timestamp")),
+                        "rtype": rec.get("type"),
+                        "ptype": payload.get("type"),
+                        "payload": payload,
+                        "model": current_model,
+                    }
+                    kind, extra = classify(rec.get("type"), payload)
+                    ev["kind"] = kind
+                    ev.update(extra)
+                    if kind == "model":
+                        current_model = ev.get("model_name") or current_model
+                        ev["model"] = current_model
+                    events.append(ev)
+                except _BAD_RECORD:
                     continue
-                if not isinstance(rec, dict):
-                    continue
-                payload = rec.get("payload")
-                payload = payload if isinstance(payload, dict) else {}
-                ev = {
-                    "line": lineno,
-                    "src": src,
-                    "path": path,
-                    "ts": parse_ts(rec.get("timestamp")),
-                    "rtype": rec.get("type"),
-                    "ptype": payload.get("type"),
-                    "payload": payload,
-                    "model": current_model,
-                }
-                kind, extra = classify(rec.get("type"), payload)
-                ev["kind"] = kind
-                ev.update(extra)
-                if kind == "model":
-                    current_model = ev.get("model_name") or current_model
-                    ev["model"] = current_model
-                events.append(ev)
     events.sort(key=lambda e: (e["ts"] or datetime.min.replace(
         tzinfo=timezone.utc), e["src"], e["line"]))
     return events

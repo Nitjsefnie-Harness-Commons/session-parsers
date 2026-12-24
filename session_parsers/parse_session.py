@@ -124,6 +124,7 @@ __version__ = "1.38.2"
 # Bump __version__ (SemVer) on every change to this module's behaviour, and in the
 # same release that changes it: `--version` is how a consumer tells builds apart.
 
+import contextlib
 import functools
 import importlib.util
 import io
@@ -186,6 +187,7 @@ JSONL_SUFFIXES = (".jsonl", ".jsonl.xz")
 # The two shell tools share the `command` / `run_in_background` / result shape,
 # so every mode that reasons about "a shell call" must accept both.
 _SHELL_TOOLS = ("Bash", "PowerShell")
+_BAD_RECORD = (ArithmeticError, AttributeError, LookupError, TypeError, ValueError)
 
 
 def _open_text(path) -> TextIO:
@@ -340,7 +342,7 @@ _META_HANDLERS = {
 def _build_tool_call_event(c: dict, line_num: int, ts: str) -> dict:
     """Build a tool_call or agent_spawn event from a content block."""
     tool_name = c.get("name", "")
-    tool_input = c.get("input", {})
+    tool_input = value if isinstance(value := c.get("input", {}), dict) else {"_raw": value}
     tool_use_id = c.get("id", "")
     event = {
         "line": line_num, "type": "tool_call", "ts": ts,
@@ -455,22 +457,18 @@ def _with_queued_human_messages(events: list[dict], meta_events: list[dict]) -> 
     for m in meta_events:
         if m.get("type") != "attachment":
             continue
-        raw = m.get("raw") or {}
-        attach = raw.get("attachment")
-        if not isinstance(attach, dict):
-            continue
-        origin = attach.get("origin")
-        if not isinstance(origin, dict):
-            continue
-        if (attach.get("type") != "queued_command"
-                or attach.get("commandMode") != "prompt"
-                or origin.get("kind") != "human"):
-            continue
-        for ev in _parse_user_content(attach.get("prompt"), None, m["line"],
-                                      m["ts"], raw.get("uuid", "")):
-            if "src" in m:
-                ev["src"] = m["src"]
-            extra.append(ev)
+        with contextlib.suppress(*_BAD_RECORD):  # a wrong-typed origin or prompt drops only this message
+            raw = m.get("raw") or {}
+            attach = raw.get("attachment") or {}
+            if (attach.get("type") != "queued_command"
+                    or attach.get("commandMode") != "prompt"
+                    or (attach.get("origin") or {}).get("kind") != "human"):
+                continue
+            for ev in _parse_user_content(attach.get("prompt"), None, m["line"],
+                                          m["ts"], raw.get("uuid", "")):
+                if "src" in m:
+                    ev["src"] = m["src"]
+                extra.append(ev)
     if not extra:
         return events
     merged = events + extra
@@ -615,11 +613,9 @@ def _flatten_usage(usage: dict) -> dict:
     if not iters:
         return usage
     out = dict(usage)
-    # Flat int counters — sum across iterations
     for k in _USAGE_INT_KEYS:
         total = sum((i.get(k) or 0) for i in iters)
         out[k] = total
-    # Nested int dicts — sum across iterations (cache_creation, server_tool_use)
     for k in _USAGE_NESTED_KEYS:
         merged: dict[str, int] = {}
         for i in iters:
@@ -728,81 +724,84 @@ def _process_record_objs(objs, line_num, events, meta_events,
     by --find-linegrep) so both apply IDENTICAL record logic. Empty `objs` (a line
     that failed every JSON decode) becomes a parse_error event."""
     if not objs:
-        events.append({
-            "line": line_num, "type": "parse_error", "ts": "",
-            "detail": f"Invalid JSON at line {line_num}",
-        })
+        events.append({"line": line_num, "type": "parse_error", "ts": "", "detail": f"Invalid JSON at line {line_num}"})
         return
-    for obj in objs:
-        if not isinstance(obj, dict):
-            continue
-        ts = obj.get("timestamp", "")
-        msg_type = obj.get("type", "")
-        if seen_uuids is not None:
-            rec_uuid = obj.get("uuid")
-            if rec_uuid:
-                if rec_uuid in seen_uuids:
-                    if _is_prompt_record(obj):  # a directory sums each file's prompts
-                        meta_events.append({"type": "prompt", "line": line_num, "ts": ts})
-                    continue
-                seen_uuids.add(rec_uuid)
+    fresh = None
+    try:
+        for obj in objs:
+            ts = obj.get("timestamp", "")
+            msg_type = obj.get("type", "")
+            if seen_uuids is not None:
+                rec_uuid = obj.get("uuid")
+                if rec_uuid:
+                    if rec_uuid in seen_uuids:
+                        if _is_prompt_record(obj):  # a directory sums each file's prompts
+                            meta_events.append({"type": "prompt", "line": line_num, "ts": ts})
+                        continue
+                    seen_uuids.add(fresh := rec_uuid)
 
-        # A record of any type but `_MESSAGE_TYPES` with no _META_HANDLERS entry is noise
-        # and skipped: progress, file-history-snapshot, and api-request-blob, a snapshot
-        # of an API request whose replayed blocks (no timestamp or uuid) would shadow
-        # the real tool calls in link_pairs.
-        if msg_type not in _MESSAGE_TYPES:
-            handler = _META_HANDLERS.get(msg_type)
-            if handler and (msg_type != "attachment" or isinstance(obj.get("attachment") or {}, dict)):
-                meta_events.append(handler(obj, line_num, ts))
-            continue
+            # A record of any type but `_MESSAGE_TYPES` with no _META_HANDLERS entry is noise
+            # and skipped: progress, file-history-snapshot, and api-request-blob, a snapshot
+            # of an API request whose replayed blocks (no timestamp or uuid) would shadow
+            # the real tool calls in link_pairs.
+            if msg_type not in _MESSAGE_TYPES:
+                if handler := _META_HANDLERS.get(msg_type):
+                    meta_events.append(handler(obj, line_num, ts))
+                continue
 
-        msg = obj.get("message", {})
-        if not isinstance(msg, dict):
-            continue
-        role = msg.get("role", "")
-        content = msg.get("content", "")
-        # `in` first: cheaper than .get on the common record. The record type decides, not the role.
-        if "isApiErrorMessage" in obj and obj["isApiErrorMessage"] is True and msg_type == "assistant":
-            meta_events.append(_api_error_marker(obj, line_num, ts))
+            msg = obj.get("message", {})
+            role = msg.get("role", "")
+            content = msg.get("content", "")
+            # `in` first: cheaper than .get on the common record. The record type decides, not the role.
+            if "isApiErrorMessage" in obj and obj["isApiErrorMessage"] is True and msg_type == "assistant":
+                meta_events.append(_api_error_marker(obj, line_num, ts))
 
-        if role == "user":
-            events.extend(_parse_user_content(
-                content, obj.get("toolUseResult"), line_num, ts,
-                obj.get("uuid", ""), obj.get("taskDelivery"), meta_events
-            ))
-        elif role == "assistant":
-            usage = msg.get("usage")
-            if usage:
-                usage = _flatten_usage(usage)
-                req_id = obj.get("requestId", "")
-                msg_id = msg.get("id")
-                # requestId, else the namespaced message id, else no merge.
-                key = req_id or (f"msg:{msg_id}" if msg_id and isinstance(msg_id, str) else "")
-                uuid = obj.get("uuid", "")
-                if key in seen_request_events:
-                    ev = seen_request_events[key]
-                    ev["usage"] = _merge_usage_max(ev["usage"], usage)
-                    # Inline, not _pricing().request_provider: a merge happens in every mode.
-                    if not (isinstance(ev["provider"], str) and ev["provider"].strip()):
-                        ev["provider"] = msg.get("provider")
-                    ev.setdefault("alias_uuids", []).append(uuid)
+            if role == "user":
+                events.extend(_parse_user_content(
+                    content, obj.get("toolUseResult"), line_num, ts,
+                    obj.get("uuid", ""), obj.get("taskDelivery"), meta_events
+                ))
+            elif role == "assistant":
+                parsed = _parse_assistant_content(content, line_num, ts)  # first: a bad block leaves no merged usage
+                usage = msg.get("usage")
+                if usage:
+                    usage = _flatten_usage(usage)
+                    req_id = obj.get("requestId", "")
+                    msg_id = msg.get("id")
+                    # requestId, else the namespaced message id, else no merge.
+                    key = req_id or (f"msg:{msg_id}" if msg_id and isinstance(msg_id, str) else "")
+                    uuid = obj.get("uuid", "")
+                    if key in seen_request_events:
+                        ev = seen_request_events[key]
+                        ev["usage"] = _merge_usage_max(ev["usage"], usage)
+                        # Inline, not _pricing().request_provider: a merge happens in every mode.
+                        if not (isinstance(ev["provider"], str) and ev["provider"].strip()):
+                            ev["provider"] = msg.get("provider")
+                        ev.setdefault("alias_uuids", []).append(uuid)
+                        meta_events.append(_reply.marker(line_num, ts))
+                    else:
+                        ev = {
+                            "line": line_num, "type": "assistant_usage", "ts": ts,
+                            "model": msg.get("model") or "(unknown)",
+                            "provider": msg.get("provider"),
+                            "requestId": req_id,
+                            "uuid": uuid,
+                            "usage": usage,
+                        }
+                        if key:
+                            seen_request_events[key] = ev
+                        meta_events.append(ev)
+                else:  # every assistant line books a meta event: it ends a reply-latency wait
                     meta_events.append(_reply.marker(line_num, ts))
-                else:
-                    ev = {
-                        "line": line_num, "type": "assistant_usage", "ts": ts,
-                        "model": msg.get("model") or "(unknown)",
-                        "provider": msg.get("provider"),
-                        "requestId": req_id,
-                        "uuid": uuid,
-                        "usage": usage,
-                    }
-                    if key:
-                        seen_request_events[key] = ev
-                    meta_events.append(ev)
-            else:  # every assistant line books a meta event: it ends a reply-latency wait
-                meta_events.append(_reply.marker(line_num, ts))
-            events.extend(_parse_assistant_content(content, line_num, ts))
+                events.extend(parsed)
+    except _BAD_RECORD:  # the line is the unit: take back all it appended
+        for items in (events, meta_events):
+            items[:] = [item for item in items if item["line"] != line_num]
+        for key in [k for k, ev in seen_request_events.items() if ev["line"] == line_num]:
+            del seen_request_events[key]
+        if fresh and seen_uuids:
+            seen_uuids.discard(fresh)
+        events.append({"line": line_num, "type": "parse_error", "ts": "", "detail": f"Malformed record at line {line_num}"})
 
 
 def extract_events(
@@ -1463,7 +1462,7 @@ def compute_cache(meta_events: list[dict]) -> str:
         bucket["read"] += read
         bucket["output"] += output
         bucket["turns"] += 1
-        eph = usage.get("cache_creation") or {}
+        eph = split if isinstance(split := usage.get("cache_creation"), dict) else {}
         bucket["eph5"] += eph.get("ephemeral_5m_input_tokens", 0) or 0
         bucket["eph1h"] += eph.get("ephemeral_1h_input_tokens", 0) or 0
 

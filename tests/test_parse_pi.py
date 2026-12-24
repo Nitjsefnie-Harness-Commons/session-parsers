@@ -193,7 +193,7 @@ def test_every_entry_type_becomes_its_own_event_kind(tmp):
     assert kinds.count("tool_result") == 2
     assert kinds.count("custom") == 1
     assert kinds.count("compact") == 1
-    # Unknown type, role and unparseable line; the JSON array line is dropped.
+    # Unknown type, role and two unparseable lines; the JSON array line is dropped.
     assert kinds.count("other") == 4
 
 

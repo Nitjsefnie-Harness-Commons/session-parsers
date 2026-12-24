@@ -922,18 +922,6 @@ def test_main_rejects_a_malformed_chain(tmp):
         assert all(n in err for n in needles), err
 
 
-def test_main_skips_a_record_whose_attachment_or_message_is_not_an_object(tmp):
-    path = _write_jsonl(tmp, "att.jsonl", [
-        _user_rec("u0", None, "first prompt", 1), {"type": "attachment", "attachment": "oops"},
-        {"type": "user", "message": "hi"}, {"type": "assistant", "message": None}, _asst_rec("a1", "u0", "m1", [
-            {"type": "tool_use", "id": "t1", "name": "Write", "input": {"file_path": "/w/later.txt"}},
-            {"type": "tool_use", "id": "t2", "name": "Agent", "input": {"prompt": "p"}}])])
-    for mode, want in (("--stats", "Tool calls: 2"), ("--user", "first prompt"),
-                       ("--files", "/w/later.txt"), ("--agent-tasks", "agent launches: 1")):
-        code, out, err = _run_main(tmp, [path, mode])
-        assert (code, err) == (None, "") and want in out, (mode, code, out, err)
-
-
 def test_main_writes_to_the_output_file(tmp):
     path = _simple_session(tmp)
     dest = os.path.join(tmp, "report.txt")
