@@ -85,15 +85,11 @@ def test_a_mode_that_reads_its_files_again_ignores_a_wrong_value_there(tmp, mode
 
 
 def test_a_value_a_later_filter_exposes_is_counted_in_the_notes(tmp):
-    module = _util.load(_util.script("parse_session.py"))
-    later = _claude(2) | {"later": 1}
-    later["message"]["model"] = 5
-    other = _claude("x") | {"requestId": "q"}  # a second request, so line 2 stays a merged duplicate
-    other["message"]["id"] = "n"
+    later, other = _claude(2) | {"later": 1}, _claude("x") | {"requestId": "q"}
+    later["message"]["model"], other["message"]["id"] = 5, "n"
     path = _util.write_jsonl(os.path.join(tmp, "s.jsonl"), [_claude(1), later, other])
-    code, _out, err = _util.run_main(module, tmp, [path, "--cache", "--find-linegrep"])
-    assert code is None, err
-    assert sum(int(line.split()[1]) for line in err.splitlines() if line.startswith("note: ")) == 2, err
+    _code, _out, err = _util.run_main(_util.load(_util.script("parse_session.py")), tmp, [path, "--cache", "--find-linegrep"])
+    assert err == "note: 1 value of the wrong type was ignored\n" * 2, err
 
 
 def test_a_wrong_cumulative_count_or_model_moves_no_tokens(tmp):

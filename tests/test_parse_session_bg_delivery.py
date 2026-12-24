@@ -137,10 +137,7 @@ def test_gettask_empty_content_is_not_a_read(tmp):
 
 
 def test_taskdelivery_user_record_counts_as_read(tmp):
-    report = _scenario(
-        tmp, lambda tid, out: [
-            _taskdelivery_user_record(
-                _task_delivery(tid), tid, out)])
+    report = _scenario(tmp, lambda tid, out: [_taskdelivery_user_record(_task_delivery(tid), tid, out)])
     assert "NOTIFIED BUT NEVER READ:" not in report, report
     assert "1 full" in report, report
     assert "read=L4 [" in report, report
