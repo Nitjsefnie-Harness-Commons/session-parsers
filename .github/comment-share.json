@@ -36,16 +36,16 @@
     1238
   ],
   "session_parsers/__init__.py": [
-    590,
-    609
+    586,
+    605
   ],
   "session_parsers/parse_pi.py": [
-    4181,
-    20492
+    3531,
+    20270
   ],
   "session_parsers/parse_session.py": [
-    46094,
-    163739
+    45826,
+    163618
   ],
   "tests/_util.py": [
     1091,
@@ -54,9 +54,5 @@
   "tests/test_package_contract.py": [
     825,
     5424
-  ],
-  "tests/test_parse_session_cli.py": [
-    6509,
-    37480
   ]
 }
