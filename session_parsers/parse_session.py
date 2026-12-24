@@ -119,7 +119,7 @@ Examples:
                                                           # 3 modes, single load
 """
 
-__version__ = "1.38.1"
+__version__ = "1.38.2"
 # Cross-platform: must work on Linux AND Windows. No POSIX-only calls.
 # Bump __version__ (SemVer) on every change to this module's behaviour, and in the
 # same release that changes it: `--version` is how a consumer tells builds apart.
@@ -305,10 +305,9 @@ def _meta_system(obj: dict, line_num: int, ts: str) -> dict:
 
 
 def _meta_attachment(obj: dict, line_num: int, ts: str) -> dict:
-    attachment = obj.get("attachment", {}) or {}
     return {
         "line": line_num, "type": "attachment", "ts": ts,
-        "attachment_type": attachment.get("type", ""),
+        "attachment_type": (obj.get("attachment") or {}).get("type", ""),
         "raw": obj,
     }
 
@@ -752,11 +751,13 @@ def _process_record_objs(objs, line_num, events, meta_events,
         # the real tool calls in link_pairs.
         if msg_type not in _MESSAGE_TYPES:
             handler = _META_HANDLERS.get(msg_type)
-            if handler:
+            if handler and (msg_type != "attachment" or isinstance(obj.get("attachment") or {}, dict)):
                 meta_events.append(handler(obj, line_num, ts))
             continue
 
         msg = obj.get("message", {})
+        if not isinstance(msg, dict):
+            continue
         role = msg.get("role", "")
         content = msg.get("content", "")
         # `in` first: cheaper than .get on the common record. The record type decides, not the role.
@@ -883,8 +884,7 @@ def extract_events(
                                  seen_request_events, seen_uuids)
 
     # Attach source path so folder-mode formatters can emit provenance
-    # via --with-source. One-pass tag at the boundary; per-event parsers
-    # stay unchanged.
+    # via --with-source.
     for e in events:
         e["src"] = jsonl_path
     for m in meta_events:

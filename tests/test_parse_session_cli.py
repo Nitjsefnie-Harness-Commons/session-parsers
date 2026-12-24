@@ -131,10 +131,6 @@ def _simple_session(tmp, name="session.jsonl"):
 # --- main() driver ----------------------------------------------------------
 
 def _run_main(tmp, argv):
-    """Call main() with argv and HOME/USERPROFILE in tmp, restoring both after.
-
-    Returns (exit_code, stdout, stderr); exit_code is None without sys.exit.
-    """
     return _util.run_main(_PS, tmp, argv)
 
 
@@ -176,8 +172,6 @@ def test_filter_by_path_passes_conversation_events_through(tmp):
     assert _lines(kept) == [2, 3, 4], _lines(kept)
 
 
-# --- filter_line_range ------------------------------------------------------
-
 def test_filter_line_range_is_inclusive_and_rejects_a_malformed_range(tmp):
     """Fail loudly: a silently-empty result would read as "no such events"."""
     events = [_at(TS.format(1), line=n) for n in (1, 2, 3, 4, 5)]
@@ -189,8 +183,6 @@ def test_filter_line_range_is_inclusive_and_rejects_a_malformed_range(tmp):
         return
     raise AssertionError("a malformed --range was accepted")
 
-
-# --- filter_time ------------------------------------------------------------
 
 def test_filter_time_applies_each_bound_form(tmp):
     """The intra-day boundary is inclusive (>=); a date or datetime crosses days."""
@@ -402,8 +394,6 @@ def test_rulecheck_truncates_a_long_command_in_the_finding(tmp):
     # 80 chars keeps one finding on one line for a hook that reads them.
     assert len(cmd_field) == 80, len(cmd_field)
 
-
-# --- branch primitives ------------------------------------------------------
 
 def test_branch_msg_id_tolerates_a_missing_or_non_dict_message(tmp):
     assert _PS._branch_msg_id({"message": {"id": "m1"}}) == "m1"
@@ -760,8 +750,6 @@ def test_run_segment_does_not_consume_the_shared_event_list(tmp):
     assert "beta.py" in second, second
 
 
-# --- main() -----------------------------------------------------------------
-
 def test_main_version_and_cheat_sheet_need_no_jsonl(tmp):
     code, out, _err = _run_main(tmp, ["--version"])
     assert code == 0, code
@@ -948,6 +936,18 @@ def test_main_rejects_a_malformed_chain(tmp):
         code, _out, err = _run_main(tmp, argv)
         assert code == 2, (argv, code)
         assert all(n in err for n in needles), err
+
+
+def test_main_skips_a_record_whose_attachment_or_message_is_not_an_object(tmp):
+    path = _write_jsonl(tmp, "att.jsonl", [
+        _user_rec("u0", None, "first prompt", 1), {"type": "attachment", "attachment": "oops"},
+        {"type": "user", "message": "hi"}, {"type": "assistant", "message": None}, _asst_rec("a1", "u0", "m1", [
+            {"type": "tool_use", "id": "t1", "name": "Write", "input": {"file_path": "/w/later.txt"}},
+            {"type": "tool_use", "id": "t2", "name": "Agent", "input": {"prompt": "p"}}])])
+    for mode, want in (("--stats", "Tool calls: 2"), ("--user", "first prompt"),
+                       ("--files", "/w/later.txt"), ("--agent-tasks", "agent launches: 1")):
+        code, out, err = _run_main(tmp, [path, mode])
+        assert (code, err) == (None, "") and want in out, (mode, code, out, err)
 
 
 def test_main_writes_to_the_output_file(tmp):
