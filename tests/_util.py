@@ -24,6 +24,7 @@ import so that a broken `__init__` cannot mask a parser defect as an
 ImportError."""
 
 CLAUDE = os.path.expanduser("~/.claude")
+LONG_INT = "1" + "0" * 5000
 
 
 def script(name):

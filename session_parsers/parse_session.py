@@ -676,7 +676,7 @@ def _close_torn_prefix(prefix: str):
     candidate = prefix + ''.join(closing)
     try:
         obj = json.loads(candidate)
-    except json.JSONDecodeError:
+    except ValueError:
         return None
     if isinstance(obj, dict):
         obj["_torn_truncated"] = True
@@ -706,8 +706,6 @@ def _iter_json_objects(line: str):
         try:
             obj, end = decoder.raw_decode(line, pos)
         except json.JSONDecodeError:
-            # Find next JSONL record boundary (`{"`) and try to close
-            # the truncated prefix between pos and there.
             next_open = line.find('{"', pos + 1)
             if next_open == -1:
                 return
@@ -716,6 +714,8 @@ def _iter_json_objects(line: str):
                 yield closed
             pos = next_open
             continue
+        except ValueError:  # an over-long integer: resyncing would pass a nested object off as a record
+            return
         yield obj
         pos = end
 
@@ -855,7 +855,6 @@ def extract_events(
         else:
             line_search = re.compile(line_filter, re.IGNORECASE).search
     elif line_filter is not None:
-        # Already-compiled pattern
         line_search = line_filter.search
     with _open_text(jsonl_path) as f:
         for line_num, line in enumerate(f, 1):
@@ -878,7 +877,7 @@ def extract_events(
             # raw_decode loop that tolerates torn-write concatenations.
             try:
                 objs: list = [json_loads(line)]
-            except json.JSONDecodeError:
+            except ValueError:
                 objs = list(_iter_json_objects(line))
             _process_record_objs(objs, line_num, events, meta_events,
                                  seen_request_events, seen_uuids)
@@ -4664,7 +4663,7 @@ def _cache_parse(path: str):
                 continue
             try:
                 objs: list = [json.loads(line)]
-            except json.JSONDecodeError:
+            except ValueError:
                 objs = list(_iter_json_objects(line))
             out.append((line_num, line, objs))
     return out

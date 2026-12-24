@@ -195,7 +195,7 @@ def _close_torn_prefix(prefix: str):
     candidate = prefix + ''.join(closing)
     try:
         obj = json.loads(candidate)
-    except json.JSONDecodeError:
+    except ValueError:
         return None
     if isinstance(obj, dict):
         obj["_torn_truncated"] = True
@@ -227,6 +227,8 @@ def _iter_json_objects(line: str):
                 yield closed
             pos = next_open
             continue
+        except ValueError:  # an over-long integer: resyncing would pass a nested object off as a record
+            return
         yield obj
         pos = end
 
@@ -269,18 +271,11 @@ def _detect_format(lines: list[str]) -> str:
         if not raw or not raw.strip():
             continue
         raw = raw.rstrip("\n")
-        try:
-            obj = json.loads(raw)
-        except json.JSONDecodeError:
-            objs = list(_iter_json_objects(raw))
-            if not objs:
-                continue
-            obj = objs[0]
+        obj = next(_iter_json_objects(raw), None)
         if not isinstance(obj, dict):
             continue
 
-        # Metadata alone disambiguates: kimi-code has created_at, legacy does
-        # not.
+        # Metadata alone decides: only kimi-code has created_at.
         if obj.get("type") == "metadata":
             return "kimi-code" if "created_at" in obj else "legacy"
 
@@ -330,7 +325,7 @@ def _kc_args_to_input(args) -> dict:
     if isinstance(args, str):
         try:
             return json.loads(args) if args else {}
-        except json.JSONDecodeError:
+        except ValueError:
             return {"_raw": args}
     return {"_raw": args}
 
@@ -445,7 +440,7 @@ def _extract_kimi_code_events(
 
         try:
             objs = [_loads_line(line)]
-        except json.JSONDecodeError:
+        except ValueError:
             objs = list(_iter_json_objects(line))
             if not objs:
                 events.append({
@@ -633,7 +628,7 @@ def extract_events(wire_path: str) -> tuple[list[dict], list[dict]]:
 
         try:
             objs = [_loads_line(line)]
-        except json.JSONDecodeError:
+        except ValueError:
             objs = list(_iter_json_objects(line))
             if not objs:
                 events.append({
@@ -739,7 +734,7 @@ def extract_events(wire_path: str) -> tuple[list[dict], list[dict]]:
                 arguments = func.get("arguments", "")
                 try:
                     tool_input = json.loads(arguments) if arguments else {}
-                except json.JSONDecodeError:
+                except ValueError:
                     tool_input = {"_raw": arguments}
                 events.append({
                     "line": line_num, "type": "tool_call", "ts": ts,

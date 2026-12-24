@@ -51,7 +51,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 
 DEFAULT_ROOT = os.path.expanduser("~/.pi/agent/sessions")
 
@@ -154,7 +154,7 @@ def extract_events(files, line_grep=None):
                     continue
                 try:
                     entry = json.loads(line)
-                except json.JSONDecodeError:
+                except ValueError:
                     events.append({"kind": "other", "file": path, "line": lineno,
                                    "ts": None, "note": "unparseable line"})
                     continue
