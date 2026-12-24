@@ -141,7 +141,7 @@ def wire_text(text):
 
 
 def wire_context(text, kind, time):
-    return {"type": "context.append_message", "message": {"role": "user", "content": wire_text(text), "toolCalls": [], "origin": {"kind": kind}}, "time": time}
+    return {"type": "context.append_message", "message": {"role": "user", "content": wire_text(text) if isinstance(text, str) else text, "toolCalls": [], "origin": {"kind": kind}}, "time": time}
 
 
 def wire_loop(time, step, **event):
