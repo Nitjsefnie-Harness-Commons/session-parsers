@@ -2,8 +2,8 @@
 
 Four formats, four modules, one wheel: `parse_session` reads Claude Code
 session JSONL, `parse_wire` reads Kimi `wire.jsonl`, `parse_codex` reads
-Codex rollout JSONL, and `parse_pi` reads Pi session JSONL. They share no
-code but the `_session_pricing` module parse_codex also imports, and a
+Codex rollout JSONL, and `parse_pi` reads Pi session JSONL. Some share
+`_session_pricing` and `_session_edit_churn`, all `_wrong_types`, a
 release, a CI matrix and a lint gate: the reason they live together.
 
 Each module keeps its own `__version__`, and that is what its `--version`
