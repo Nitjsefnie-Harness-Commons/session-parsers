@@ -2,9 +2,9 @@
 
 Four formats, four modules, one wheel: `parse_session` reads Claude Code
 session JSONL, `parse_wire` reads Kimi `wire.jsonl`, `parse_codex` reads
-Codex rollout JSONL, and `parse_pi` reads Pi session JSONL. Some share
-`_session_pricing` and `_session_edit_churn`, all `_wrong_types`, a
-release, a CI matrix and a lint gate: the reason they live together.
+Codex rollout JSONL, and `parse_pi` reads Pi session JSONL. All share
+`_wrong_types` and one CI. `parse_pi` skips `_session_pricing`; only
+`parse_session` and `parse_wire` use `_session_edit_churn`.
 
 Each module keeps its own `__version__`, and that is what its `--version`
 prints: the four tools have independent histories and a caller pinning one of
