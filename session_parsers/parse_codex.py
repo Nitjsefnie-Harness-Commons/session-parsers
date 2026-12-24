@@ -52,7 +52,6 @@ from pathlib import Path
 __version__ = "1.2.1"
 
 DEFAULT_ROOT = os.path.expanduser("~/.codex/sessions")
-_BAD_RECORD = (ArithmeticError, AttributeError, LookupError, TypeError, ValueError)
 
 
 # --------------------------------------------------------------------------
@@ -75,6 +74,8 @@ _requests = _sibling("_codex_requests")
 USAGE_KEYS, source_key, backfill_models, request_usage = (
     _requests.USAGE_KEYS, _requests.source_key, _requests.backfill_models, _requests.request_usage)
 _turns = _sibling("_codex_turns")
+_wrong_types = _sibling("_wrong_types")
+_BAD_RECORD, _repairs = _wrong_types.BAD_RECORD, _wrong_types.Repairs(_wrong_types.CODEX, _requests.carry_models)
 
 
 def every_request(events):
@@ -482,7 +483,6 @@ def classify(rtype, payload):
             return "tool_call", {
                 "call_id": payload.get("call_id"),
                 "tool": payload.get("name"),
-                "api": apis[0] if apis else payload.get("name"),
                 "apis": apis,
                 "input": src_text,
                 "cmd": js_string_value(src_text, "cmd"),
@@ -491,11 +491,11 @@ def classify(rtype, payload):
                             or {}).get("turn_id"),
             }
         if ptype == "function_call":
+            name = payload.get("name")
             return "tool_call", {
                 "call_id": payload.get("call_id"),
-                "tool": payload.get("name"),
-                "api": payload.get("name"),
-                "apis": [payload.get("name")],
+                "tool": name,
+                "apis": [name] if isinstance(name, str) else [],
                 "input": payload.get("arguments") or "",
                 "cmd": None,
                 "workdir": None,
@@ -746,7 +746,7 @@ def mode_stats(events, args, emit):
     apis = Counter()
     for ev in events:
         if ev["kind"] == "tool_call":
-            apis[ev.get("api")] += 1
+            apis[ev["apis"][0] if ev["apis"] else ev.get("tool")] += 1
     if apis:
         emit("")
         emit("TOOL USAGE:")
@@ -1496,8 +1496,9 @@ def main(argv=None):
     t0 = time.time()
     files = resolve_target(head.rollout)
     events = extract_events(files, head.line_grep)
-    backfill_models(events)
-    link_pairs(events)
+    _repairs.reset()
+    _repairs.run((events,), backfill_models, events)
+    _repairs.run((events,), link_pairs, events)
     if head.timing:
         print("load: %.2fs  (%d files, %d events)" %
               (time.time() - t0, len(files), len(events)), file=sys.stderr)
@@ -1520,7 +1521,7 @@ def main(argv=None):
         if len(segments) > 1 and not args.output:
             print("===== %s =====" % (selected_mode(args) or "events"))
         try:
-            run_segment(events, args, sys.stdout)
+            _repairs.run((events,), run_segment, events, args, sys.stdout)
         except SystemExit as exc:
             print("segment error: %s" % exc, file=sys.stderr)
             rc = rc or 2

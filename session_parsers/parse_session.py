@@ -161,6 +161,8 @@ _is_prompt_text, _is_prompt_record, _prompt_lines, _ctx_turn_records, _MESSAGE_T
 _api_errors = _sibling("_session_api_errors")
 _api_error_marker = _api_errors.marker
 _reply = _sibling("_session_reply_latency")
+_wrong_types = _sibling("_wrong_types")
+_BAD_RECORD, _repairs = _wrong_types.BAD_RECORD, _wrong_types.Repairs(_wrong_types.SESSION)
 
 
 # Loaded on first use: most modes need neither, and the hooks pay import time on every run.
@@ -187,7 +189,6 @@ JSONL_SUFFIXES = (".jsonl", ".jsonl.xz")
 # The two shell tools share the `command` / `run_in_background` / result shape,
 # so every mode that reasons about "a shell call" must accept both.
 _SHELL_TOOLS = ("Bash", "PowerShell")
-_BAD_RECORD = (ArithmeticError, AttributeError, LookupError, TypeError, ValueError)
 
 
 def _open_text(path) -> TextIO:
@@ -471,7 +472,7 @@ def _with_queued_human_messages(events: list[dict], meta_events: list[dict]) -> 
                 extra.append(ev)
     if not extra:
         return events
-    merged = events + extra
+    merged = events + _repairs.reread(extra)
     # The folder loader time-sorts even a one-file folder, whose lines are
     # then out of order: keep that order instead of switching to line order.
     if (len({e.get("src") for e in merged}) > 1
@@ -575,7 +576,7 @@ def _merge_usage_max(a: dict, b: dict) -> dict:
         # `type() is int` on purpose: isinstance(True, int) is True, and a
         # bool arriving in a usage counter must not win a `>` against an int.
         # pylint: disable-next=unidiomatic-typecheck
-        elif type(vb) is int and type(va) is int and vb > va:
+        elif type(vb) is int and (type(va) is not int or vb > va):
             out[k] = vb
     # Nested int dicts — one level deep, no recursion
     for k in _USAGE_NESTED_KEYS:
@@ -590,7 +591,7 @@ def _merge_usage_max(a: dict, b: dict) -> dict:
         for nk, nvb in nb.items():
             nva = merged.get(nk)
             # pylint: disable-next=unidiomatic-typecheck
-            if nva is None or (type(nvb) is int and type(nva) is int and nvb > nva):
+            if nva is None or (type(nvb) is int and (type(nva) is not int or nvb > nva)):
                 merged[nk] = nvb
         out[k] = merged
     # Unknown keys — forward-compat
@@ -1846,7 +1847,7 @@ def _reply_latency_pairs_for_paths(
     pairs: list[tuple[float, dict, str]] = []
     for path in src_paths:
         try:
-            found = extract_events(path)  # complete records; NO cross-file dedup
+            found = [*map(_repairs.reread, extract_events(path))]  # complete records; NO cross-file dedup
         except OSError:
             continue
         pairs.extend(_reply_latency_pairs(*(filter_time(f, after, before) for f in found)))
@@ -1940,7 +1941,6 @@ def compute_reply_latency(
         lines.append(f"  {label:<13}  {c:>5}  {bar}")
     lines.append("")
 
-    # Top-N slowest.
     lines.append(f"SLOWEST {top_n}:")
     lines.append(f"  {'time':<19}  {'L#':>5}  {'latency':>9}  preview")
     slowest = sorted(pairs, key=lambda x: -x[0])[:top_n]
@@ -2690,7 +2690,6 @@ def compute_turns(events: list[dict], meta_events: list[dict]) -> str:
     """Per-turn duration + token spend from system/turn_duration records."""
     lines = ["TURNS", "=" * 40]
 
-    # Build a uuid -> assistant_usage index
     usage_by_uuid: dict[str, dict] = {}
     for m in meta_events:
         if m["type"] == "assistant_usage":
@@ -2698,8 +2697,6 @@ def compute_turns(events: list[dict], meta_events: list[dict]) -> str:
                 if u:
                     usage_by_uuid[u] = m
 
-    # Build a lookup from uuid -> raw assistant record (for requestId / usage).
-    # We can use assistant_usage's uuid (same as record uuid).
     turn_records = []
     for m in meta_events:
         if m["type"] != "system" or m.get("subtype") != "turn_duration":
@@ -3400,7 +3397,7 @@ def _context_growth_per_file(paths: list[str], after: "str | None", before: "str
     own conversation, read on its complete records as in _reply_latency_pairs_for_paths."""
     # A file that vanished mid-run fails the segment by design, where reply latency skips it.
     return "\n\n".join(f"----- {path} -----\n" + compute_context_growth(
-        *(filter_time(found, after, before) for found in extract_events(path))) for path in paths)
+        *(filter_time(_repairs.reread(found), after, before) for found in extract_events(path))) for path in paths)
 
 
 def filter_by_path(events: list[dict], pattern: str) -> list[dict]:
@@ -4173,6 +4170,8 @@ def _branch_read_records(paths: list[str]) -> list[tuple[str, list[dict]]]:
                         continue
                     if not isinstance(obj, dict):
                         continue
+                    if _repairs.active:
+                        _repairs.mend(obj, _wrong_types.SESSION_RECORD, (p, ln))
                     u = obj.get("uuid")
                     if u:
                         if u in seen:
@@ -5140,6 +5139,7 @@ def main():
     events: list[dict] = []
     meta_events: list[dict] = []
     files: "list[str] | None" = None  # a directory's walk, every file even when deduplicated away
+    _repairs.reset()
 
     if needs_load:
         # Resolve JSONL path. Argument may be a file, a session ID (probe
@@ -5194,8 +5194,8 @@ def main():
             _tick(f"extract_events ({len(events):,} ev / {len(meta_events):,} meta, "
                   f"{len(seen_uuids):,} unique record uuids)", t0)
             t0 = time.perf_counter()
-            events.sort(key=lambda e: e.get("ts") or "￿")
-            meta_events.sort(key=lambda m: m.get("ts") or "￿")
+            _repairs.run((events, meta_events), events.sort, key=lambda e: e.get("ts") or "￿")
+            _repairs.run((events, meta_events), meta_events.sort, key=lambda m: m.get("ts") or "￿")
             _tick("sort by ts", t0)
         else:
             t0 = time.perf_counter()
@@ -5203,10 +5203,10 @@ def main():
             _tick(f"extract_events ({len(events):,} ev / {len(meta_events):,} meta)", t0)
 
         t0 = time.perf_counter()
-        annotate_parallel(events)
+        _repairs.run((events, meta_events), annotate_parallel, events)
         _tick("annotate_parallel", t0)
         t0 = time.perf_counter()
-        link_pairs(events)
+        _repairs.run((events, meta_events), link_pairs, events)
         _tick("link_pairs", t0)
 
     # Per-segment dispatch. Errors in one segment do NOT abort the chain —
@@ -5216,7 +5216,7 @@ def main():
         label = _segment_label(seg)
         t0 = time.perf_counter()
         try:
-            output = _run_segment(seg, events, meta_events, src_files=files)
+            output = _repairs.run((events, meta_events), _run_segment, seg, events, meta_events, src_files=files)
         except Exception as exc:
             failures.append((i, label, str(exc)))
             print(f"[--and segment {i} ({label}) failed: {exc}]", file=sys.stderr)

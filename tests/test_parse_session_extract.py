@@ -425,6 +425,8 @@ def test_merge_usage_fills_a_missing_counter_and_refuses_null_and_bool(tmp):
     # isinstance(True, int) is True: a JSON `true` must not replace a count.
     assert _PS._merge_usage_max({"output_tokens": 5},
                                 {"output_tokens": True})["output_tokens"] == 5
+    # A wrong count gives way to the request's next record.
+    assert _PS._merge_usage_max({"output_tokens": "x"}, {"output_tokens": 5}) == {"output_tokens": 5}
 
 
 def test_merge_usage_merges_nested_cache_creation_key_by_key(tmp):

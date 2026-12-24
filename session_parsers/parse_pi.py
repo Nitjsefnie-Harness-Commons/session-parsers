@@ -44,6 +44,7 @@ Read-only. Safe against a live session file being appended to.
 """
 import argparse
 import glob as _glob
+import importlib.util
 import json
 import os
 import sys
@@ -56,12 +57,22 @@ __version__ = "1.0.1"
 DEFAULT_ROOT = os.path.expanduser("~/.pi/agent/sessions")
 
 TRUNCATE = 96
-_BAD_RECORD = (ArithmeticError, AttributeError, LookupError, TypeError, ValueError)
 
 
-# ---------------------------------------------------------------------------
-# time and text helpers
-# ---------------------------------------------------------------------------
+def _sibling(name: str):
+    if __package__:
+        return importlib.import_module(f"{__package__}.{name}")
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(f"{name}.py"))
+    if spec is None or spec.loader is None:
+        raise ImportError(f"no {name}.py beside {__file__}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_wrong_types = _sibling("_wrong_types")
+_BAD_RECORD, _repairs = _wrong_types.BAD_RECORD, _wrong_types.Repairs(_wrong_types.PI)
+
 
 def parse_ts(raw):
     """ISO-8601 string -> aware datetime; None when absent or unparseable."""
@@ -101,10 +112,6 @@ def clip(text, full=False, width=TRUNCATE):
         return text
     return text[:width - 3] + "..."
 
-
-# ---------------------------------------------------------------------------
-# extraction: one entry shape -> flat normalized events
-# ---------------------------------------------------------------------------
 
 def _parts_text(content):
     """Plain text of a message content that may be a string or a part list."""
@@ -258,12 +265,8 @@ def resolve_target(target):
     raise SystemExit("error: no session file matches %r" % target)
 
 
-# ---------------------------------------------------------------------------
-# pairing: tool calls <-> results (trap 3)
-# ---------------------------------------------------------------------------
-
 def link_pairs(events):
-    """Attach each tool_result onto its tool_call event; classify orphans.
+    """Attach each tool_result onto its tool_call event; classify orphans (trap 3).
 
     Returns (paired_count, unmatched_calls, orphan_results): the unmatched
     sets are different failures — an unexecuted call versus a result whose
@@ -286,10 +289,6 @@ def link_pairs(events):
     orphan_results = [r for r in results if r.get("call_id") not in call_ids]
     return paired, by_id, orphan_results
 
-
-# ---------------------------------------------------------------------------
-# filters and modes
-# ---------------------------------------------------------------------------
 
 def apply_filters(events, args):
     """Union of the requested event-type filters; no filter = everything."""
@@ -427,9 +426,8 @@ def mode_tokens(events, args, emit):
             format_int(bucket["total"]),
             "$%.4f" % bucket["cost"] if bucket["cost"] else "n/a"))
         for key in ("requests", "input", "output", "reasoning", "cache_read",
-                    "cache_write", "response", "total"):
+                    "cache_write", "response", "total", "cost"):
             grand[key] += bucket[key]
-        grand["cost"] += bucket["cost"]
     if len(per_model) > 1:
         emit("")
         emit("ALL MODELS: response %s, grand total %s, cost %s" % (
@@ -628,14 +626,16 @@ def selected_mode(args):
     return None
 
 
+def _segment_lines(events, args):
+    lines = []
+    MODES[selected_mode(args) or "timeline"](events, args, lines.append)
+    return lines
+
+
 def run_segment(events, args, stream):
-    mode = selected_mode(args)
-    emit = print if stream is sys.stdout else (lambda *a, **k: print(*a, file=stream, **k))
-    if mode:
-        MODES[mode](events, args, emit)
-    else:
-        for ev in apply_filters(events, args):
-            emit("%s  %s" % (fmt_ts(ev["ts"]), label(ev, args)))
+    # Every line is made before the first is printed: a wrong value has them made twice.
+    for line in _repairs.run((events,), _segment_lines, events, args):
+        print(line, file=stream)
     return 0
 
 
@@ -663,6 +663,7 @@ def main(argv=None):
 
     files = resolve_target(head.session)
     events = extract_events(files, head.line_grep)
+    _repairs.reset()
 
     rc = 0
     for index, segment in enumerate(segments):

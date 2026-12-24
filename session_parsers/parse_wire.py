@@ -109,6 +109,8 @@ def _wire_reply_latency():
 
 
 _turns = _sibling("_wire_turns")
+_wrong_types = _sibling("_wrong_types")
+_BAD_RECORD, _repairs = _wrong_types.BAD_RECORD, _wrong_types.Repairs(_wrong_types.WIRE)
 
 
 # wire.jsonl files may be stored plain or transparently xz-compressed (the R2
@@ -235,11 +237,10 @@ def _iter_json_objects(line: str):
 
 # getattr: typeshed's JSONDecoder stub leaves out the scanner attribute every instance sets.
 _scan_once = getattr(json.JSONDecoder(), "scan_once")
-_BAD_RECORD = (ArithmeticError, AttributeError, LookupError, TypeError, ValueError)
 
 
 def _loads_line(line: str):
-    """`json.loads(line)`, calling its scanner directly when the value spans the whole line.
+    """`json.loads(line)`, calling its scanner directly when the value spans the whole line, bar its newline.
 
     This skips loads' and decode's Python frames and whitespace matches, paid on every line.
     Anything else (whitespace, a BOM, extra data) goes to `json.loads` itself, and malformed JSON
@@ -249,7 +250,7 @@ def _loads_line(line: str):
         obj, end = _scan_once(line, 0)
     except StopIteration:
         return json.loads(line)
-    return obj if end == len(line) else json.loads(line)
+    return obj if line[end:] in ("", "\n") else json.loads(line)
 
 
 def _detect_format(lines: list[str]) -> str:
@@ -438,9 +439,8 @@ def _extract_kimi_code_events(
             "raw": raw,
         }
 
-    for line_num, raw_line in enumerate(lines, 1):
-        line = raw_line[:-1] if raw_line and raw_line[-1] == "\n" else raw_line
-        if not line:
+    for line_num, line in enumerate(lines, 1):
+        if line == "\n":
             continue
 
         try:
@@ -2054,6 +2054,7 @@ def main():
 
     events: list[dict] = []
     meta_events: list[dict] = []
+    _repairs.reset()
 
     if wire_path_obj.is_dir():
         t0 = time.perf_counter()
@@ -2075,8 +2076,8 @@ def main():
         _tick(
             f"extract_events ({len(events):,} ev / {len(meta_events):,} meta)", t0)
         t0 = time.perf_counter()
-        events.sort(key=_merge_order)
-        meta_events.sort(key=_merge_order)
+        _repairs.run((events, meta_events), events.sort, key=_merge_order)
+        _repairs.run((events, meta_events), meta_events.sort, key=_merge_order)
         _tick("sort by ts", t0)
     else:
         t0 = time.perf_counter()
@@ -2085,15 +2086,35 @@ def main():
             f"extract_events ({len(events):,} ev / {len(meta_events):,} meta)", t0)
 
     t0 = time.perf_counter()
-    annotate_parallel(events)
+    _repairs.run((events, meta_events), annotate_parallel, events)
     _tick("annotate_parallel", t0)
     t0 = time.perf_counter()
-    link_pairs(events)
+    _repairs.run((events, meta_events), link_pairs, events)
     _tick("link_pairs", t0)
 
     if args.full:
         args.verbose = True
 
+    output = _repairs.run((events, meta_events), _report, args, events, meta_events, parser)
+    if args.output:
+        Path(args.output).write_text(output, encoding="utf-8")
+        print(f"Output written to {args.output}")
+    else:
+        print(output)
+
+    if timing_enabled and timings:
+        total = sum(t for _, t in timings)
+        print(
+            f"\n--- timing (parse_wire.py {__version__}) ---",
+            file=sys.stderr)
+        for tlabel, t in timings:
+            print(f"  {tlabel:<40} {t:>8.3f}s", file=sys.stderr)
+        print(f"  {'TOTAL':<40} {total:>8.3f}s", file=sys.stderr)
+
+
+def _report(args: argparse.Namespace, events: list[dict], meta_events: list[dict],
+            parser: argparse.ArgumentParser) -> str:
+    """The filtered events as the selected mode prints them."""
     # Apply filters
     if args.range:
         events = filter_line_range(events, args.range)
@@ -2112,7 +2133,6 @@ def main():
         ]
 
     # Mode dispatch
-    output = None
     if args.stats:
         output = compute_stats(events, meta_events)
     elif args.files:
@@ -2233,30 +2253,7 @@ def main():
             blocks.append("\n".join(current))
         output = "\n".join(block for block in blocks if pattern.search(block))
 
-    if output is None:
-        # No mode predicate matched. Silent-empty stdout makes it look like
-        # a successful run with no events; raise instead so the caller knows
-        # they need a mode flag.
-        print(
-            "ERROR: no mode selected. Pick one or more flags (e.g. --stats, "
-            "--timeline, --conversation). See --help.",
-            file=sys.stderr,
-        )
-        sys.exit(2)
-    if args.output:
-        Path(args.output).write_text(output, encoding="utf-8")
-        print(f"Output written to {args.output}")
-    else:
-        print(output)
-
-    if timing_enabled and timings:
-        total = sum(t for _, t in timings)
-        print(
-            f"\n--- timing (parse_wire.py {__version__}) ---",
-            file=sys.stderr)
-        for tlabel, t in timings:
-            print(f"  {tlabel:<40} {t:>8.3f}s", file=sys.stderr)
-        print(f"  {'TOTAL':<40} {total:>8.3f}s", file=sys.stderr)
+    return output
 
 
 if __name__ == "__main__":

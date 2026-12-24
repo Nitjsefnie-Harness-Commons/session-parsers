@@ -1,4 +1,4 @@
-"""A record with a field of the wrong type costs at most itself, in every parser and in the modes that read it later."""
+"""A record of the wrong shape or a value of the wrong type costs at most itself, in every parser and its report modes."""
 import functools
 import os
 
@@ -13,27 +13,85 @@ def _rec(kind, key, **fields):
 
 
 def _claude(tokens, *blocks):
-    return _rec("assistant", "message", role="assistant", id="m", usage={"input_tokens": tokens, "cache_creation": "x"}, content=list(blocks)) | {"uuid": f"u{tokens}", "requestId": "r"}
+    return _rec("assistant", "message", role="assistant", id="m", usage={"input_tokens": tokens}, content=list(blocks)) | {"uuid": f"u{tokens}", "requestId": "r"}
 
 
 _msg = functools.partial(_rec, "message", "message", role="assistant")
+_kimi = functools.partial(_rec, "context.append_message", "message", role="assistant")
 _codex = functools.partial(_rec, "event_msg", "payload")
 _CASES = {  # parser, its modes, the records it keeps (the last one follows the bad ones), the records it rejects
     "session": ("parse_session", "--stats --user --timeline --bg-tasks --agent-tasks --cache", [
         _claude(1, {"type": "tool_use", "id": "t", "name": "Agent", "input": "x"}), {"type": "attachment", "attachment": {"type": "queued_command", "commandMode": "prompt", "origin": {"kind": "human"}, "prompt": ["x"]}}, _claude(2)], [_claude(9, "x"), {"type": "attachment", "attachment": "x"}, {"type": "user", "message": "x"}]),
     "kimi": ("parse_wire", "--stats --timeline --turns", [
-        {"type": "metadata", "created_at": _W}, _rec("context.append_message", "message", role="assistant", toolCalls=[{"type": "function", "name": "Shell", "arguments": "[1]"}]), {"type": "usage.record", "time": _W, "usage": {"output": 1}}], [_rec("context.append_message", "message", role="assistant", content=[{"type": "text", "text": "a"}], toolCalls=["x"]), {"type": "context.append_loop_event", "event": "x"}, {"type": "usage.record", "usage": "x"}]),
+        {"type": "metadata", "created_at": _W}, _kimi(toolCalls=[{"type": "function", "name": "Shell", "arguments": "[1]"}]), {"type": "usage.record", "time": _W, "usage": {"output": 1}}], [_kimi(content=[{"type": "text", "text": "a"}], toolCalls=["x"]), {"type": "context.append_loop_event", "event": "x"}, {"type": "usage.record", "usage": "x"}]),
     "legacy": ("parse_wire", "--stats --cache --subagents --files", [
         {"type": "metadata"}, _L(1, "StatusUpdate", token_usage="x"), _L(2, "SubagentEvent", event=7), _L(3, "ToolCall", function={"name": "Shell", "arguments": "[1]"}), _L(4, "TurnEnd")], [{"timestamp": 1, "message": "x"}, {"timestamp": 1, "message": {"type": [1]}}, _L(1, "ToolCall", function="x")]),
-    "pi": ("parse_pi", "--stats --timeline", [_msg(content="a"), _msg(content="b")], [{"type": "message", "message": "x"}, _msg(usage="x"), _msg(content=7)]),
+    "pi": ("parse_pi", "--stats --timeline --tokens", [_msg(content="a"), _msg(content="b")], [{"type": "message", "message": "x"}, _msg(usage="x"), _msg(content=7)]),
     "codex": ("parse_codex", "--stats --cache --files", [_codex(type="agent_message", message="a"), _codex(type="agent_message", message="b")], [_codex(type="token_count", info="x"), _codex(type="patch_apply_end", changes=7), _rec("response_item", "payload", type="message", content=7)]),
 }
 
 
-@pytest.mark.parametrize("parser, modes, good, bad", _CASES.values(), ids=_CASES.keys())
-def test_a_rejected_record_leaves_the_report_of_the_file_without_it(tmp, parser, modes, good, bad):
-    module, path = _util.load(_util.script(f"{parser}.py")), os.path.join(tmp, "s.jsonl")
+def _read(text):
+    return {"type": "function", "id": text, "name": "Read", "arguments": {"path": text}}
+
+
+_VALUES = {  # the records that hold three values, counts or texts; the session's tool input keeps its own numbers
+    "session": lambda count, text: [_claude(3) | {"requestId": "q", "message": {"role": "assistant", "usage": {"cache_creation": {"ephemeral_5m_input_tokens": count}}, "content": [{"type": "tool_use", "id": text, "name": "Read", "input": {"file_path": text, "id": 7, "timestamp": 8}}]}}],
+    "kimi": lambda count, text: [_kimi(toolCalls=[_read(text)]), {"type": "usage.record", "time": _W, "model": text, "usage": {"output": 5}}],
+    "legacy": lambda count, text: [_L(5, "StatusUpdate", token_usage={"output": count}), _L(6, "ToolCall", id=text, function=_read(text))],
+    "pi": lambda count, text: [_msg(model=text, usage={"input": 5, "cost": {"total": count}}, content=[{"type": "toolCall", "id": text, "name": "bash"}])],
+    "codex": lambda count, text: [_codex(type="token_count", info={"total_token_usage": {"input_tokens": 5}, "last_token_usage": {"input_tokens": count}}), _rec("response_item", "payload", type="function_call", call_id=text, name=text, arguments="")],
+}
+
+
+@pytest.mark.parametrize("name", _CASES)
+def test_a_wrong_record_or_value_costs_at_most_itself(tmp, name):
+    parser, modes, good, bad = _CASES[name]
+    module, path, notes = _util.load(_util.script(f"{parser}.py")), os.path.join(tmp, "s.jsonl"), set()
+
+    def run(mode, *records):
+        code, out, err = _util.run_main(module, tmp, [_util.write_jsonl(path, [*good[:-1], *records, good[-1]]), mode])
+        assert code is None, (mode, err)
+        return out, err
+
     for mode in modes.split():
-        code, want, err = _util.run_main(module, tmp, [_util.write_jsonl(path, [*good[:-1], *["not json"] * len(bad), good[-1]]), mode])  # an invalid line counts as its report does
-        code2, got, err2 = _util.run_main(module, tmp, [_util.write_jsonl(path, [*good[:-1], *bad, good[-1]]), mode])
-        assert (code, err, code2, err2, got.replace("Malformed record", "Invalid JSON")) == (None, "", None, "", want), mode
+        report, err = run(mode, *bad)
+        # An invalid line counts as the report of a rejected one does.
+        assert (report.replace("Malformed record", "Invalid JSON"), err) == run(mode, *["not json"] * len(bad)), mode
+        report, note = run(mode, *_VALUES[name]("x", [1]))
+        assert (report, "") == run(mode, *_VALUES[name](0, "")), mode
+        notes.add(note)
+    # A mode that reads none of them prints no note.
+    assert notes - {""} == {"note: 3 values of the wrong type were ignored\n"}
+
+
+@pytest.mark.parametrize("modes", ["--context-growth", "--reply-latency", "--branches", "--stats --and --context-growth --and --reply-latency"])
+def test_a_mode_that_reads_its_files_again_ignores_a_wrong_value_there(tmp, modes):
+    module, path = _util.load(_util.script("parse_session.py")), os.path.join(tmp, "a.jsonl")
+    prompt = _rec("user", "message", role="user", content=[{"type": "text", "text": "hi"}]) | {"uuid": "p"}
+    _util.write_jsonl(os.path.join(tmp, "b.jsonl"), [prompt | {"uuid": "q"}, _claude(4)])
+
+    def run(tokens, text):
+        answer = _claude(5) | {"parentUuid": "p"}
+        answer["message"]["usage"]["output_tokens"] = tokens
+        wrong = _rec("user", "message", role="user", content=[{"type": "text", "text": text}]) | {"uuid": "w", "parentUuid": "u5"}
+        _util.write_jsonl(path, [prompt, answer, wrong])
+        return _util.run_main(module, tmp, [tmp, *modes.split()])
+
+    code, report, err = run("x", 7)
+    assert (code, err) == (None, "note: 2 values of the wrong type were ignored\n")
+    assert (None, report, "") == run(0, "")
+
+
+def test_a_wrong_cumulative_count_or_model_moves_no_tokens(tmp):
+    """The counter snapshot is skipped whole, and the model declared before a wrong one stays in force."""
+    def run(count, model):
+        records = [_rec("turn_context", "payload", model="gpt-5"), _tokens(100), _tokens(count), _rec("turn_context", "payload", model=model), _tokens(300)]
+        return _util.run_main(_util.load(_util.script("parse_codex.py")), tmp, [_util.write_jsonl(os.path.join(tmp, "r.jsonl"), records), "--context-growth"])
+
+    def _tokens(count):
+        return _codex(type="token_count", info={"total_token_usage": {"input_tokens": count, "output_tokens": 1}, "last_token_usage": {"input_tokens": 100}})
+
+    _code, report, note = run("x", [1])
+    assert "gpt-5" in report.splitlines()[2] and "          200 " in report.splitlines()[2], report
+    assert note == "note: 2 values of the wrong type were ignored\n"
