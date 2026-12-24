@@ -25,8 +25,6 @@ def _ts(offset):
     return (_BASE + dt.timedelta(seconds=offset)).isoformat().replace("+00:00", "Z")
 
 
-# --- shared report readers --------------------------------------------------
-
 def _line(report, prefix):
     """The first report line starting with `prefix`, stripped."""
     for ln in report.splitlines():
@@ -49,8 +47,6 @@ def _section_rows(report, header_prefix):
     return out
 
 
-# --- _bucket_label ----------------------------------------------------------
-
 _SPEC = [("low", 0.0, 1.0), ("high", 1.0, 2.0)]
 
 
@@ -66,8 +62,6 @@ def test_bucket_label_returns_none_outside_every_bucket(tmp):
     assert _PS._bucket_label(2.0, _SPEC) is None
     assert _PS._bucket_label(-0.5, _SPEC) is None
 
-
-# --- compute_latency --------------------------------------------------------
 
 def _call(name, start, end, line=1, etype="tool_call", **over):
     """A tool call paired with a result `end - start` seconds later."""
@@ -193,8 +187,6 @@ def test_latency_ignores_non_tool_events(tmp):
     assert "(no paired tool call/result events)" in _PS.compute_latency(events)
 
 
-# --- reply-latency classifiers ----------------------------------------------
-
 def test_is_word_drops_short_numeric_and_stopword_tokens(tmp):
     assert _PS._is_word("parser")
     assert _PS._is_word("abc")
@@ -220,8 +212,6 @@ def test_is_human_prompt_accepts_typed_text_and_rejects_empty(tmp):
     assert not _PS._is_human_prompt({"detail": None})
     assert not _PS._is_human_prompt({})
 
-
-# --- reply-latency pairs ----------------------------------------------------
 
 _INT = "[Request interrupted by user]"
 
@@ -287,8 +277,6 @@ def test_reply_latency_pairs_follow_the_wait_rules(tmp, items, expected):
 
     assert [(dur, ev["line"], label) for dur, ev, label in pairs] == expected
 
-
-# --- compute_reply_latency --------------------------------------------------
 
 def _convo(specs, gap=100):
     """Alternating prompt/reply events from (prompt, latency, model), `gap` apart."""
@@ -503,8 +491,6 @@ def test_reply_latency_reports_nothing_for_an_empty_session(tmp):
     assert report.startswith("REPLY LATENCY")
 
 
-# --- _prompt_preview --------------------------------------------------------
-
 def test_prompt_preview_stops_at_the_first_newline(tmp):
     assert _PS._prompt_preview("  hello world\nsecond line") == "hello world"
 
@@ -520,8 +506,6 @@ def test_prompt_preview_rstrips_and_survives_empty_input(tmp):
     assert _PS._prompt_preview("") == ""
     assert _PS._prompt_preview(None) == ""
 
-
-# --- _word_effect_rows ------------------------------------------------------
 
 def _wpairs(specs):
     return [(dur, {"detail": text}) for text, dur in specs]
@@ -594,8 +578,6 @@ def test_word_effect_rows_counts_a_repeated_word_once_per_prompt(tmp):
 
     assert by_word["parser"][2] == 1, by_word["parser"]
 
-
-# --- compute_reply_latency_words --------------------------------------------
 
 _WORD_ROW_RE = re.compile(
     r"^\s*([+-])\s*([\d.]+)s\s+(\S+)\s+n=(\d+)\s+([\d.]+)/\s*([\d.]+)s")
@@ -713,8 +695,6 @@ def test_reply_latency_words_reports_no_qualifying_words(tmp):
     assert "(no words reached min_count=2)" in report, report
 
 
-# --- compute_reply_latency_word ---------------------------------------------
-
 def _side(report, prefix):
     """(n, mean) from a `WITH "x":` / `WITHOUT       :` line."""
     ln = _line(report, prefix)
@@ -790,8 +770,6 @@ def test_reply_latency_word_caps_examples_at_three(tmp):
 
     assert len([ln for ln in report.splitlines() if "e.g. [" in ln]) == 3
 
-
-# --- src_paths / after / before ---------------------------------------------
 
 def _user_rec(text, at, uuid):
     return {"type": "user", "uuid": uuid, "timestamp": _ts(at),
@@ -905,8 +883,6 @@ def test_reply_latency_tags_the_responding_model_from_the_file(tmp):
     assert "### m1  —  5 replies" in report, report
 
 
-# --- _top_turns_table -------------------------------------------------------
-
 def _turn_row(**over):
     row = {"first_ts": _ts(0), "first_line": 1, "requestId": "req",
            "cost": 0.0, "output": 0, "read": 0, "create": 0,
@@ -985,8 +961,6 @@ def test_top_turns_table_groups_thousands_and_formats_cost(tmp):
     assert "1,234,567" in out[3], out[3]
     assert "$ 0.500" in out[3], out[3]
 
-
-# --- compute_turns ----------------------------------------------------------
 
 def _usage_meta(uuid, line, at, **usage):
     return {"type": "assistant_usage", "uuid": uuid, "line": line,
@@ -1072,8 +1046,6 @@ def test_turns_ignores_other_system_subtypes(tmp):
 
     assert "(no system/turn_duration records found" in _PS.compute_turns([], meta)
 
-
-# --- compute_context_growth -------------------------------------------------
 
 def _growth_usage(line, at, fresh=0, create=0, read=0, output=0,
                   model="m1", **extra):
@@ -1174,8 +1146,6 @@ def test_context_growth_walks_usage_records_in_line_order(tmp):
     assert [(r[3], r[4]) for r in rows] == [("L2", "1,000"), ("L4", "2,000")], rows
 
 
-# --- prompt gate: the turn boundaries and the --stats prompt count ----------
-
 _IMAGE = {"type": "image", "source": {"type": "base64", "data": "AAAA"}}
 
 
@@ -1256,8 +1226,6 @@ def test_a_directory_scopes_each_files_context_growth_by_time(tmp):
 
     assert [(r[3], r[4], r[6]) for r in rows] == [("L4", "3,100", "+3,100")], rows
 
-
-# --- --stats: the request span ----------------------------------------------
 
 @pytest.mark.parametrize("records, span", [
     ([_asst_rec("one", 5, "a1"), _asst_rec("two", 65, "a2")], ("12:00:05", "12:01:05", "1m 0s")),

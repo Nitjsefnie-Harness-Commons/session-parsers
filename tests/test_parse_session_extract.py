@@ -21,8 +21,6 @@ _PS = _util.load(_util.script("parse_session.py"))
 TS = "2026-07-30T12:00:{:02d}Z"
 
 
-# --- fixture builders -------------------------------------------------------
-
 def _write(tmp, name, records):
     """Write `records` (dicts, or raw strings taken verbatim) as one JSONL."""
     return _util.write_jsonl(os.path.join(tmp, name), records)
@@ -61,8 +59,6 @@ def _of_type(events, etype):
     return [e for e in events if e["type"] == etype]
 
 
-# --- _open_text -------------------------------------------------------------
-
 def test_open_text_reads_a_plain_utf8_file(tmp):
     path = _write(tmp, "plain.jsonl", [{"k": "café — 日"}])
 
@@ -84,8 +80,6 @@ def test_open_text_transparently_decompresses_xz(tmp):
 
     assert body == raw, body
 
-
-# --- parse_timestamp / short_time -------------------------------------------
 
 def test_parse_timestamp_reads_the_z_suffix_as_utc(tmp):
     dt = _PS.parse_timestamp("2026-07-30T12:34:56Z")
@@ -114,8 +108,6 @@ def test_short_time_renders_a_19_char_column(tmp, stamp, expected):
     # The docstring promises width 19 and tabular callers reserve exactly that.
     assert len(out) == 19, out
 
-
-# --- the _meta_* handlers and their dispatch --------------------------------
 
 def test_meta_queue_operation_captures_operation_and_content(tmp):
     meta = _PS._meta_queue_operation(
@@ -183,8 +175,6 @@ def test_meta_handlers_dispatch_by_record_type(tmp):
     assert set(_PS._META_HANDLERS) == set(_types(meta_events))
     assert all(m["line"] == 5 for m in meta_events)
 
-
-# --- _build_tool_call_event / _tool_call_detail -----------------------------
 
 def test_build_tool_call_event_carries_name_input_and_id(tmp):
     event = _PS._build_tool_call_event(
@@ -255,8 +245,6 @@ def test_tool_call_detail_returns_a_prebuilt_detail_untouched(tmp):
     assert "Agent(scout," in _PS._tool_call_detail(spawn)
 
 
-# --- _parse_user_content ----------------------------------------------------
-
 def test_user_string_content_becomes_one_message_carrying_the_uuid(tmp):
     out = _PS._parse_user_content("hello there", None, 3, TS.format(1), "uu1")
 
@@ -315,8 +303,6 @@ def test_user_content_of_an_unexpected_shape_yields_nothing(tmp):
     assert _PS._parse_user_content([], None, 1, TS.format(1)) == []
 
 
-# --- _extract_server_result_text --------------------------------------------
-
 def test_server_result_text_lifts_the_text_field_of_a_result_dict(tmp):
     text, is_error = _PS._extract_server_result_text(
         {"type": "advisor_result", "text": "the advice"})
@@ -365,8 +351,6 @@ def test_server_result_text_stringifies_a_plain_payload(tmp):
     assert _PS._extract_server_result_text(7) == ("7", False)
 
 
-# --- _parse_assistant_content -----------------------------------------------
-
 def test_assistant_content_emits_one_event_per_block(tmp):
     out = _PS._parse_assistant_content([
         {"type": "text", "text": "hi"},
@@ -414,8 +398,6 @@ def test_assistant_content_of_an_unexpected_shape_yields_nothing(tmp):
     assert _PS._parse_assistant_content("plain text", 1, TS.format(1)) == []
     assert _PS._parse_assistant_content(None, 1, TS.format(1)) == []
 
-
-# --- _merge_usage_max / _flatten_usage --------------------------------------
 
 def test_merge_usage_keeps_the_larger_counter_in_each_direction(tmp):
     a = {"input_tokens": 100, "output_tokens": 5,
@@ -527,8 +509,6 @@ def test_flatten_usage_treats_a_missing_counter_as_zero(tmp):
     assert out["input_tokens"] == 0
 
 
-# --- _close_torn_prefix / _iter_json_objects --------------------------------
-
 _TORN = "_torn_truncated"  # consumers key off this marker to know a record is partial
 
 
@@ -563,8 +543,6 @@ def test_close_torn_prefix_closes_what_is_open_or_gives_up(tmp, text, expected):
 def test_iter_json_objects_yields_every_decodable_record(tmp, line, expected):
     assert list(_PS._iter_json_objects(line)) == expected
 
-
-# --- _process_record_objs ---------------------------------------------------
 
 def test_process_record_objs_skips_noise_record_types(tmp):
     events, meta = [], []
@@ -601,8 +579,6 @@ def test_process_record_objs_keeps_a_record_with_no_uuid(tmp):
     # Dedup keys on uuid; a record without one must not be collapsed away.
     assert len(events) == 2
 
-
-# --- extract_events (through real files) ------------------------------------
 
 def test_extract_events_parses_a_written_transcript(tmp):
     path = _write(tmp, "s.jsonl", [
@@ -792,8 +768,6 @@ def test_extract_events_dedupes_the_same_uuid_across_two_files(tmp):
     assert len(fresh_a) + len(fresh_b) == 4
 
 
-# --- annotate_parallel ------------------------------------------------------
-
 def _call(second, line, name="Read", microseconds=0):
     ts = f"2026-07-30T12:00:{second:02d}.{microseconds:06d}Z"
     return {"line": line, "type": "tool_call", "ts": ts, "tool_name": name,
@@ -865,8 +839,6 @@ def test_annotate_parallel_leaves_an_event_list_with_no_calls_alone(tmp):
                        "detail": "x"}]
 
 
-# --- link_pairs -------------------------------------------------------------
-
 def _result(tool_use_id, line=9, detail="ok", is_error=False):
     return {"line": line, "type": "tool_result", "ts": TS.format(5),
             "tool_use_id": tool_use_id, "detail": detail, "is_error": is_error}
@@ -902,8 +874,6 @@ def test_link_pairs_ignores_events_without_a_tool_use_id(tmp):
     assert "paired_call" not in result
     assert "paired_result" not in call
 
-
-# --- format_event / format_pair / _event_side_label -------------------------
 
 def _event(etype, detail, line=7, ts=None, **over):
     ev = {"line": line, "type": etype, "ts": ts or TS.format(1), "detail": detail}
