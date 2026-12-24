@@ -658,7 +658,7 @@ def test_extract_events_records_a_bad_line_and_keeps_reading(tmp):
     path = _write(tmp, "bad.jsonl", [
         _user_rec("first", uuid="u1", second=1),
         '{"type": "user", "message": {"role": "user", "content": ',
-        '{"type": "user", "n": %s, "message": {"role": "user"}}' % _util.LONG_INT,  # intact: no fragment of it is a record
+        '{"type": "user", "n": %s, "message": {"role": "user"}}\n7\n[]\n"text"\nnull' % _util.LONG_INT,  # no nested fragment or non-object is a record
         _user_rec("last", uuid="u2", second=2),
     ])
 
@@ -667,7 +667,7 @@ def test_extract_events_records_a_bad_line_and_keeps_reading(tmp):
     # A truncated record does not end the parse.
     assert _types(events) == ["user_message", "parse_error", "parse_error",
                               "user_message"]
-    assert [e["line"] for e in events] == [1, 2, 3, 4]
+    assert [e["line"] for e in events] == [1, 2, 3, 8]
     assert (events[0]["detail"], events[3]["detail"]) == ("first", "last")
     assert _PS._build_from_cache(_PS._cache_parse(path), path, None, None)[0] == events
 

@@ -450,6 +450,8 @@ def _extract_kimi_code_events(
                 continue
 
         for obj in objs:
+            if not isinstance(obj, dict):
+                continue
             typ = obj.get("type")
             if typ == "metadata":
                 ts = _kc_seconds(obj.get("created_at"))
@@ -638,6 +640,8 @@ def extract_events(wire_path: str) -> tuple[list[dict], list[dict]]:
                 continue
 
         for obj in objs:
+            if not isinstance(obj, dict):
+                continue
             ts = obj.get("timestamp", "")
             msg = obj.get("message", {})
             msg_type = msg.get("type", "")

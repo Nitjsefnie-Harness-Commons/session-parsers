@@ -422,7 +422,7 @@ def test_a_torn_record_is_salvaged_rather_than_dropped(tmp):
     assert objs[1]["model"] == "k3"
 
 
-@pytest.mark.parametrize("bad, errors", [("not json at all", 1), ('{"type": "x", "time": %s}' % _util.LONG_INT, 1)])
+@pytest.mark.parametrize("bad, errors", [("not json at all", 1), ('{"type": "x", "time": %s}' % _util.LONG_INT, 1), ('7\n[]\n"text"\nnull', 0)])
 def test_an_unsalvageable_line_becomes_a_parse_error_event(tmp, bad, errors):
     for meta, good in ((_kc_meta(), {"type": "turn.prompt"}), ({"type": "metadata"}, _legacy(1.0, "TurnBegin", {}))):
         events, _meta = _PW.extract_events(_write(tmp, [bad, meta, good]))  # bad first: format detection reads it too
