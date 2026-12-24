@@ -128,13 +128,9 @@ def _simple_session(tmp, name="session.jsonl"):
     ])
 
 
-# --- main() driver ----------------------------------------------------------
-
 def _run_main(tmp, argv):
     return _util.run_main(_PS, tmp, argv)
 
-
-# --- filter_by_path ---------------------------------------------------------
 
 def test_filter_by_path_matches_file_path_command_and_path_fields(tmp):
     # Case-insensitive: a Read of Alpha.py must not be invisible to `--path alpha`.
@@ -233,8 +229,6 @@ def test_filter_time_rejects_an_unparseable_argument(tmp):
         raise AssertionError(f"an unparseable --after was accepted: {bad}")
 
 
-# --- rulecheck primitives ---------------------------------------------------
-
 def test_hr0_extract_backticked_reads_one_well_formed_literal(tmp):
     """A stray backtick means no well-formed literal; guessing would invent one."""
     marker = "Rulecheck Bash: ..."
@@ -279,8 +273,6 @@ def test_hr0_redirect_form_classifies_each_shape(tmp):
         assert _PS._hr0_redirect_form(cmd) == want, cmd
 
 
-# --- _hr0_check_pair --------------------------------------------------------
-
 _TRUE_CLAIM = "`ls -la`\nRulecheck Bash: |=0, timeout=120000, redirect=none, read-first=N/A"
 
 
@@ -318,8 +310,6 @@ def test_hr0_check_pair_checks_the_literal_tool_and_timeout(tmp):
         miss = _PS._hr0_check_pair(cmd, bg, timeout, claim)
         assert miss == want, (cmd, claim, miss)
 
-
-# --- compute_rulecheck ------------------------------------------------------
 
 def test_rulecheck_is_silent_for_a_truthful_claim(tmp):
     events = [_text(_TRUE_CLAIM, line=1), _call("Bash", line=2, command="ls -la")]
@@ -466,8 +456,6 @@ def test_branch_stats_counts_messages_tools_tokens_and_subagents(tmp):
     assert (msgs, tools, out_tok, subagents) == (2, 2, 40, 1)
 
 
-# --- compute_branches -------------------------------------------------------
-
 def _forked_session(tmp, name="fork.jsonl"):
     """One prompt answered twice: the first answer is abandoned by a rewind."""
     return _write_jsonl(tmp, name, [
@@ -608,8 +596,6 @@ def test_branches_with_source_tags_a_single_file_on_request(tmp):
     assert "[fork.jsonl]" in _PS.compute_branches([path], with_source=True)
 
 
-# --- argv splitting and segment labelling -----------------------------------
-
 def test_split_argv_on_and_keeps_empty_segments(tmp):
     """`--and --and` must survive the split so main() can reject it."""
     assert _PS._split_argv_on_and(["f.jsonl", "--stats"]) == [["f.jsonl", "--stats"]]
@@ -636,8 +622,6 @@ def test_segment_label_reads_as_typed(tmp):
                         ({}, "(default)")):
         assert _PS._segment_label(_ns(**flags)) == want, flags
 
-
-# --- _run_segment -----------------------------------------------------------
 
 def _segment_events():
     return [_call("Bash", line=1, second=1, command="echo alpha"),
@@ -985,8 +969,6 @@ def test_main_timing_writes_phase_timings_to_stderr(tmp):
     assert "extract_events" in err, err
 
 
-# --- find_linegrep helpers --------------------------------------------------
-
 def test_gather_jsonl_returns_the_file_or_the_folder_contents(tmp):
     folder = os.path.join(tmp, "corpus")
     os.makedirs(folder, exist_ok=True)
@@ -1109,8 +1091,6 @@ def test_shared_value_substrings_finds_a_cross_value_discriminator(tmp):
     assert "alpha_" in _PS._shared_value_substrings(values, min_share=2)
     assert _PS._shared_value_substrings(values, min_share=3) == []
 
-
-# --- find_linegrep ----------------------------------------------------------
 
 def test_find_linegrep_recommends_a_result_preserving_filter(tmp):
     path = _simple_session(tmp)
