@@ -543,7 +543,7 @@ _TORN = "_torn_truncated"  # consumers key off this marker to know a record is p
     ('{"a": [1, 2], "c": "cut', {"a": [1, 2], "c": "cut", _TORN: True}),
     # A torn array must round-trip without a dict marker.
     ('[1, 2, 3', [1, 2, 3]),
-    # Closing braces cannot repair a cut mid-key, mid-number or mid-escape.
+    # No closer repairs a cut mid-key, mid-number or mid-escape, or an integer too long to convert.
     ('{"a": {"b', None), ('{"a": 12, "b":', None), ('{"a": "x\\', None), ('', None), ('{"a": ' + _util.LONG_INT, None),
 ])
 def test_close_torn_prefix_closes_what_is_open_or_gives_up(tmp, text, expected):
@@ -565,18 +565,6 @@ def test_iter_json_objects_yields_every_decodable_record(tmp, line, expected):
 
 
 # --- _process_record_objs ---------------------------------------------------
-
-def test_process_record_objs_reports_an_undecodable_line_as_a_parse_error(tmp):
-    events = []
-
-    _PS._process_record_objs([], 12, events, [], {}, None)
-
-    assert len(events) == 1
-    assert events[0]["type"] == "parse_error"
-    assert events[0]["line"] == 12
-    # The line number is in the text because that is how a reader finds it.
-    assert "line 12" in events[0]["detail"], events[0]["detail"]
-
 
 def test_process_record_objs_skips_noise_record_types(tmp):
     events, meta = [], []
@@ -658,17 +646,17 @@ def test_extract_events_records_a_bad_line_and_keeps_reading(tmp):
     path = _write(tmp, "bad.jsonl", [
         _user_rec("first", uuid="u1", second=1),
         '{"type": "user", "message": {"role": "user", "content": ',
-        '{"type": "user", "n": %s, "message": {"role": "user"}}\n7\n[]\n"text"\nnull' % _util.LONG_INT,  # no nested fragment or non-object is a record
+        '{"type": "user", "n": %s, "message": {"role": "user"}}\n7\n[]\n"text"\nnull' % _util.LONG_INT,  # no nested fragment is a record
         _user_rec("last", uuid="u2", second=2),
     ])
 
     events, _meta = _PS.extract_events(path)
 
     # A truncated record does not end the parse.
-    assert _types(events) == ["user_message", "parse_error", "parse_error",
-                              "user_message"]
-    assert [e["line"] for e in events] == [1, 2, 3, 8]
-    assert (events[0]["detail"], events[3]["detail"]) == ("first", "last")
+    assert _types(events) == ["user_message", *["parse_error"] * 6, "user_message"]
+    assert [e["line"] for e in events] == list(range(1, 9))
+    assert (events[0]["detail"], events[-1]["detail"]) == ("first", "last")
+    assert [events[i]["detail"] for i in (1, -2)] == ["Invalid JSON at line 2", "Malformed record at line 7"]
     assert _PS._build_from_cache(_PS._cache_parse(path), path, None, None)[0] == events
 
 
