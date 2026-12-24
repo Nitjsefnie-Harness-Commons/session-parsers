@@ -20,7 +20,7 @@ _msg = functools.partial(_rec, "message", "message", role="assistant")
 _kimi = functools.partial(_rec, "context.append_message", "message", role="assistant")
 _codex = functools.partial(_rec, "event_msg", "payload")
 _CASES = {  # parser, its modes, the records it keeps (the last one follows the bad ones), the records it rejects
-    "session": ("parse_session", "--stats --user --timeline --bg-tasks --agent-tasks --cache", [
+    "session": ("parse_session", "--stats --user --timeline --bg-tasks --agent-tasks --cache --cache+--find-linegrep", [
         _claude(1, {"type": "tool_use", "id": "t", "name": "Agent", "input": "x"}), {"type": "attachment", "attachment": {"type": "queued_command", "commandMode": "prompt", "origin": {"kind": "human"}, "prompt": ["x"]}}, _claude(2)], [_claude(9, "x"), {"type": "attachment", "attachment": "x"}, {"type": "user", "message": "x"}]),
     "kimi": ("parse_wire", "--stats --timeline --turns", [
         {"type": "metadata", "created_at": _W}, _kimi(toolCalls=[{"type": "function", "name": "Shell", "arguments": "[1]"}]), {"type": "usage.record", "time": _W, "usage": {"output": 1}}], [_kimi(content=[{"type": "text", "text": "a"}], toolCalls=["x"]), {"type": "context.append_loop_event", "event": "x"}, {"type": "usage.record", "usage": "x"}]),
@@ -50,14 +50,15 @@ def test_a_wrong_record_or_value_costs_at_most_itself(tmp, name):
     module, path, notes = _util.load(_util.script(f"{parser}.py")), os.path.join(tmp, "s.jsonl"), set()
 
     def run(mode, *records):
-        code, out, err = _util.run_main(module, tmp, [_util.write_jsonl(path, [*good[:-1], *records, good[-1]]), mode])
+        code, out, err = _util.run_main(module, tmp, [_util.write_jsonl(path, [*good[:-1], *records, good[-1]]), *mode.split("+")])
         assert code is None, (mode, err)
         return out, err
 
     for mode in modes.split():
         report, err = run(mode, *bad)
         # An invalid line counts as the report of a rejected one does.
-        assert (report.replace("Malformed record", "Invalid JSON"), err) == run(mode, *["not json"] * len(bad)), mode
+        if "+" not in mode:  # a filter search counts the lines' own substrings
+            assert (report.replace("Malformed record", "Invalid JSON"), err) == run(mode, *["not json"] * len(bad)), mode
         report, note = run(mode, *_VALUES[name]("x", [1]))
         assert (report, "") == run(mode, *_VALUES[name](0, "")), mode
         notes.add(note)
