@@ -22,6 +22,8 @@ def _suite_process(monkeypatch):
     if null != 0:
         os.dup2(null, 0)
         os.close(null)
+    else:
+        os.set_inheritable(0, True)  # dup2 above does this; os.open does not
     yield
     if saved is None:
         os.close(0)
