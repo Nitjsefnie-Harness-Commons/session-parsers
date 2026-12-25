@@ -360,25 +360,26 @@ def _build_tool_call_event(c: dict, line_num: int, ts: str) -> dict:
         event["agent_team"] = tool_input.get("team_name", "(none)")
         event["agent_prompt"] = tool_input.get("prompt", "")
         event["agent_subagent_type"] = tool_input.get("subagent_type", "(default)")
-        event["detail"] = (
-            f"Agent({event['agent_name']}, "
-            f"model={event['agent_model']}, "
-            f"bg={event['agent_bg']}, "
-            f"team={event['agent_team']}, "
-            f"subagent_type={event['agent_subagent_type']})"
-        )
-    # else: detail left empty; format_event/etc. lazily render from tool_input
+    # detail left empty; format_event/etc. lazily render it
     # via _tool_call_detail when needed. Saves ~1s of json.dumps on large
     # corpora when meta-only modes (--cache, --turns, ...) never format these.
     return event
 
 
 def _tool_call_detail(event: dict) -> str:
-    """Lazy renderer for the display string of a tool_call event."""
-    cached = event.get("detail")
-    if cached:
+    """Lazy renderer for the display string of a tool_call or agent_spawn event."""
+    if cached := event.get("detail"):
         return cached
-    rendered = f"{event.get('tool_name', '')}({json.dumps(event.get('tool_input', {}))})"
+    if event.get("type") == "agent_spawn":  # rendered after link_pairs has settled agent_bg
+        rendered = (
+            f"Agent({event['agent_name']}, "
+            f"model={event['agent_model']}, "
+            f"bg={event['agent_bg']}, "
+            f"team={event['agent_team']}, "
+            f"subagent_type={event['agent_subagent_type']})"
+        )
+    else:
+        rendered = f"{event.get('tool_name', '')}({json.dumps(event.get('tool_input', {}))})"
     event["detail"] = rendered
     return rendered
 
@@ -921,7 +922,7 @@ def annotate_parallel(events: list[dict]) -> None:
 
 
 def link_pairs(events: list[dict]) -> None:
-    """Link tool calls to their results via tool_use_id."""
+    """Link tool calls to their results via tool_use_id; mark an async-launched agent as background."""
     call_map: dict[str, dict] = {}
     for e in events:
         if e["type"] in ("tool_call", "agent_spawn") and e.get("tool_use_id"):
@@ -946,7 +947,7 @@ def format_event(event: dict, verbose: bool = False, with_source: bool = False) 
     line = event["line"]
     time = short_time(event["ts"])
     etype = event["type"]
-    detail = event["detail"] if etype != "tool_call" else _tool_call_detail(event)
+    detail = _tool_call_detail(event) if etype in ("tool_call", "agent_spawn") else event["detail"]
 
     # Parallel batch tag for tool calls
     batch_tag = ""
@@ -3296,10 +3297,8 @@ def compute_timeline(events: list[dict], verbose: bool = False) -> str:
             err = "[ERR]" if e.get("is_error") else ""
             label = f"RESULT:{name}{err}"
 
-        if e["type"] == "tool_call":
-            detail = _tool_call_detail(e).replace("\n", " ")
-        else:
-            detail = (e.get("detail") or "").replace("\n", " ")
+        detail = _tool_call_detail(e) if e["type"] in ("tool_call", "agent_spawn") else e.get("detail") or ""
+        detail = detail.replace("\n", " ")
         if len(detail) > preview_limit:
             detail = detail[:preview_limit] + "..."
 

@@ -238,14 +238,15 @@ def test_agent_launch_acknowledgement_or_a_true_flag_makes_the_call_background(t
     for flag, answer in ((None, None), (False, None), (True, None), (True, "agentId: a1")):
         records = _agent_launch("a1", out, flag=flag, answer=answer)
         _, report = _reports(tmp, records)
-        assert "] bg  type=Explore" in report, (flag, report)
-        assert "(no completion notification found)" in report, (flag, report)
-        assert "status=" not in report, (flag, report)
+        assert "] bg  type=Explore" in report, (flag, answer, report)
+        assert "(no completion notification found)" in report, (flag, answer, report)
+        assert "status=" not in report, (flag, answer, report)
         _, report = _reports(tmp, records + [done])
-        assert "] bg  type=Explore" in report, (flag, report)
-        assert "notified L3 [" in report and "status=completed" in report, (flag, report)
-        stats = _PS.compute_stats(*_util.linked_events(_PS, tmp, records))
-        assert "(model=(default), bg, " in stats, (flag, stats)
+        assert "] bg  type=Explore" in report, (flag, answer, report)
+        assert "notified L3 [" in report and "status=completed" in report, (flag, answer, report)
+        linked = _util.linked_events(_PS, tmp, records)
+        assert "(model=(default), bg, " in _PS.compute_stats(*linked), (flag, answer)
+        assert ", bg=True, " in _PS.format_event(linked[0][0]), (flag, answer)
 
     for flag in (None, False):
         _, report = _reports(tmp, _agent_launch("a1", out, flag=flag, answer="survey done"))

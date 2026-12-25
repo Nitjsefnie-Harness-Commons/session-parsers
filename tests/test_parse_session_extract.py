@@ -205,7 +205,7 @@ def test_build_agent_spawn_summarises_the_agent(tmp):
     assert event["agent_team"] == "alpha"
     assert event["agent_subagent_type"] == "explore"
     assert event["agent_prompt"] == "go look"
-    assert event["detail"] == (
+    assert _PS._tool_call_detail(event) == (
         "Agent(scout, model=opus, bg=True, team=alpha, subagent_type=explore)"
     ), event["detail"]
 
@@ -237,12 +237,7 @@ def test_tool_call_detail_renders_then_caches_the_render(tmp):
 
 
 def test_tool_call_detail_returns_a_prebuilt_detail_untouched(tmp):
-    spawn = _PS._build_tool_call_event(
-        {"name": "Agent", "id": "tu1", "input": {"name": "scout"}},
-        1, TS.format(1))
-
-    assert _PS._tool_call_detail(spawn) == spawn["detail"]
-    assert "Agent(scout," in _PS._tool_call_detail(spawn)
+    assert _PS._tool_call_detail({"detail": "prebuilt"}) == "prebuilt"
 
 
 def test_user_string_content_becomes_one_message_carrying_the_uuid(tmp):
