@@ -78,6 +78,9 @@
       ]
     },
     "macos-latest-py3.15": {
+      "tests/test_bad_records.py": [
+        0.82
+      ],
       "tests/test_package_contract.py": [
         1.69,
         2.89
@@ -307,7 +310,8 @@
         3.79,
         5.23,
         5.12,
-        1.68
+        1.68,
+        1.75
       ],
       "tests/test_parse_codex.py": [
         0.04
@@ -386,12 +390,14 @@
     },
     "windows-latest-py3.15": {
       "tests/test_bad_records.py": [
-        2.8
+        2.8,
+        1.23
       ],
       "tests/test_package_contract.py": [
         3.32,
         1.92,
-        5.29
+        5.29,
+        1.9
       ],
       "tests/test_parse_codex.py": [
         0.03
@@ -422,7 +428,8 @@
         0.57,
         4.46,
         0.48,
-        2.21
+        2.21,
+        0.33
       ],
       "tests/test_parse_session_costs.py": [
         0.02
@@ -430,7 +437,8 @@
       "tests/test_parse_session_extract.py": [
         0.57,
         1.97,
-        4.54
+        4.54,
+        0.28
       ],
       "tests/test_parse_session_latency.py": [
         1.23,
