@@ -119,7 +119,7 @@ Examples:
                                                           # 3 modes, single load
 """
 
-__version__ = "1.38.3"
+__version__ = "1.38.4"
 # Cross-platform: must work on Linux AND Windows. No POSIX-only calls.
 # Bump __version__ (SemVer) on every change to this module's behaviour, and in the
 # same release that changes it: `--version` is how a consumer tells builds apart.
@@ -932,6 +932,8 @@ def link_pairs(events: list[dict]) -> None:
             if call:
                 e["paired_call"] = call
                 call["paired_result"] = e
+                if call["type"] == "agent_spawn" and e.get("detail", "").startswith(_ASYNC_LAUNCH_ACK):
+                    call["agent_bg"] = True  # the harness can launch async whatever the input flag says
 
 
 def call_errored(call: dict) -> bool:
@@ -2180,6 +2182,7 @@ _NOTIF_STATUS_RE = re.compile(r"<status>([^<]+)</status>")
 _NOTIF_OUTFILE_RE = re.compile(r"<output-file>([^<]+)</output-file>")
 _NOTIF_SUMMARY_RE = re.compile(r"<summary>([\s\S]*?)</summary>")
 _NOTIF_RESULT_RE = re.compile(r"<result>([\s\S]*?)</result>")
+_ASYNC_LAUNCH_ACK = "Async agent launched successfully"
 _AGENT_ID_RE = re.compile(r"agentId:\s*(\w+)")
 _AGENT_OUTPUT_RE = re.compile(r"output_file:\s*(\S+)")
 
@@ -2766,11 +2769,8 @@ def compute_agent_tasks(events: list[dict], meta_events: list[dict]) -> str:
             continue
         result = e.get("paired_result") or {}
         detail = result.get("detail", "") or ""
-        m_id = _AGENT_ID_RE.search(detail)
-        m_out = _AGENT_OUTPUT_RE.search(detail)
-        agent_id = m_id.group(1) if m_id else None
-        output_file = m_out.group(1) if m_out else None
-        is_bg = bool(e.get("agent_bg"))
+        agent_id = found.group(1) if (found := _AGENT_ID_RE.search(detail)) else None
+        output_file = found.group(1) if (found := _AGENT_OUTPUT_RE.search(detail)) else None
         entry = {
             "line": e["line"],
             "ts": e["ts"],
@@ -2778,7 +2778,7 @@ def compute_agent_tasks(events: list[dict], meta_events: list[dict]) -> str:
             "agent_id": agent_id,
             "output_file": output_file,
             "prompt_size": len(e.get("agent_prompt", "")),
-            "bg": is_bg,
+            "bg": bool(e.get("agent_bg")),
             "subagent_type": e.get("agent_subagent_type", "(default)"),
             "notify_ts": None,
             "notify_line": None,
@@ -2795,7 +2795,7 @@ def compute_agent_tasks(events: list[dict], meta_events: list[dict]) -> str:
         # A foreground agent completes via the synchronous tool_result itself, and a blocked or
         # rejected launch (error result, either mode) ends there too: no agent ran.
         failed = bool(result.get("is_error"))
-        if result and (failed or not is_bg):
+        if result and (failed or not entry["bg"]):
             entry["notify_ts"], entry["notify_line"] = result.get("ts"), result.get("line")
             body = detail.strip()
             entry["launch_error"] = failed

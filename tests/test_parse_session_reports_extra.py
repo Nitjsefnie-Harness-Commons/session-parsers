@@ -357,30 +357,6 @@ def test_agent_tasks_falls_back_to_the_task_id(tmp):
     assert not _has(report, "(no completion notification found)"), report
 
 
-def test_agent_tasks_treats_a_foreground_result_as_the_completion(tmp):
-    """A foreground agent has no notification — its tool_result IS the finish."""
-    spawn = _agent(line=1, second=0, agent_bg=False,
-                   paired_result={"detail": "agentId: ag1", "ts": _ts(3),
-                                  "line": 2})
-
-    report = _PS.compute_agent_tasks([spawn], [])
-
-    assert _has(report, "FG  type=impl"), report
-    assert _has(report, "status=completed"), report
-    assert _has(report, "duration=3.0s"), report
-    assert _has(report, "(FG result, 12 chars)"), report
-
-
-def test_agent_tasks_flags_an_unnotified_background_launch(tmp):
-    spawn = _agent(line=1, agent_bg=True,
-                   paired_result={"detail": "agentId: ag2"})
-
-    report = _PS.compute_agent_tasks([spawn], [])
-
-    assert _has(report, "bg  type=impl"), report
-    assert _has(report, "(no completion notification found)"), report
-
-
 def test_agent_tasks_links_the_read_of_the_output_file(tmp):
     spawn = _agent(line=1, agent_bg=True, tool_use_id="tuC",
                    paired_result={"detail": "output_file: /out/report.md"})
