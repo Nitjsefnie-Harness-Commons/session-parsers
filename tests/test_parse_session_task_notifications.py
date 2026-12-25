@@ -35,12 +35,14 @@ def _bash_launch(tid, out, tuid="t2"):
     ]
 
 
-def _agent_launch(agent_id, out, tuid="t2"):
+def _agent_launch(agent_id, out, tuid="t2", flag=True, answer=None):
+    """An Agent call and its result; a `flag` of None omits `run_in_background`."""
+    asked = {} if flag is None else {"run_in_background": flag}
     return [
         _util.tool_use(_ts(1), tuid, "Agent", {
             "description": "survey", "prompt": "survey the code",
-            "subagent_type": "Explore", "run_in_background": True}, isSidechain=True),
-        _util.tool_result(_ts(2), tuid, (
+            "subagent_type": "Explore", **asked}, isSidechain=True),
+        _util.tool_result(_ts(2), tuid, answer or (
             "Async agent launched successfully.\n"
             f"agentId: {agent_id}\noutput_file: {out}"), isSidechain=True),
     ]
@@ -228,6 +230,28 @@ def test_agent_notified_by_attachment_is_delivered_by_its_result(tmp):
         assert "result delivered in notification (12 chars)" in report, report
         assert "never read" not in report, report
         assert "(no completion notification found)" not in report, report
+
+
+def test_agent_launch_acknowledgement_or_a_true_flag_makes_the_call_background(tmp):
+    out = os.path.join(tmp, "a1.output")
+    done = _notification_attachment(_notification("a1", out))
+    for flag, answer in ((None, None), (False, None), (True, None), (True, "agentId: a1")):
+        records = _agent_launch("a1", out, flag=flag, answer=answer)
+        _, report = _reports(tmp, records)
+        assert "] bg  type=Explore" in report, (flag, report)
+        assert "(no completion notification found)" in report, (flag, report)
+        assert "status=" not in report, (flag, report)
+        _, report = _reports(tmp, records + [done])
+        assert "] bg  type=Explore" in report, (flag, report)
+        assert "notified L3 [" in report and "status=completed" in report, (flag, report)
+        stats = _PS.compute_stats(*_util.linked_events(_PS, tmp, records))
+        assert "(model=(default), bg, " in stats, (flag, stats)
+
+    for flag in (None, False):
+        _, report = _reports(tmp, _agent_launch("a1", out, flag=flag, answer="survey done"))
+        assert "] FG  type=Explore" in report, (flag, report)
+        assert "status=completed" in report and "duration=1.0s" in report, (flag, report)
+        assert "(FG result, 11 chars)" in report, (flag, report)
 
 
 # ------------------------------------------------------------------ lead
