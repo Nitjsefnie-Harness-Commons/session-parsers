@@ -370,7 +370,7 @@ def _tool_call_detail(event: dict) -> str:
     """Lazy renderer for the display string of a tool_call or agent_spawn event."""
     if cached := event.get("detail"):
         return cached
-    if event.get("type") == "agent_spawn":  # rendered after link_pairs has settled agent_bg
+    if event.get("type") == "agent_spawn":
         rendered = (
             f"Agent({event['agent_name']}, "
             f"model={event['agent_model']}, "
@@ -934,7 +934,7 @@ def link_pairs(events: list[dict]) -> None:
                 e["paired_call"] = call
                 call["paired_result"] = e
                 if call["type"] == "agent_spawn" and e.get("detail", "").startswith(_ASYNC_LAUNCH_ACK):
-                    call["agent_bg"] = True  # the harness can launch async whatever the input flag says
+                    call["agent_bg"] = True  # async launch, whatever the input flag says
 
 
 def call_errored(call: dict) -> bool:
