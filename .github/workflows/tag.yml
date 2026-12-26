@@ -17,8 +17,7 @@ name: tag
 # to that rule -- which is why the last step below dispatches rather than
 # relying on the push.
 #
-# Without it the failure is silent and total: the tag lands, the version looks
-# shipped, no release is ever cut, and nothing goes red.
+# Without it the tag lands, no release is cut and nothing goes red.
 #
 # It waits for the other gates first, the suites among them: release.yml runs
 # none. A tag is the one artefact that outlives a mistake — a branch can be
@@ -49,6 +48,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # One job: only this tag waits on the gates.
   tag:
     runs-on: ubuntu-latest
     timeout-minutes: 60

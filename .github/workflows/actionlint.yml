@@ -43,7 +43,7 @@ concurrency:
 jobs:
   actionlint:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     env:
       # The Nitjsefnie-OSC/actionlint build of 1.7.12: stock 1.7.12 rejects
@@ -69,7 +69,10 @@ jobs:
         # that URL serves at run time.
         run: |
           tarball="actionlint_${SESSION_PARSERS_ACTIONLINT_VERSION}_linux_amd64.tar.gz"
-          curl -fsSL --retry 3 -o "$tarball" \
+          curl --fail --silent --show-error --location \
+            --connect-timeout 10 --max-time 60 \
+            --retry 8 --retry-all-errors --retry-max-time 300 \
+            --output "$tarball" \
             "https://github.com/Nitjsefnie-OSC/actionlint/releases/download/v${SESSION_PARSERS_ACTIONLINT_VERSION}/${tarball}"
           echo "${SESSION_PARSERS_ACTIONLINT_SHA256}  ${tarball}" | sha256sum -c -
           tar -xzf "$tarball" actionlint
@@ -94,4 +97,13 @@ jobs:
           # known-vulnerable action versions). Read-only, and this workflow
           # declares contents: read.
           GH_TOKEN: ${{ github.token }}
-        run: zizmor --no-progress .github/workflows/
+        # Exit 1 is zizmor's audit error, such as a failed GitHub API call, and
+        # is retried; a finding exits 11-14 at once.
+        run: |
+          for attempt in 1 2 3; do
+            status=0
+            zizmor --no-progress .github/workflows/ || status=$?
+            if [ "$status" -ne 1 ] || [ "$attempt" -eq 3 ]; then exit "$status"; fi
+            echo "attempt $attempt: zizmor exited 1, an audit error; retrying"
+            sleep $(( attempt * 15 ))
+          done
