@@ -15,9 +15,7 @@ on:
   workflow_call:
   workflow_dispatch:
 
-# Least privilege: this job only reads the tree. Without an explicit
-# block it inherits the repository default, which can be read/write
-# for the whole token.
+# Least privilege: these jobs only read the tree.
 permissions:
   contents: read
 
@@ -117,6 +115,7 @@ jobs:
           path: dist/*.whl
 
   perf:
+    # Here, not a perf.yml: ci gate's tests leg runs it; no runtime locks.
     # Callgrind instructions, never wall time, per workload against
     # .github/perf-budget.json, on the runner image it records; see
     # .github/scripts/perf_gate.py.

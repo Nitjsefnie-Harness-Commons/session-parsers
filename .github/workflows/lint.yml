@@ -7,13 +7,12 @@ name: lint
 # formatting preferences. Every disable in .pylintrc names the pattern it is
 # there for.
 
+# No push or pull_request trigger: ci gate calls this on both.
 on:
   workflow_call:
   workflow_dispatch:
 
-# Least privilege: this job only reads the tree. Without an explicit
-# block it inherits the repository default, which can be read/write
-# for the whole token.
+# Least privilege: these jobs only read the tree.
 permissions:
   contents: read
 

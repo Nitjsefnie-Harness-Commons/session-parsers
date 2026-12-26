@@ -4,19 +4,18 @@ name: types
 # pyrightconfig.json: they load their target by path and reach into module
 # internals on purpose, which a type checker can only ever call an error.
 #
-# pythonPlatform is "All" rather than the runner's: these parsers read
+# pythonPlatform is "All": these parsers read
 # Windows-spelled paths on a Linux box and vice versa, and the branches for
 # each are guarded at runtime, not by the platform the check happens to run on.
 #
 # No runtime dependencies to install -- the package is stdlib-only.
 
+# No push or pull_request trigger: ci gate calls this on both.
 on:
   workflow_call:
   workflow_dispatch:
 
-# Least privilege: this job only reads the tree. Without an explicit
-# block it inherits the repository default, which can be read/write
-# for the whole token.
+# Least privilege.
 permissions:
   contents: read
 
@@ -25,6 +24,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Named for the tool, not `types`: a renamed job renames its check.
   pyright:
     runs-on: ubuntu-latest
     timeout-minutes: 10

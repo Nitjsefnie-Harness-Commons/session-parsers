@@ -90,10 +90,11 @@ python3 -m coverage report
 One pytest process, without `-n auto`, so a single data file covers every
 test. CI measures coverage through `Nitjsefnie-Actions/test-ratchet`: the
 `report` job in `ci gate` gates the `ubuntu-latest-py3.15` cell's Python
-coverage against the floor in `.github/ci-thresholds.json` (`coverage.python`,
-**70%**), and on a push to `main` it raises the record as coverage climbs and
-commits it with the `main-push` environment's deploy key. Never lower the
-floor to turn a build green.
+coverage against the floor in `.github/ci-thresholds.json` (`coverage.python`),
+a record of this repository's own measured coverage rather than a value shared
+with other repositories; on a push to `main` it raises the record as coverage
+climbs and commits it with the `main-push` environment's deploy key. Never
+lower the floor to turn a build green.
 
 ### CI
 

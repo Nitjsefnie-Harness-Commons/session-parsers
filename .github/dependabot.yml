@@ -42,15 +42,13 @@ updates:
     commit-message:
       prefix: "ci"
       include: scope
-    # codeql.yml's init and analyze steps must sit on the same release or
-    # `analyze` fails, so one group keeps their bumps in one pull request.
-    # A group applies to one update kind, so there is one group for each.
+    # codeql.yml's init and analyze steps must share a release, so every bump
+    # rides in one pull request. A group applies to one update kind.
     groups:
-      codeql-action:
-        applies-to: version-updates
+      github-actions:
         patterns:
-          - "github/codeql-action/*"
-      codeql-action-security:
+          - "*"
+      github-actions-security:
         applies-to: security-updates
         patterns:
-          - "github/codeql-action/*"
+          - "*"

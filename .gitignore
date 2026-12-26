@@ -29,6 +29,7 @@
 
 # ─── root ───
 !/.gitignore
+!/.gitleaks.toml
 !/.pylintrc
 !/LICENSE
 !/README.md
