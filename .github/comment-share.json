@@ -12,8 +12,8 @@
     2220
   ],
   ".github/workflows/lint.yml": [
-    575,
-    1635
+    535,
+    1595
   ],
   ".github/workflows/pr-gate.yml": [
     408,
@@ -24,16 +24,16 @@
     2393
   ],
   ".github/workflows/tag.yml": [
-    2501,
-    6544
+    2480,
+    6523
   ],
   ".github/workflows/tests.yml": [
-    1487,
-    6118
+    1453,
+    6084
   ],
   ".github/workflows/types.yml": [
-    643,
-    1238
+    612,
+    1224
   ],
   "session_parsers/__init__.py": [
     586,
