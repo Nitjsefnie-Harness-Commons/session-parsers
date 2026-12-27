@@ -79,7 +79,8 @@
     },
     "macos-latest-py3.15": {
       "tests/test_bad_records.py": [
-        0.82
+        0.82,
+        1.85
       ],
       "tests/test_package_contract.py": [
         1.69,
@@ -311,7 +312,8 @@
         5.23,
         5.12,
         1.68,
-        1.75
+        1.75,
+        2.33
       ],
       "tests/test_parse_codex.py": [
         0.04
