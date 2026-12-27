@@ -32,6 +32,8 @@
 !/.gitleaks.toml
 !/.pylintrc
 !/LICENSE
+!/LICENSES/
+!/LICENSES/MIT.txt
 !/README.md
 !/pyproject.toml
 !/pyrightconfig.json
