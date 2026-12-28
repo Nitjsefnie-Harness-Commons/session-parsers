@@ -84,7 +84,8 @@
       ],
       "tests/test_package_contract.py": [
         1.69,
-        2.89
+        2.89,
+        3.39
       ],
       "tests/test_parse_codex.py": [
         0.01
@@ -342,7 +343,8 @@
         0.49,
         3.66,
         0.84,
-        4.52
+        4.52,
+        0.71
       ],
       "tests/test_parse_session_costs.py": [
         0.02
