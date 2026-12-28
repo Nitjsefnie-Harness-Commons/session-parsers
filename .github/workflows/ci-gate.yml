@@ -127,6 +127,9 @@ jobs:
     needs: classify
     if: needs.classify.outputs.docs_only != 'true'
     uses: $/.github/workflows/audit.yml
+    permissions:
+      contents: read
+      issues: write
 
   codeql:
     needs: classify
