@@ -305,7 +305,8 @@
     "windows-latest-py3.14": {
       "tests/test_bad_records.py": [
         1.14,
-        3.91
+        3.91,
+        1.38
       ],
       "tests/test_package_contract.py": [
         3.4,
@@ -351,7 +352,8 @@
       ],
       "tests/test_parse_session_extract.py": [
         0.46,
-        2.62
+        2.62,
+        0.35
       ],
       "tests/test_parse_session_latency.py": [
         1.03
