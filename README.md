@@ -118,6 +118,18 @@ lower the floor to turn a build green.
 | `tag` | Watches `session_parsers/__init__.py`. When `__version__` changes on `main` to a version whose tag `v<version>` does not exist yet, it waits for `ci gate`'s `aggregate` to be reported and for every check on that commit, `aggregate` included, to end `success`, `skipped` or `neutral`, then pushes `v<version>` and starts `release`. A push that leaves the version on an existing tag ends it green with nothing done when that tag has a release, and fails when it has none; a manual run against an existing tag fails. |
 | `release` | Fires on that tag. A read-only `build` job builds the wheel reproducibly (pinned `setuptools`, `SOURCE_DATE_EPOCH` from the tagged commit, git's file modes on tracked files whatever the umask, and any `build/` and egg-info removed first, so the build step's commands on a checkout of the tag with Python 3.15 give the published hash) and writes `SHA256SUMS`; a `publish` job, the only one holding write access, runs no repository code: it checks the wheel against `SHA256SUMS` and publishes both. A release that already has assets is refused unless dispatched with `replace: true`, and a published immutable release is refused either way, since GitHub takes no asset on it. |
 
+CI choices that differ from the other repositories:
+
+- `actionlint.yml` has no push or pull request trigger of its own: `ci gate`
+  calls it on both when a workflow or `.github/dependabot.yml` changed, and
+  `aggregate` judges its result.
+- `types.yml` runs pyright directly rather than through
+  `Nitjsefnie-Actions/type-ratchet`: any pyright error fails the job, so there
+  is no error count to lower.
+- The freshness check is a step of `ci gate`'s `aggregate` job, not of
+  `lint.yml`: `aggregate` is the check that can be required, and it also runs
+  on the documentation-only changes that skip `lint`.
+
 **Speed is gated by instructions retired, never by time.** The `tests`
 leg's `perf` job runs each workload `.github/scripts/perf_workloads.py`
 lists (`parse-session`, `parse-wire`, `parse-codex` and `parse-pi` with
