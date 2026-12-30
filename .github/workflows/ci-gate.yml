@@ -116,7 +116,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: Nitjsefnie-Actions/test-ratchet/report@2f597ef7ce2a66f28095434d7642ccf8a2bf1025 # v2.7.0
+      - uses: Nitjsefnie-Actions/test-ratchet/report@e42b93c734dfaf310bbfb64501b517878cc06dc7 # v2.7.2
         with:
           github-token: ${{ github.token }}
           cell: ubuntu-latest-py3.15
@@ -179,7 +179,7 @@ jobs:
             exit 1
           fi
 
-      - uses: Nitjsefnie-Actions/commit-scopes@8de5cf8631e2cbb0069ebf840918c07ff5f05f74 # v1.1.0
+      - uses: Nitjsefnie-Actions/commit-scopes@20534b5fc127f996cc0877dadd829f4b81f15af8 # v1.1.1
 
       - name: Self-test the perf gate
         run: python3 .github/scripts/perf_gate.py --self-test
