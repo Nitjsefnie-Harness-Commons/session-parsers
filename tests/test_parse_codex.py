@@ -350,9 +350,12 @@ def test_forks_mode_reports_shared_ids_and_inherited_baselines(tmp):
     # A fork keeps the PARENT's session_id.
     _write(tmp, "rollout-child.jsonl", [_meta_line(_ts(3600), "shared-id", forked_from="shared-id"), _model_line(_ts(3601), "gpt-5.6-sol"),
                                         _token_line(_ts(3602), _usage(4_000_000, 3_000_000, 500), _usage(500, 200, 5))])
+    for name in ("old-1", "old-2"):  # an older rollout has no session_id
+        _write(tmp, f"{name}.jsonl", [{"timestamp": _ts(0), "type": "session_meta", "payload": {"id": name}}])
     lines = []
     _PC.mode_forks(_PC.extract_events(_PC.resolve_target(tmp)), None, lines.append)
     text = "\n".join(lines)
+    assert "distinct session ids:3" in text and "None" not in text, text
     assert "shared-id" in text and "in 2 files" in text and "inherited from parent" in text, text
     # total_tokens 4,000,500 at the first snapshot, less its own 505.
     assert "3,999,995" in text, text
