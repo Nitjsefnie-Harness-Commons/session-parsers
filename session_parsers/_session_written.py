@@ -26,6 +26,7 @@ def _sibling(name: str):
 _shell = _sibling("_shell_writes")
 _FILE_TOOLS = {"Edit": ("file_path",), "Write": ("file_path",), "NotebookEdit": ("notebook_path", "file_path")}
 _EXIT_CODE = re.compile(r"\s*Exit code \d+")
+_ROOT = re.compile(r"^(?:.*\$\{?\w+\}?/|\./|~/)")
 _SUFFIXES = (".jsonl", ".jsonl.xz")
 
 
@@ -62,6 +63,21 @@ def _call_paths(name: str, args: dict, cwd: str) -> list[str]:
         return [path] if isinstance(path, str) and path else []
     command = args.get("command")
     return _shell.write_paths(command, cwd) if name == "Bash" and isinstance(command, str) else []
+
+
+def command_paths(command: str) -> list[str]:
+    return _shell.write_paths(command, "")
+
+
+def names_file(text: str, path: str) -> bool:
+    """Whether a word of `text` spells `path`; either may be relative."""
+    path = _ROOT.sub("", path)
+    name = path.rpartition("/")[2]
+    if not name or name not in text:
+        return False
+    words = re.findall(rf"[^\s'\"=<>|;&()]*{re.escape(name)}(?![\w/-]|\.\w)", text)
+    return any(f"/{path}".endswith(f"/{word}") or f"/{word}".endswith(f"/{path}")
+               for word in (_ROOT.sub("", spelled) for spelled in words))
 
 
 def file_paths(path: str, open_text: Callable) -> set[str]:
