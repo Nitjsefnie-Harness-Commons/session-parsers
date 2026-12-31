@@ -72,23 +72,11 @@ def test_windows_spellings_count_as_read(tmp):
     if os.name != "nt":
         return
     win_out = os.path.join(tmp, "abc123.output")
-    for spelling in (win_out, win_out.replace("\\", "/"),
-                     _gitbash(win_out), _cygdrive(win_out)):
-        report = _report(tmp, _read_tool(spelling))
-        assert "NOTIFIED BUT NEVER READ:" not in report, spelling
-        assert "1 full" in report, spelling
-
-
-def test_shell_gitbash_read_counts(tmp):
-    if os.name != "nt":
-        return
-    win_out = os.path.join(tmp, "abc123.output")
-    for cmd in (f"tail -20 {_gitbash(win_out)}",
-                f"grep foo {_cygdrive(win_out)}",
-                f"cat '{_gitbash(win_out)}'"):
-        report = _report(tmp, _shell(cmd))
-        assert "NOTIFIED BUT NEVER READ:" not in report, cmd
-        assert "1 full" in report, cmd
+    gitbash, cygdrive = _gitbash(win_out), _cygdrive(win_out)
+    for read in (*map(_read_tool, (win_out, win_out.replace("\\", "/"), gitbash, cygdrive)),
+                 *map(_shell, (f"tail -20 {gitbash}", f"grep foo {cygdrive}", f"cat '{gitbash}'"))):
+        report = _report(tmp, read)
+        assert "NOTIFIED BUT NEVER READ:" not in report and "1 full" in report, read
 
 
 def test_indirect_shell_reads_count(tmp):
@@ -116,19 +104,10 @@ def test_unread_task_still_flagged(tmp):
 def test_request_snapshot_copy_of_a_launch_does_not_hide_the_task(tmp):
     # An api-request-blob replay of the launch must not replace the real one.
     out = os.path.join(tmp, "b1.output")
-    use = {"type": "tool_use", "id": "tu1", "name": "Bash",
-           "input": {"command": "sleep 1", "run_in_background": True}}
-    records = [
-        {"type": "assistant", "timestamp": TS.format(1),
-         "message": {"role": "assistant", "content": [use]}},
-        {"type": "user", "timestamp": TS.format(2), "message": {
-            "role": "user", "content": [{
-                "type": "tool_result", "tool_use_id": "tu1",
-                "content": ("Command running in background with ID: b1. "
-                            f"Output is being written to: {out}.")}]}},
-        {"type": "api-request-blob", "sessionId": "s", "hash": "x",
-         "message": {"role": "assistant", "content": [use]}},
-    ]
+    launch = _util.tool_use(TS.format(1), "tu1", "Bash", {"command": "sleep 1", "run_in_background": True})
+    records = [launch, _util.tool_result(TS.format(2), "tu1", (
+        f"Command running in background with ID: b1. Output is being written to: {out}.")),
+        {"type": "api-request-blob", "sessionId": "s", "hash": "x", "message": launch["message"]}]
     report = _PS.compute_bg_tasks(*_util.linked_events(_PS, tmp, records))
     assert "Totals: 1 tasks" in report, report
     assert "1 launched-never-notified" in report, report
@@ -136,12 +115,9 @@ def test_request_snapshot_copy_of_a_launch_does_not_hide_the_task(tmp):
 
 def _launch(tmp, detail, structured=None, name="Bash", notice=None):
     """The report on one call without `run_in_background` whose result reads `detail`."""
-    records = [
-        {"type": "assistant", "timestamp": TS.format(1), "message": {"role": "assistant", "content": [
-            {"type": "tool_use", "id": "tu1", "name": name, "input": {"command": "make all"}}]}},
-        {"type": "user", "timestamp": TS.format(2), "toolUseResult": structured, "message": {
-            "role": "user", "content": [{"type": "tool_result", "tool_use_id": "tu1", "content": detail}]}},
-    ]
+    records = [_util.tool_use(TS.format(1), "tu1", name, {"command": "make all"}),
+               _util.tool_result(TS.format(2), "tu1", detail, toolUseResult=structured)]
+    records[1]["message"]["content"][0]["is_error"] = isinstance(structured, str)
     if notice:
         records.append({"type": "queue-operation", "operation": "enqueue", "timestamp": TS.format(3),
                         "content": f"<task-notification><task-id>b1</task-id>{notice}</task-notification>"})
@@ -174,4 +150,5 @@ def test_a_monitor_is_a_task_with_nothing_left_to_read(tmp):
 
 def test_a_command_that_prints_a_launch_line_is_no_task(tmp):
     printed = "Command running in background with ID: b1. Output is being written to: /tmp/b1.output."
-    assert "Totals: 0 tasks" in _launch(tmp, printed, {"stdout": printed})
+    for structured in ({"stdout": printed}, f"Error: Exit code 1\n{printed}"):
+        assert "Totals: 0 tasks" in _launch(tmp, printed, structured), structured
