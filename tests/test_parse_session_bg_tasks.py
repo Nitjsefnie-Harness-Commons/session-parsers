@@ -128,7 +128,7 @@ def _launch(tmp, detail, structured=None, name="Bash", notice=None):
 def test_a_command_moved_to_the_background_is_a_task(tmp):
     # By the user (Ctrl+B), at its timeout, or so that a message reaches the agent.
     out = _util.output_file(tmp, "b1.output")
-    ended = f"<output-file>{out}</output-file><status>failed</status><summary>failed</summary>"
+    ended = f"<output-file>{out}</output-file><status>failed</status><summary>make\n\nA failed</summary>"
     for moved in ("Command was manually backgrounded by user with ID: b1.",
                   "line one\nCommand did not complete within its 120s timeout and was moved to the background (ID: b1).",
                   "Command was moved to the background (ID: b1) so that a message can reach you."):
@@ -136,7 +136,9 @@ def test_a_command_moved_to_the_background_is_a_task(tmp):
         for structured in (None, {"backgroundTaskId": "b1"}):
             report = _launch(tmp, detail, structured)
             assert "1 launched-never-notified" in report and "cmd: make all" in report, report
-            assert "1 notified-never-read" in _launch(tmp, detail, structured, notice=ended), detail
+            unread = _launch(tmp, detail, structured, notice=ended)
+            assert "1 notified-never-read" in unread, unread
+            assert "\n    summary: make  A failed" in unread, "a blank line would end the section for a reader"
 
 
 def test_a_monitor_is_a_task_with_nothing_left_to_read(tmp):

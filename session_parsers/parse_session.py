@@ -2642,7 +2642,8 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
                 cmd_excerpt = t["command"].replace("\n", " ")[:100]
                 lines.append(f"    cmd: {cmd_excerpt}")
             if "summary" in details and t["summary"]:
-                lines.append(f"    summary: {t['summary'][:120]}")
+                summary = t["summary"].replace("\n", " ")[:120]
+                lines.append(f"    summary: {summary}")
         lines.append("")
 
     add_group("FULL LIFECYCLES:", full, "launch_line", "command", "summary")
