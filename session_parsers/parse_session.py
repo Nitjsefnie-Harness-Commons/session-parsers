@@ -3190,6 +3190,10 @@ def compute_slash(meta_events: list[dict]) -> str:
     return "\n".join(lines)
 
 
+# Claude Code's own stderr line, on a call that succeeded too.
+_CWD_RESET_RE = re.compile(r"^Shell cwd was reset to .*$", re.MULTILINE)
+
+
 def compute_shell_errors(events: list[dict]) -> str:
     """Shell calls (Bash/PowerShell) with non-empty stderr, interrupted, or
     non-zero exit."""
@@ -3200,7 +3204,7 @@ def compute_shell_errors(events: list[dict]) -> str:
             continue
         result = e.get("paired_result") or {}
         tur = result.get("toolUseResult") or {}
-        stderr = (tur.get("stderr") or "").strip() if isinstance(tur, dict) else ""
+        stderr = _CWD_RESET_RE.sub("", tur.get("stderr") or "").strip() if isinstance(tur, dict) else ""
         interrupted = bool(tur.get("interrupted")) if isinstance(tur, dict) else False
         detail = result.get("detail", "") or ""
         is_error = bool(result.get("is_error"))
