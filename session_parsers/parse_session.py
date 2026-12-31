@@ -2170,7 +2170,6 @@ def compute_reply_latency_word(
     return "\n".join(lines + interrupted)
 
 
-_TASK_ID_RE = re.compile(r"Command running in background with ID:\s*(\w+)")
 # How a launch's result line starts: started in the background, moved there by the
 # user, at its timeout or for a message, or a Monitor.
 _LAUNCH_RE = re.compile(
@@ -2283,7 +2282,7 @@ def _launched_task_id(call: dict) -> str | None:
     leaves the text, whose last launch line counts: a foreground command's output stands before it.
     """
     result = call.get("paired_result")
-    if not result or call.get("tool_name") not in (*_SHELL_TOOLS, "Monitor"):
+    if not result or call_errored(call) or call.get("tool_name") not in (*_SHELL_TOOLS, "Monitor"):
         return None
     structured = result.get("toolUseResult")
     if isinstance(structured, dict) and call["tool_name"] != "Monitor":
@@ -2312,20 +2311,10 @@ def _delivered_bg_text(delivery: dict | None) -> str:
     """Delivered output text of a harness background-task completion —
     '' when the delivery carries nothing read-worthy.
 
-    Accepts either delivery shape observed in transcripts (issue #383):
-    the ``taskDelivery`` object of a delivered completion (top-level on a
-    task-notification ``user`` record, or nested under ``attachment`` on a
-    ``queued_command`` attachment record), or the ``toolUseResult`` of an
-    explicit ``GetTask`` call. Both carry
-    ``{taskId, status, result{isError, content[]}}``.
-
-    A delivery counts only with ``status: completed`` and non-empty
-    ``result.content``. ``status: working`` results carry no ``result`` at
-    all, and a completed delivery with empty content carries nothing
-    read-worthy; both return ''. ``result.isError`` is deliberately ignored:
-    for a background COMMAND it means the command exited nonzero, not that
-    the delivery failed — and a failed task's output is the one that most
-    needs reading.
+    Takes the ``taskDelivery`` of a delivered completion, or the ``toolUseResult`` of a
+    ``GetTask`` call: both carry ``{taskId, status, result{isError, content[]}}``.
+    ``result.isError`` is ignored: it says the command exited nonzero, not that the
+    delivery failed, and a failed task's output is the one that most needs reading.
     """
     if not isinstance(delivery, dict):
         return ""
@@ -2526,29 +2515,13 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
     # Pass 3.5: a completion that carries the output INLINE as taskDelivery
     # (on a task-notification user record or a queued_command attachment) is a
     # read. The EARLIER of it and a Pass 3 read wins; an empty timestamp never does.
-    for e in events:
-        if e.get("type") != "user_message":
-            continue
-        delivery = e.get("taskDelivery")
-        if not isinstance(delivery, dict) or not _delivered_bg_text(delivery):
-            continue
-        task = tasks.get(delivery.get("taskId") or "")
+    carriers = [(e, e.get("taskDelivery")) for e in events if e["type"] == "user_message"]
+    carriers += [(m, attach.get("taskDelivery")) for m in meta_events if m["type"] == "attachment"
+                 and (attach := (m.get("raw") or {}).get("attachment") or {}).get("type") == "queued_command"]
+    for e, delivery in carriers:
+        task = tasks.get(delivery.get("taskId") or "") if _delivered_bg_text(delivery) else None
         if task and e["ts"] and (task["read_ts"] is None or e["ts"] < task["read_ts"]):
-            task["read_ts"] = e["ts"]
-            task["read_line"] = e["line"]
-    for m in meta_events:
-        if m.get("type") != "attachment":
-            continue
-        attach = (m.get("raw") or {}).get("attachment") or {}
-        if str(attach.get("type") or "") != "queued_command":
-            continue
-        delivery = attach.get("taskDelivery")
-        if not isinstance(delivery, dict) or not _delivered_bg_text(delivery):
-            continue
-        task = tasks.get(delivery.get("taskId") or "")
-        if task and m["ts"] and (task["read_ts"] is None or m["ts"] < task["read_ts"]):
-            task["read_ts"] = m["ts"]
-            task["read_line"] = m["line"]
+            task["read_ts"], task["read_line"] = e["ts"], e["line"]
 
     # Notification delivery: a task-notification reaches the agent by
     #   1. `dequeue` — the next turn pops it as fresh input;
@@ -2595,11 +2568,11 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
     for t in tasks.values():
         if not t["launch_ts"]:
             continue  # Agent task — no Bash launch, summary delivered inline
-        if t["launch_ts"] and not t["notified_ts"]:
+        if not t["notified_ts"]:
             launched_never_notified.append(t)
-        elif t["monitor"]:  # its notifications carried what it printed: nothing is left to read
+        elif t["read_ts"] or t["monitor"]:  # a Monitor's notifications carried what it printed
             full.append(t)
-        elif t["notified_ts"] and not t["read_ts"]:
+        else:
             # An output file that is gone (restart, /tmp cleanup) cannot be
             # read, so flagging it as never-read is a violation nobody can fix.
             outf = t["output_file"]
@@ -2615,8 +2588,6 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
             else:  # a TaskStop is its own terminal signal: no delivery check
                 known = t["status"] == "stopped" or t["task_id"] in delivered
                 (notified_never_read if known else notified_in_flight).append(t)
-        elif t["launch_ts"] and t["notified_ts"] and t["read_ts"]:
-            full.append(t)
 
     def fmt_task(t: dict) -> str:
         parts = [f"  task={t['task_id']:<12}"]
@@ -2647,15 +2618,8 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
             parts.append(f"status={status}")
         return "  ".join(parts)
 
-    counted = (
-        len(full)
-        + len(launched_never_notified)
-        + len(notified_never_read)
-        + len(notified_in_flight)
-        + len(expired)
-        + len(stopped_without_output)
-        + len(completed_without_output)
-    )
+    counted = sum(map(len, (full, launched_never_notified, notified_never_read, notified_in_flight,
+                            expired, stopped_without_output, completed_without_output)))
     lines.append(
         f"Totals: {counted} tasks  "
         f"({len(full)} full, "
@@ -3811,18 +3775,11 @@ def compute_fast_bg(events: list[dict], meta_events: list[dict], threshold_s: fl
     """
     tasks: dict[str, dict] = {}
     for e in events:
-        if e["type"] != "tool_call" or e.get("tool_name") not in _SHELL_TOOLS:
+        if e["type"] != "tool_call" or not (e.get("tool_input") or {}).get("run_in_background"):
             continue
-        if not (e.get("tool_input") or {}).get("run_in_background"):
+        task_id = _launched_task_id(e)
+        if not task_id:
             continue
-        result = e.get("paired_result")
-        if not result:
-            continue
-        detail = result.get("detail", "") or ""
-        m_id = _TASK_ID_RE.search(detail)
-        if not m_id:
-            continue
-        task_id = m_id.group(1)
         tasks[task_id] = {
             "task_id": task_id,
             "launch_ts": e["ts"],
