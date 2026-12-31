@@ -472,7 +472,8 @@
       "tests/test_parse_session_latency.py": [
         1.23,
         2.27,
-        0.55
+        0.55,
+        4.0
       ],
       "tests/test_parse_session_queued_user.py": [
         0.19
