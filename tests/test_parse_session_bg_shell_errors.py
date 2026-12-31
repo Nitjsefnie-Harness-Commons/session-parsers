@@ -18,7 +18,6 @@ def _ts(n):
 
 
 def _records(tmp, errored_content, errored_command=None, name="Bash", tool_input=None):
-    """Launch + notification, errored call (`name` and `tool_input` swap its tool), read."""
     out = _util.output_file(tmp, f"{TID}.output", b"3 failed, 10 passed in 1.0s\n")
     if errored_command is None:
         errored_command = f"O={tmp}; tail -3 $O/{TID}.output; false"

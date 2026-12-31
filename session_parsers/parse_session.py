@@ -2519,7 +2519,7 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
     carriers += [(m, attach.get("taskDelivery")) for m in meta_events if m["type"] == "attachment"
                  and (attach := (m.get("raw") or {}).get("attachment") or {}).get("type") == "queued_command"]
     for e, delivery in carriers:
-        task = tasks.get(delivery.get("taskId") or "") if _delivered_bg_text(delivery) else None
+        task = tasks.get(delivery.get("taskId") or "") if delivery and _delivered_bg_text(delivery) else None
         if task and e["ts"] and (task["read_ts"] is None or e["ts"] < task["read_ts"]):
             task["read_ts"], task["read_line"] = e["ts"], e["line"]
 
