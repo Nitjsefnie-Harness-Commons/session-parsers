@@ -53,8 +53,8 @@ Analysis modes:
     --script-churn      detect /tmp/<base>_*.{sh,py,js} write churn — N+
                         distinct paths in the same family (default N=3).
                         Mirrors a tmp-script-churn hook.
-    --shell-errors      Bash calls with stderr, interrupted, or non-zero exit
-    --slash             slash commands invoked (system/local_command)
+    --shell-errors      Bash calls with stderr of their own, interrupted, or non-zero exit
+    --slash             slash commands invoked (system/local_command and user records)
     --last-assistant-message  last turn's assistant text, verbatim (raw)
     --stats             session statistics overview (incl. event and request spans, compute time, gaps, queue ops)
     --timeline          chronological interleave of ALL events with compact one-line formatting.
@@ -406,6 +406,8 @@ def _parse_user_content(content, tool_use_result, line_num: int, ts: str,
         }
         if task_delivery is not None:
             ev["taskDelivery"] = task_delivery
+        if not ev["prompt"] and meta_events is not None and content.startswith("<command-"):
+            meta_events.append({"type": "slash_command", "line": line_num, "ts": ts, "content": content})
         return [ev]
     if not isinstance(content, list):
         return []
@@ -822,8 +824,9 @@ def extract_events(
       last-prompt — plus assistant usage records (as ``assistant_usage`` meta
       events) that are needed for per-turn token accounting, an
       ``api_error_message`` meta event per assistant API-error record, an
-      ``assistant_line`` one per other assistant line that opens no request, and
-      a ``prompt`` one for an image-only prompt and for a prompt record whose
+      ``assistant_line`` one per other assistant line that opens no request, a
+      ``slash_command`` one per command recorded as a user message, an
+      ``injected_user`` one per ``isMeta`` user record, and a ``prompt`` one for an image-only prompt and for a prompt record whose
       uuid is already in ``seen_uuids`` (skipped, but its marker is still booked).
 
     line_filter: optional pre-parse regex applied to the raw JSONL text. Lines
@@ -3177,11 +3180,11 @@ def compute_last_assistant_message(events: list[dict]) -> str:
 
 
 def compute_slash(meta_events: list[dict]) -> str:
-    """Slash commands invoked (system/local_command with <command-name>)."""
+    """Slash commands invoked (system/local_command or a user record, with <command-name>)."""
     lines = ["SLASH COMMANDS", "=" * 40]
     found = 0
     for m in meta_events:
-        if m["type"] != "system" or m.get("subtype") != "local_command":
+        if m["type"] != "slash_command" and (m["type"] != "system" or m.get("subtype") != "local_command"):
             continue
         content = m.get("content", "") or ""
         mc = _SLASH_CMD_RE.search(content)
