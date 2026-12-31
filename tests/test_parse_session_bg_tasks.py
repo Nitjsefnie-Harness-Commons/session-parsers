@@ -132,3 +132,46 @@ def test_request_snapshot_copy_of_a_launch_does_not_hide_the_task(tmp):
     report = _PS.compute_bg_tasks(*_util.linked_events(_PS, tmp, records))
     assert "Totals: 1 tasks" in report, report
     assert "1 launched-never-notified" in report, report
+
+
+def _launch(tmp, detail, structured=None, name="Bash", notice=None):
+    """The report on one call without `run_in_background` whose result reads `detail`."""
+    records = [
+        {"type": "assistant", "timestamp": TS.format(1), "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "id": "tu1", "name": name, "input": {"command": "make all"}}]}},
+        {"type": "user", "timestamp": TS.format(2), "toolUseResult": structured, "message": {
+            "role": "user", "content": [{"type": "tool_result", "tool_use_id": "tu1", "content": detail}]}},
+    ]
+    if notice:
+        records.append({"type": "queue-operation", "operation": "enqueue", "timestamp": TS.format(3),
+                        "content": f"<task-notification><task-id>b1</task-id>{notice}</task-notification>"})
+        records.append({"type": "queue-operation", "operation": "dequeue", "timestamp": TS.format(4)})
+    return _PS.compute_bg_tasks(*_util.linked_events(_PS, tmp, records))
+
+
+def test_a_command_moved_to_the_background_is_a_task(tmp):
+    # By the user (Ctrl+B), at its timeout, or so that a message reaches the agent.
+    out = _util.output_file(tmp, "b1.output")
+    ended = f"<output-file>{out}</output-file><status>failed</status><summary>failed</summary>"
+    for moved in ("Command was manually backgrounded by user with ID: b1.",
+                  "line one\nCommand did not complete within its 120s timeout and was moved to the background (ID: b1).",
+                  "Command was moved to the background (ID: b1) so that a message can reach you."):
+        detail = f"{moved} Output is being written to: {out}. You will be notified"
+        for structured in (None, {"backgroundTaskId": "b1"}):
+            report = _launch(tmp, detail, structured)
+            assert "1 launched-never-notified" in report and "cmd: make all" in report, report
+            assert "1 notified-never-read" in _launch(tmp, detail, structured, notice=ended), detail
+
+
+def test_a_monitor_is_a_task_with_nothing_left_to_read(tmp):
+    detail = "Monitor started (task b1, persistent). You will be notified on each event."
+    event = "<summary>Monitor event: \"log\"</summary><event>x</event>"
+    ended = f"<output-file>{_util.output_file(tmp, 'b1.output')}</output-file><status>killed</status>"
+    for notice in (None, event):
+        assert "1 launched-never-notified" in _launch(tmp, detail, {"taskId": "b1"}, "Monitor", notice)
+    assert "Totals: 1 tasks  (1 full" in _launch(tmp, detail, {"taskId": "b1"}, "Monitor", ended)
+
+
+def test_a_command_that_prints_a_launch_line_is_no_task(tmp):
+    printed = "Command running in background with ID: b1. Output is being written to: /tmp/b1.output."
+    assert "Totals: 0 tasks" in _launch(tmp, printed, {"stdout": printed})
