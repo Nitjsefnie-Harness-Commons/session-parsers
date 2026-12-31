@@ -26,10 +26,10 @@ Analysis modes:
     --bg-tasks          background Bash task lifecycle (launch/notify/read).
                         Sections: normal lifecycle, LAUNCHED BUT NEVER NOTIFIED
                         (still running or lost), STOPPED WITHOUT OUTPUT (killed
-                        by TaskStop before it printed anything), NOTIFIED BUT
-                        NEVER READ (result ignored — may indicate dropped work).
-                        A TaskStop counts as a terminal notification
-                        (status=stopped) unless it failed.
+                        by TaskStop before it printed anything), COMPLETED
+                        WITHOUT OUTPUT, NOTIFIED BUT NEVER READ (result ignored
+                        — may indicate dropped work). A read counts once the
+                        task ended; a TaskStop ends it unless it failed.
     --cache             prompt cache hit rate + token totals (per-model if mixed)
     --cache-anomalies   single-turn outliers: cache_create >=25% of session
                         total, cache_read >=1M (approaching 1M limit), or
@@ -119,7 +119,7 @@ Examples:
                                                           # 3 modes, single load
 """
 
-__version__ = "1.38.4"
+__version__ = "1.39.0"
 # Cross-platform: must work on Linux AND Windows. No POSIX-only calls.
 # Bump __version__ (SemVer) on every change to this module's behaviour, and in the
 # same release that changes it: `--version` is how a consumer tells builds apart.
@@ -1107,9 +1107,8 @@ def compute_stats(events: list[dict], meta_events: list[dict] | None = None) -> 
         if m["type"] != "queue-operation":
             continue
         queue_ops[m.get("operation", "")] += 1
-        content = m.get("content", "") or ""
-        sm = re.search(r"<status>([^<]+)</status>", content)
-        if sm:
+        # A removal repeats the text of the item it takes out: only the enqueue counts.
+        if m.get("operation") == "enqueue" and (sm := _NOTIF_STATUS_RE.search(m.get("content", "") or "")):
             queue_statuses[sm.group(1)] += 1
 
     wall_duration = None
@@ -2188,6 +2187,8 @@ _NOTIF_STATUS_RE = re.compile(r"<status>([^<]+)</status>")
 _NOTIF_OUTFILE_RE = re.compile(r"<output-file>([^<]+)</output-file>")
 _NOTIF_SUMMARY_RE = re.compile(r"<summary>([\s\S]*?)</summary>")
 _NOTIF_RESULT_RE = re.compile(r"<result>([\s\S]*?)</result>")
+_END_MARKER_RE = re.compile(rb"\[(?:killed|exited with code -?\d+)\]")
+_NOTHING_TO_READ = {b"", b"[killed]", b"[exited with code 0]"}
 _ASYNC_LAUNCH_ACK = "Async agent launched successfully"
 _AGENT_ID_RE = re.compile(r"agentId:\s*(\w+)")
 _AGENT_OUTPUT_RE = re.compile(r"output_file:\s*(\S+)")
@@ -2209,37 +2210,37 @@ def _notification_ids(text: str) -> set[str]:
     return {m.group(1) for m in found if m}
 
 
-def _task_notifications(meta_events: list[dict]) -> list[tuple[dict, str]]:
-    """Task notifications as (meta event, notification text), in record order.
+def _notified_task(text: str) -> str | None:
+    """The task id a queue item names; None for text that is no task notification."""
+    found = _NOTIF_TASK_ID_RE.search(text) if "task-notification" in text else None
+    return found.group(1) if found else None
 
-    A lead transcript records one as a ``queue-operation`` record. A subagent
-    transcript has none: its notification is a ``queued_command`` attachment
-    with ``commandMode: task-notification`` and the text in ``prompt``. A lead
-    carries such attachments too (mid-turn delivery), for tasks a
-    queue-operation record already notifies; the queue-operation record stays
-    the notification of record, so an attachment counts only for a task no
-    queue-operation notification names.
-    """
-    queued_ids: set[str] = set()
-    # (meta event, text, ids an attachment names; None for a queue-operation)
-    found: list[tuple[dict, str, set[str] | None]] = []
+
+def _notification_attachments(meta_events: list[dict]) -> list[tuple[dict, str]]:
+    """The ``queued_command`` attachments that carry a task notification into the conversation, with its text."""
+    found = []
     for m in meta_events:
-        if m["type"] == "queue-operation":
-            content = m.get("content", "") or ""
-            if "task-notification" in content:
-                queued_ids |= _notification_ids(content)
-                found.append((m, content, None))
-        elif m["type"] == "attachment":
-            attach = (m.get("raw") or {}).get("attachment")
-            if not isinstance(attach, dict):
-                continue
-            prompt = attach.get("prompt")
-            if (attach.get("type") == "queued_command"
-                    and attach.get("commandMode") == "task-notification"
-                    and isinstance(prompt, str) and "task-notification" in prompt):
-                found.append((m, prompt, _notification_ids(prompt)))
-    return [(m, text) for m, text, ids in found
-            if ids is None or not ids & queued_ids]
+        attach = (m.get("raw") or {}).get("attachment") if m["type"] == "attachment" else None
+        if (isinstance(attach, dict) and attach.get("type") == "queued_command"
+                and attach.get("commandMode") == "task-notification"
+                and isinstance(prompt := attach.get("prompt"), str) and "task-notification" in prompt):
+            found.append((m, prompt))
+    return found
+
+
+def _task_notifications(meta_events: list[dict]) -> list[tuple[dict, str]]:
+    """Task notifications as (meta event, notification text).
+
+    A lead transcript records one as a ``queue-operation`` enqueue, written as
+    the task ends; the attachment that delivers it later is not a second one. A
+    subagent transcript has no queue: there the attachment is the notification.
+    """
+    queued = [(m, text) for m in meta_events
+              if m["type"] == "queue-operation" and m.get("operation") == "enqueue"
+              and "task-notification" in (text := m.get("content", "") or "")]
+    queued_ids = {i for _, text in queued for i in _notification_ids(text)}
+    return queued + [(m, text) for m, text in _notification_attachments(meta_events)
+                     if not _notification_ids(text) & queued_ids]
 
 
 def _new_task_record(
@@ -2269,14 +2270,19 @@ def _new_task_record(
     }
 
 
-def _holds_no_command_output(output_path: str) -> bool:
-    """True when the file is blank but for the ``[killed]`` marker Claude Code
-    writes for a stopped command; False when it cannot be read."""
+def _end_markers(output_path: str | None) -> set[bytes] | None:
+    """The lines Claude Code ended an output file with, when it holds nothing else
+    but blanks; None when the command printed something or the file cannot be read."""
+    markers: set[bytes] = set()
     try:
-        with open(output_path, "rb") as f:
-            return all(line.strip() in (b"", b"[killed]") for line in f)
+        with open(output_path or "", "rb") as f:
+            for line in map(bytes.strip, f):
+                if line and not _END_MARKER_RE.fullmatch(line):
+                    return None
+                markers.add(line)
     except OSError:
-        return False
+        return None
+    return markers
 
 
 def _delivered_bg_text(delivery: dict | None) -> str:
@@ -2355,9 +2361,7 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
             output_file=m_out.group(1) if m_out else None,
         )
 
-    # Pass 2: task-notifications (queue-operation enqueue, or a subagent's
-    # queued_command attachment)
-    notified_by_attachment: dict[str, int] = {}
+    # Pass 2: task-notifications
     for m, content in _task_notifications(meta_events):
         # Skip Monitor event notifications — persistent Monitor tasks emit a
         # notification per stdout event, which breaks the "one read per notify"
@@ -2373,8 +2377,6 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
             # Notification without matching launch — still record it
             task = _new_task_record(task_id)
             tasks[task_id] = task
-        if m["type"] == "attachment":
-            notified_by_attachment[task_id] = m["line"]
         task["notified_ts"] = m["ts"]
         task["notified_line"] = m["line"]
         ms = _NOTIF_STATUS_RE.search(content)
@@ -2408,6 +2410,21 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
             task["stopped_by_agent"] = True
             task["summary"] = "Stopped by agent (TaskStop)"
 
+    by_call = {t["tool_use_id"]: t for t in tasks.values() if t["tool_use_id"]}
+
+    def credit_read(task: dict | None, e: dict, ended: bool = False) -> None:
+        # Only output seen after the end shows a result, which a command cut short has not; a
+        # reader in the background shows its own output when it ends.
+        if task is None or task["read_ts"] is not None:
+            return
+        if not ended and task["status"] not in ("killed", "stopped"):
+            seen = parse_timestamp((by_call.get(e.get("tool_use_id")) or {}).get("notified_ts")
+                                   or (e.get("paired_result") or {}).get("ts") or e["ts"])
+            notified = parse_timestamp(task["notified_ts"])
+            if seen and notified and seen < notified:
+                return
+        task["read_ts"], task["read_line"] = e["ts"], e["line"]
+
     # Pass 3: find successful Read / Bash / TaskOutput access of each task.
     # Paths are separator- and case-normalized: Windows launches record
     # backslash paths that agents read with forward slashes.
@@ -2423,6 +2440,14 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
     output_file_to_task: dict[str, dict] = {
         _norm_path(t["output_file"]): t for t in tasks.values() if t.get("output_file")
     }
+    # A command that printed nothing but redirected its output is read in the file it wrote.
+    own_logs = [(_norm_path(log), t) for t in tasks.values()
+                if t["command"] and not t["stopped_by_agent"] and _end_markers(t["output_file"]) is not None
+                for log in _written().command_paths(t["command"])]
+
+    def by_log(text: str) -> list[dict]:
+        return [t for log, t in own_logs if _written().names_file(text, log)]
+
     for e in events:
         if e["type"] != "tool_call":
             continue
@@ -2436,39 +2461,27 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
             continue
         if tool == "Read":
             path = _norm_path((e.get("tool_input") or {}).get("file_path", ""))
-            task = output_file_to_task.get(path)
-            if task and task["read_ts"] is None:
-                task["read_ts"] = e["ts"]
-                task["read_line"] = e["line"]
+            for task in (output_file_to_task.get(path), *by_log(path)):
+                credit_read(task, e)
         elif tool == "Grep":
-            # A content-mode Grep of the output file reads it, like `grep` in
-            # Bash; the default `files_with_matches` returns only the path.
+            # Only content mode reads: the default `files_with_matches` returns the path.
             ti = e.get("tool_input") or {}
             if str(ti.get("output_mode") or "") == "content":
-                task = output_file_to_task.get(_norm_path(str(ti.get("path") or "")))
-                if task and task["read_ts"] is None:
-                    task["read_ts"] = e["ts"]
-                    task["read_line"] = e["line"]
+                path = _norm_path(str(ti.get("path") or ""))
+                for task in (output_file_to_task.get(path), *by_log(path)):
+                    credit_read(task, e)
         elif tool == "TaskOutput":
-            # TaskOutput is the harness-native consumption path: with
-            # block=true it returns the task's stdout/stderr inline. It
-            # identifies the task by id, not by output path.
+            # The harness-native consumption path: with block=true it returns the
+            # output inline. It names the task by id, not by output path.
             ti = e.get("tool_input") or {}
-            task = tasks.get(ti.get("task_id") or ti.get("shell_id") or "")
-            if task and task["read_ts"] is None:
-                task["read_ts"] = e["ts"]
-                task["read_line"] = e["line"]
+            status = _NOTIF_STATUS_RE.search(result.get("detail") or "")
+            credit_read(tasks.get(ti.get("task_id") or ti.get("shell_id") or ""), e,
+                        ended=status is not None and status.group(1) in ("completed", "failed", "killed"))
         elif tool == "GetTask":
-            # GetTask polls a task by taskId; a completed result carrying
-            # content is the task output, read there.
+            # A completed result carrying content is the task output, read there.
             ti = e.get("tool_input") or {}
-            task = tasks.get(ti.get("taskId") or "")
-            if task:
-                result = e.get("paired_result") or {}
-                if _delivered_bg_text(result.get("toolUseResult")):
-                    if task["read_ts"] is None:
-                        task["read_ts"] = e["ts"]
-                        task["read_line"] = e["line"]
+            if _delivered_bg_text(result.get("toolUseResult")):
+                credit_read(tasks.get(ti.get("taskId") or ""), e, ended=True)
         elif tool in _SHELL_TOOLS:
             cmd = (e.get("tool_input") or {}).get("command", "")
             # Only commands that print file content count (printers, search,
@@ -2490,9 +2503,10 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
                 named = opath in cmd_norm or (
                     ".output" in cmd and re.search(
                         rf"(?<![\w-]){re.escape(task['task_id'])}(?![\w-])", cmd))
-                if named and task["read_ts"] is None:
-                    task["read_ts"] = e["ts"]
-                    task["read_line"] = e["line"]
+                if named:
+                    credit_read(task, e)
+            for task in by_log(cmd_norm):
+                credit_read(task, e)
 
     # Pass 3.5: a completion that carries the output INLINE as taskDelivery
     # (on a task-notification user record or a queued_command attachment) is a
@@ -2523,66 +2537,37 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
 
     # Notification delivery: a task-notification reaches the agent by
     #   1. `dequeue` — the next turn pops it as fresh input;
-    #   2. `enqueue → remove` — cleanup after inline Stop-hook delivery;
-    #   3. raw `<task-notification>` content in a user-message event.
-    # Until then it is pending, and "never read" would be a false flag.
+    #   2. `remove` — taken in mid-turn, or by inline Stop-hook delivery;
+    #   3. raw `<task-notification>` content in a user-message event;
+    #   4. the attachment that carries it into the conversation.
+    # Until then it is pending, not unread.
     # FIFO pairing covers ALL enqueues: user text shares the queue. `popAll`
     # is not simulated, so a popAll-cleared notification stays in-flight.
-    pending_queue: list[tuple[int, str | None]] = []
-    delivered: dict[str, int] = {}  # task_id -> delivery-signal line
-    prev_qop: dict | None = None
+    pending_queue: list[str] = []
+    delivered = {_notified_task(text) for _, text in _notification_attachments(meta_events)}
+    just_queued = None  # the time of the previous queue operation, if an enqueue
     for m in meta_events:
         if m["type"] != "queue-operation":
             continue
         op = m.get("operation", "")
         content = m.get("content", "") or ""
         if op == "enqueue":
-            tid = None
-            if "task-notification" in content:
-                mid = _NOTIF_TASK_ID_RE.search(content)
-                if mid:
-                    tid = mid.group(1)
-            pending_queue.append((m["line"], tid))
+            pending_queue.append(content)
         elif op == "dequeue" and pending_queue:
-            _, tid = pending_queue.pop(0)
-            if tid:
-                delivered[tid] = m["line"]
-        elif op == "remove" and prev_qop is not None and prev_qop.get("operation") == "enqueue":
-            # Path 2 only for a task-notification enqueue (user text is a
-            # buffer edit) removed within ~1s; a later remove targets another item.
-            prev_content = prev_qop.get("content", "") or ""
-            if "task-notification" in prev_content:
-                t_enq = parse_timestamp(prev_qop.get("ts", ""))
-                t_rem = parse_timestamp(m.get("ts", ""))
-                gap = (t_rem - t_enq).total_seconds() if (t_enq and t_rem) else 99.0
-                if 0.0 <= gap <= 1.0:
-                    mid = _NOTIF_TASK_ID_RE.search(prev_content)
-                    if mid:
-                        tid = mid.group(1)
-                        delivered[tid] = m["line"]
-                        for idx in range(len(pending_queue) - 1, -1, -1):
-                            if pending_queue[idx][1] == tid:
-                                pending_queue.pop(idx)
-                                break
-        prev_qop = m
-
-    # Path 3: raw `<task-notification>` user_message; first per tid, after 1 and 2.
-    for e in events:
-        if e.get("type") != "user_message":
-            continue
-        detail = e.get("detail", "") or ""
-        if not detail.startswith("<task-notification>"):
-            continue
-        mid = _NOTIF_TASK_ID_RE.search(detail)
-        if mid:
-            tid = mid.group(1)
-            delivered.setdefault(tid, e["line"])
-
-    # Path 4: an attachment notification is the notification entering the conversation.
-    for tid, line in notified_by_attachment.items():
-        delivered.setdefault(tid, line)
-
-    # `delivered` only categorizes (in-flight vs never-read); notify fields stay.
+            delivered.add(_notified_task(pending_queue.pop(0)))
+        elif op == "remove" and content:
+            delivered.add(_notified_task(content))
+            if content in pending_queue:
+                pending_queue.remove(content)
+        elif op == "remove" and just_queued and _notified_task(pending_queue[-1]):
+            # An older transcript's removal names no item: within ~1s of a notification's
+            # enqueue it took that one out (user text is a buffer edit), later another.
+            removed = parse_timestamp(m["ts"])
+            if removed and 0.0 <= (removed - just_queued).total_seconds() <= 1.0:
+                delivered.add(_notified_task(pending_queue.pop()))
+        just_queued = parse_timestamp(m["ts"]) if op == "enqueue" else None
+    delivered |= {_notified_task(e["detail"]) for e in events
+                  if e["type"] == "user_message" and (e.get("detail") or "").startswith("<task-notification>")}
 
     # Categorize
     launched_never_notified = []
@@ -2591,6 +2576,7 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
     full = []
     expired = []
     stopped_without_output = []
+    completed_without_output = []
     for t in tasks.values():
         if not t["launch_ts"]:
             continue  # Agent task — no Bash launch, summary delivered inline
@@ -2599,24 +2585,19 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
         elif t["notified_ts"] and not t["read_ts"]:
             # An output file that is gone (restart, /tmp cleanup) cannot be
             # read, so flagging it as never-read is a violation nobody can fix.
-            outf = t.get("output_file")
+            outf = t["output_file"]
             if outf and not os.path.exists(outf):
                 expired.append(t)
                 continue
-            if t["stopped_by_agent"] and outf and _holds_no_command_output(outf):
+            markers = _end_markers(outf)
+            silent = markers is not None and markers <= _NOTHING_TO_READ
+            if silent and t["stopped_by_agent"]:
                 stopped_without_output.append(t)
-            elif t.get("status") == "stopped":
-                # TaskStop is its own terminal signal: no delivery check.
-                notified_never_read.append(t)
-            else:
-                tid = t.get("task_id") or ""
-                delivered_line = delivered.get(tid)
-                if delivered_line is None:
-                    # Enqueued but never dequeued → not yet delivered to agent
-                    notified_in_flight.append(t)
-                else:
-                    t["delivered_line"] = delivered_line
-                    notified_never_read.append(t)
+            elif silent and t["status"] == "completed":
+                completed_without_output.append(t)
+            else:  # a TaskStop is its own terminal signal: no delivery check
+                known = t["status"] == "stopped" or t["task_id"] in delivered
+                (notified_never_read if known else notified_in_flight).append(t)
         elif t["launch_ts"] and t["notified_ts"] and t["read_ts"]:
             full.append(t)
 
@@ -2656,6 +2637,7 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
         + len(notified_in_flight)
         + len(expired)
         + len(stopped_without_output)
+        + len(completed_without_output)
     )
     lines.append(
         f"Totals: {counted} tasks  "
@@ -2664,7 +2646,8 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
         f"{len(notified_never_read)} notified-never-read, "
         f"{len(notified_in_flight)} notified-in-flight, "
         f"{len(expired)} expired, "
-        f"{len(stopped_without_output)} stopped-without-output)"
+        f"{len(stopped_without_output)} stopped-without-output, "
+        f"{len(completed_without_output)} completed-without-output)"
     )
     lines.append("")
 
@@ -2686,6 +2669,8 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
     # Before never-read: a Stop hook takes every task after that header as unread.
     add_group("STOPPED WITHOUT OUTPUT (nothing to read):",
               stopped_without_output, "notified_line", "summary")
+    add_group("COMPLETED WITHOUT OUTPUT (nothing to read):",
+              completed_without_output, "notified_line", "command", "summary")
     add_group("NOTIFIED BUT NEVER READ:", notified_never_read, "notified_line", "summary")
     add_group("NOTIFIED IN FLIGHT (queued in current turn — first readable next turn):",
               notified_in_flight, "notified_line", "summary")
