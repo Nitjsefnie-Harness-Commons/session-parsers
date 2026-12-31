@@ -8,6 +8,8 @@ an ingest drop fails here too.
 """
 import json
 
+import pytest
+
 import _util
 
 _PS = _util.load(_util.script("parse_session.py"))
@@ -103,22 +105,24 @@ def _scenario(tmp, read_record_builder=None):
 # ---------------------------------------------------------------- tests
 
 
-def test_explicit_gettask_completed_counts_as_read(tmp):
-    report = _scenario(
-        tmp, lambda tid, out: _gettask_call_pair(tid))
-    assert "NOTIFIED BUT NEVER READ:" not in report, report
-    assert "1 full" in report, report
-    # The read is located at the GetTask call's line (L4: the assistant record).
-    assert "read=L4 [" in report, report
+_SHAPES = {
+    "gettask": lambda tid, out, td: _gettask_call_pair(tid, text=td["result"]["content"][0]["text"], is_error=td["result"]["isError"]),
+    "user record": lambda tid, out, td: [_taskdelivery_user_record(td, tid, out)],
+    "attachment": lambda tid, out, td: [_taskdelivery_attachment_record(td)],
+}
 
 
-def test_explicit_gettask_nonzero_exit_still_counts(tmp):
-    # result.isError=true means a nonzero exit; the content was still read.
-    report = _scenario(
-        tmp, lambda tid, out: _gettask_call_pair(tid, is_error=True))
-    assert "NOTIFIED BUT NEVER READ:" not in report, report
-    assert "1 full" in report, report
-    assert "read=L4 [" in report, report
+@pytest.mark.parametrize("shape", _SHAPES)
+def test_a_completion_that_carries_its_output_counts_as_read(tmp, shape):
+    def report(**delivery):
+        return _scenario(tmp, lambda tid, out: _SHAPES[shape](tid, out, _task_delivery(tid, **delivery)))
+
+    for is_error in (False, True):  # a nonzero exit's content was still read
+        read = report(is_error=is_error)
+        assert "NOTIFIED BUT NEVER READ:" not in read, read
+        assert "1 full" in read, read
+        assert "read=L4 [" in read, read
+    assert "1 notified-never-read" in report(text=""), "empty content is no read"
 
 
 def test_gettask_working_status_is_not_a_read(tmp):
@@ -130,73 +134,7 @@ def test_gettask_working_status_is_not_a_read(tmp):
     assert "NOTIFIED BUT NEVER READ:" in report, report
 
 
-def test_gettask_empty_content_is_not_a_read(tmp):
-    report = _scenario(
-        tmp, lambda tid, out: _gettask_call_pair(tid, text=""))
-    assert "1 notified-never-read" in report, report
-
-
-def test_taskdelivery_user_record_counts_as_read(tmp):
-    report = _scenario(tmp, lambda tid, out: [_taskdelivery_user_record(_task_delivery(tid), tid, out)])
-    assert "NOTIFIED BUT NEVER READ:" not in report, report
-    assert "1 full" in report, report
-    assert "read=L4 [" in report, report
-
-
-def test_taskdelivery_user_record_nonzero_exit_still_counts(tmp):
-    report = _scenario(
-        tmp, lambda tid, out: [
-            _taskdelivery_user_record(
-                _task_delivery(tid, is_error=True), tid, out)])
-    assert "NOTIFIED BUT NEVER READ:" not in report, report
-    assert "1 full" in report, report
-    assert "read=L4 [" in report, report
-
-
-def test_taskdelivery_user_record_empty_content_is_not_a_read(tmp):
-    report = _scenario(
-        tmp, lambda tid, out: [
-            _taskdelivery_user_record(
-                _task_delivery(tid, text=""), tid, out)])
-    assert "1 notified-never-read" in report, report
-
-
-def test_taskdelivery_attachment_counts_as_read(tmp):
-    report = _scenario(
-        tmp, lambda tid, out: [
-            _taskdelivery_attachment_record(_task_delivery(tid))])
-    assert "NOTIFIED BUT NEVER READ:" not in report, report
-    assert "1 full" in report, report
-    assert "read=L4 [" in report, report
-
-
-def test_taskdelivery_attachment_nonzero_exit_still_counts(tmp):
-    report = _scenario(
-        tmp, lambda tid, out: [
-            _taskdelivery_attachment_record(
-                _task_delivery(tid, is_error=True))])
-    assert "NOTIFIED BUT NEVER READ:" not in report, report
-    assert "1 full" in report, report
-    assert "read=L4 [" in report, report
-
-
-def test_taskdelivery_attachment_empty_content_is_not_a_read(tmp):
-    report = _scenario(
-        tmp, lambda tid, out: [
-            _taskdelivery_attachment_record(
-                _task_delivery(tid, text=""))])
-    assert "1 notified-never-read" in report, report
-
-
-def test_unread_task_still_flagged(tmp):
-    # Control: none of the new paths, no read at all -> still a violation.
-    report = _scenario(tmp)
-    assert "1 notified-never-read" in report, report
-    assert "NOTIFIED BUT NEVER READ:" in report, report
-
-
 def test_delivery_cited_over_later_redundant_file_read(tmp):
-    # A delivery before a file Read is the FIRST consumption: it keeps the citation.
     tid = "bt383aa5"
     out = _util.output_file(tmp, f"{tid}.output")
     records = _launch_pair(tid, out)
@@ -210,22 +148,7 @@ def test_delivery_cited_over_later_redundant_file_read(tmp):
     assert "read=L6" not in report, report
 
 
-def test_user_record_taskdelivery_survives_ingest(tmp):
-    # Ingest carries taskDelivery from the user record onto the user_message.
-    tid = "bt383aa2"
-    out = _util.output_file(tmp, f"{tid}.output")
-    records = _launch_pair(tid, out)
-    records.append(_taskdelivery_user_record(_task_delivery(tid), tid, out))
-    events, _meta = _util.linked_events(_PS, tmp, records)
-    carrying = [e for e in events
-                if e.get("type") == "user_message" and e.get("taskDelivery")]
-    assert carrying, "no user_message event carries taskDelivery"
-    assert carrying[0]["taskDelivery"]["taskId"] == tid
-    assert carrying[0]["taskDelivery"]["status"] == "completed"
-
-
-def test_gettask_branch_ignores_nested_is_error_only(tmp):
-    # A hook-BLOCKED GetTask never counts; a nested result.isError still does.
+def test_a_blocked_gettask_is_not_a_read(tmp):
     tid = "bt383aa3"
     out = _util.output_file(tmp, f"{tid}.output")
     blocked = _gettask_call_pair(tid, is_error=True)
@@ -234,10 +157,3 @@ def test_gettask_branch_ignores_nested_is_error_only(tmp):
         [_dequeue()]
     report = _report(tmp, records)
     assert "1 notified-never-read" in report, report
-    # And the genuine nonzero-exit result (block-level is_error absent):
-    tid2 = "bt383aa4"
-    out2 = _util.output_file(tmp, f"{tid2}.output")
-    records2 = _launch_pair(tid2, out2) + [_enqueue(tid2, out2)] + \
-        _gettask_call_pair(tid2, is_error=True) + [_dequeue()]
-    report2 = _report(tmp, records2)
-    assert "1 full" in report2, report2

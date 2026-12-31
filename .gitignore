@@ -122,6 +122,7 @@
 !/tests/test_parse_session_extract.py
 !/tests/test_parse_session_latency.py
 !/tests/test_parse_session_queued_user.py
+!/tests/test_parse_session_record_links.py
 !/tests/test_parse_session_reports.py
 !/tests/test_parse_session_reports_extra.py
 !/tests/test_parse_session_costs.py

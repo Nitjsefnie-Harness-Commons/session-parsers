@@ -3,6 +3,8 @@
 A miscount still looks like a number, so assertions are on the reported
 VALUES. Synthetic events in the shapes the parser emits.
 """
+import pytest
+
 import _util
 
 _PS = _util.load(_util.script("parse_session.py"))
@@ -68,24 +70,14 @@ def test_stats_counts_each_event_class(tmp):
     for line in ("Events:     8", "User msgs:  1", "Asst msgs:  1", "Thinking:   1",
                  "Tool calls: 3", "Results:    2 (1 errors)"):
         assert f"\n{line}\n" in report, (line, report)
-    assert _has(report, "Read"), report
-    assert _has(report, "Bash"), report
-    # Two Reads and one Bash: the per-tool counts must reflect that.
-    read_row = _row(report, "Read")
-    assert "2" in read_row, read_row
+    assert [_row(report, tool).split() for tool in ("Read", "Bash")] == [["Read", "2"], ["Bash", "1"]], report
 
 
 def test_stats_counts_a_parallel_batch_once(tmp):
     """batch_index == 1 marks the head of a parallel batch."""
-    events = [
-        _tool_call("Read", line=1, second=1, batch_size=3, batch_index=1),
-        _tool_call("Read", line=2, second=1, batch_size=3, batch_index=2),
-        _tool_call("Read", line=3, second=1, batch_size=3, batch_index=3),
-    ]
+    report = _PS.compute_stats([_tool_call("Read", line=n, second=1, batch_size=3, batch_index=n) for n in (1, 2, 3)])
 
-    report = _PS.compute_stats(events)
-
-    assert _has(report, "3"), report
+    assert _row(report, "Parallel:") == "Parallel:   1 batches (3 calls)", report
 
 
 def test_stats_spans_the_first_and_the_last_timestamped_event(tmp):
@@ -110,10 +102,7 @@ def test_stats_drops_a_rate_limit_error_from_the_request_span_in_its_own_file_on
 
 def test_stats_survives_an_empty_session(tmp):
     """A session with nothing in it must report, not divide by zero."""
-    report = _PS.compute_stats([])
-
-    assert isinstance(report, str)
-    assert report.strip(), "empty session produced an empty report"
+    assert _row(_PS.compute_stats([]), "Events:") == "Events:     0"
 
 
 # --- compute_edits ----------------------------------------------------------
@@ -204,31 +193,20 @@ def _shell(command, line=1, stderr="", interrupted=False, is_error=False):
     )
 
 
-def test_shell_errors_reports_a_command_with_stderr(tmp):
-    report = _PS.compute_shell_errors([_shell("ls /nope", stderr="no such file")])
+@pytest.mark.parametrize("call, listed", [
+    ({"stderr": "no such file"}, True),
+    ({"interrupted": True}, True),
+    ({}, False),
+    # Claude Code adds its own line to the stderr of a command that succeeded.
+    ({"stderr": "\nShell cwd was reset to /srv/work"}, False),
+    ({"stderr": "no such file\nShell cwd was reset to /srv/work"}, True),
+])
+def test_shell_errors_lists_only_a_command_that_failed(tmp, call, listed):
+    report = _PS.compute_shell_errors([_shell("make test", **call),
+                                       _tool_call("Read", paired_result={"toolUseResult": {"stderr": "boom"}})])
 
-    assert "ls /nope" in report, report
-
-
-def test_shell_errors_reports_an_interrupted_command(tmp):
-    report = _PS.compute_shell_errors([_shell("sleep 100", interrupted=True)])
-
-    assert "sleep 100" in report, report
-
-
-def test_shell_errors_ignores_a_clean_command(tmp):
-    report = _PS.compute_shell_errors([_shell("true")])
-
-    assert "true" not in report, report
-
-
-def test_shell_errors_ignores_non_shell_tools(tmp):
-    report = _PS.compute_shell_errors([
-        _tool_call("Read", line=1,
-                   paired_result={"toolUseResult": {"stderr": "boom"}}),
-    ])
-
-    assert "boom" not in report, report
+    assert ("make test" in report) == listed, report
+    assert "cwd was reset" not in report and "boom" not in report, report
 
 
 # --- compute_latency --------------------------------------------------------

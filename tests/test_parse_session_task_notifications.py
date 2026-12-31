@@ -282,21 +282,101 @@ def _lead_records(tmp, closing_op, attachment):
     return records
 
 
-def test_lead_mid_turn_attachment_leaves_the_reports_unchanged(tmp):
-    # A dequeue delivers the first enqueue; a late remove (gap > 1s) none.
-    for closing in (_queue_op("dequeue", 20), _queue_op("remove", 20)):
-        with_att = _reports(tmp, _lead_records(tmp, closing, attachment=True))
-        without = _reports(tmp, _lead_records(tmp, closing, attachment=False))
+def test_lead_mid_turn_attachment_delivers_but_is_no_second_notification(tmp):
+    # A dequeue delivers the first enqueue; a late remove that names no item delivers none.
+    dequeue, remove = _queue_op("dequeue", 20), _queue_op("remove", 20)
+    without = _reports(tmp, _lead_records(tmp, dequeue, attachment=False))
+    # The queue-operation enqueue (L5, L7) stays the notification of record.
+    assert "notify=L5 [" in without[0] and "1 notified-never-read" in without[0], without
+    assert "notified L7 [" in without[1], without
+    for closing in (dequeue, remove):
+        assert _reports(tmp, _lead_records(tmp, closing, attachment=True)) == without
+    undelivered, _ = _reports(tmp, _lead_records(tmp, remove, attachment=False))
+    assert "1 notified-in-flight" in undelivered, undelivered
 
-        assert with_att == without, (with_att, without)
-        bg_report, agent_report = with_att
-        # The queue-operation enqueue (L5, L7) stays the notification of record.
-        assert "notify=L5 [" in bg_report, bg_report
-        assert "notified L7 [" in agent_report, agent_report
+
+def _ended(tid, out, code, start=10, tuid="t2"):
+    """A lead's record of a command's end: the enqueue, and the removal 12 s later that repeats its text."""
+    text = _notification(tid, out, tuid=tuid).replace(">completed<", ">failed<" if code else ">completed<")
+    return [_queue_op("enqueue", start, text), _queue_op("remove", start + 12, text)]
 
 
-def test_lead_mid_turn_attachment_does_not_deliver_an_undequeued_task(tmp):
-    bg_report, _ = _reports(
-        tmp, _lead_records(tmp, _queue_op("remove", 20), attachment=True))
+def _shell(command, ts_n, tuid="t-look", **extra):
+    return [_util.tool_use(_ts(ts_n), tuid, "Bash", {"command": command, **extra}),
+            _util.tool_result(_ts(ts_n + 1), tuid, "compiling")]
 
-    assert "1 notified-in-flight" in bg_report, bg_report
+
+def test_a_removal_with_the_text_delivers_its_notification_and_takes_only_it_out(tmp):
+    out = _util.output_file(tmp, "b1.output")
+    first, second = _util.output_file(tmp, "b2.output"), _util.output_file(tmp, "b3.output")
+    typed = "and the docs?"
+    records = _bash_launch("b1", out) + _ended("b1", out, 0)
+    report, _ = _reports(tmp, records)
+    assert "1 notified-never-read" in report and "notify=L3 [" in report, report
+
+    records = (_bash_launch("b2", first) + _bash_launch("b3", second, tuid="t3")
+               + [_queue_op("enqueue", 3, typed), _queue_op("enqueue", 4, _notification("b2", first)),
+                  _queue_op("enqueue", 5, _notification("b3", second, tuid="t3")),
+                  _queue_op("remove", 9, typed), _queue_op("dequeue", 10)])
+    report, _ = _reports(tmp, records)
+    assert "task=b2 " in report.partition("NEVER READ:")[2].partition("IN FLIGHT")[0], report
+    assert "task=b3 " in report.partition("IN FLIGHT")[2], report
+
+
+def test_only_a_look_after_the_end_reads_the_result(tmp):
+    out = _util.output_file(tmp, "b1.output")
+    launch, end = _bash_launch("b1", out), _ended("b1", out, 1)
+    waiter = _shell(f"sleep 60; cat {out}", 5, run_in_background=True)
+    waiter[1] = _util.tool_result(_ts(6), "t-look", f"Command running in background with ID: b9. Output is being written to: {out}9")
+    waiter_end = _queue_op("enqueue", 40, _notification("b9", f"{out}9", tuid="t-look"))
+    killed = [_queue_op(r["operation"], 10, r["content"].replace("failed", "killed")) for r in end]
+    running, done = ([_util.tool_use(_ts(5), "t-out", "TaskOutput", {"task_id": "b1"}),
+                      _util.tool_result(_ts(6), "t-out", f"<status>{status}</status>")] for status in ("running", "failed"))
+    for records, read in (
+            (_shell(f"cat {out}", 5) + end, False),
+            (end + _shell(f"cat {out}", 11), True),
+            (_shell(f"tail -f {out}", 9) + end, True),  # its result came as the command ended
+            (waiter + end, False),
+            (waiter + end + [waiter_end], True),  # a reader in the background prints when it ends
+            (_shell(f"cat {out}", 5) + killed, True),  # a killed command has no result to wait for
+            (running + end, False),
+            (done + end, True)):
+        report, _ = _reports(tmp, launch + records)
+        listed = report.partition("FULL LIFECYCLES:")[2].partition("\n\n")[0]
+        assert ("task=b1 " in listed) == read, (records, report)
+
+
+def test_a_command_that_printed_nothing_is_read_in_the_log_it_wrote(tmp):
+    log = "cd /srv/work && make test > logs/test.log 2>&1"
+    for code, command, look, verdict in (
+            (0, log, "true", "1 completed-without-output"),
+            (1, log, "true", "1 notified-never-read"),
+            (1, log, "tail -40 /srv/work/logs/test.log", "1 full"),
+            (1, log, "cd /srv/work; grep -c FAIL logs/test.log", "1 full"),
+            (1, log, 'W=/srv/work; cat "$W/logs/test.log"', "1 full"),
+            (1, log, "ls /srv/work/logs/test.log", "1 notified-never-read"),
+            (1, log, "cat /srv/work/logs/test.log.old /srv/other/test.log", "1 notified-never-read"),
+            (1, "make test", "tail -40 /srv/work/logs/test.log", "1 notified-never-read")):
+        out = _util.output_file(tmp, "b1.output", f"\n[exited with code {code}]\n".encode())
+        launch = _bash_launch("b1", out)
+        launch[0]["message"]["content"][0]["input"]["command"] = command
+        report, _ = _reports(tmp, launch + _ended("b1", out, code) + _shell(look, 30))
+        assert verdict in report, (code, command, look, report)
+        assert "never-read" in verdict or "NEVER READ:" not in report, report
+        report, _ = _reports(tmp, launch + _shell(look, 5) + _ended("b1", out, code))
+        assert "0 full" in report, report  # the same look before the command ended
+
+    out = _util.output_file(tmp, "b1.output", b"\n[exited with code 1]\n")
+    launch[0]["message"]["content"][0]["input"]["command"] = log
+    for tool, given in (("Read", {"file_path": "/srv/work/logs/test.log"}),
+                        ("Grep", {"path": "/srv/work/logs/test.log", "output_mode": "content"})):
+        look = [_util.tool_use(_ts(30), "t-look", tool, given), _util.tool_result(_ts(31), "t-look", "2 failed")]
+        report, _ = _reports(tmp, launch + _ended("b1", out, 1) + look)
+        assert "1 full" in report, (tool, report)
+
+
+def test_stats_counts_a_notification_removed_from_the_queue_once(tmp):
+    out = os.path.join(tmp, "b1.output")
+    stats = _PS.compute_stats(*_util.linked_events(_PS, tmp, _ended("b1", out, 0)))
+    assert [line.split() for line in stats.splitlines() if line.startswith("  ")] == [
+        ["enqueue", "1"], ["remove", "1"], ["--", "task-notification", "statuses", "--"], ["completed", "1"]], stats
