@@ -23,7 +23,7 @@ Tool-specific filters:
 Analysis modes:
     --agent-tasks       async Agent launches (agentId, output file, completion)
     --api-errors        API errors, system and assistant records, each with a kind
-    --bg-tasks          background Bash task lifecycle (launch/notify/read).
+    --bg-tasks          background Bash and Monitor task lifecycle (launch/notify/read).
                         Sections: normal lifecycle, LAUNCHED BUT NEVER NOTIFIED
                         (still running or lost), STOPPED WITHOUT OUTPUT (killed
                         by TaskStop before it printed anything), COMPLETED
@@ -119,7 +119,7 @@ Examples:
                                                           # 3 modes, single load
 """
 
-__version__ = "1.39.0"
+__version__ = "1.40.0"
 # Cross-platform: must work on Linux AND Windows. No POSIX-only calls.
 # Bump __version__ (SemVer) on every change to this module's behaviour, and in the
 # same release that changes it: `--version` is how a consumer tells builds apart.
@@ -2171,6 +2171,11 @@ def compute_reply_latency_word(
 
 
 _TASK_ID_RE = re.compile(r"Command running in background with ID:\s*(\w+)")
+# How a launch's result line starts: started in the background, moved there by the
+# user, at its timeout or for a message, or a Monitor.
+_LAUNCH_RE = re.compile(
+    r"^(?:Command (?:running in background with|was manually backgrounded by user with|[^\n]*?moved to the background \()\s*ID:"
+    r"|Monitor started \(task)\s*(\w+)", re.MULTILINE)
 _TASK_OUTPUT_RE = re.compile(
     # Anchor on `.output` so the capture stops at the path, not at the
     # sentence's closing period (`... to: <path>. You will be notified`).
@@ -2264,10 +2269,28 @@ def _new_task_record(
         "notified_line": None,
         "status": None,
         "stopped_by_agent": False,
+        "monitor": False,
         "summary": "",
         "read_ts": None,
         "read_line": None,
     }
+
+
+def _launched_task_id(call: dict) -> str | None:
+    """The id of the background task a shell or Monitor call left running, or None.
+
+    A shell result's ``backgroundTaskId`` says so itself. A record without the structured result
+    leaves the text, whose last launch line counts: a foreground command's output stands before it.
+    """
+    result = call.get("paired_result")
+    if not result or call.get("tool_name") not in (*_SHELL_TOOLS, "Monitor"):
+        return None
+    structured = result.get("toolUseResult")
+    if isinstance(structured, dict) and call["tool_name"] != "Monitor":
+        task_id = structured.get("backgroundTaskId")
+        return task_id if isinstance(task_id, str) else None
+    found = _LAUNCH_RE.findall(result.get("detail") or "")
+    return found[-1] if found else None
 
 
 def _end_markers(output_path: str | None) -> set[bytes] | None:
@@ -2329,37 +2352,29 @@ def _delivered_bg_text(delivery: dict | None) -> str:
 
 
 def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
-    """Background shell task lifecycle: launch -> notification -> output read."""
+    """Background shell and Monitor task lifecycle: launch -> notification -> output read."""
     lines = ["BACKGROUND TASKS", "=" * 40]
 
     # task_id -> record
     tasks: dict[str, dict] = {}
 
-    # Pass 1: collect bg shell launches (Bash/PowerShell) via tool_use_id
+    # Pass 1: collect the launches via tool_use_id
     for e in events:
         if e["type"] != "tool_call":
             continue
-        if e.get("tool_name") not in _SHELL_TOOLS:
+        task_id = _launched_task_id(e)
+        if not task_id:
             continue
-        if not (e.get("tool_input") or {}).get("run_in_background"):
-            continue
-        result = e.get("paired_result")
-        if not result:
-            continue
-        detail = result.get("detail", "") or ""
-        m_id = _TASK_ID_RE.search(detail)
-        m_out = _TASK_OUTPUT_RE.search(detail)
-        if not m_id:
-            continue
-        task_id = m_id.group(1)
+        outputs = _TASK_OUTPUT_RE.findall(e["paired_result"].get("detail") or "")
         tasks[task_id] = _new_task_record(
             task_id,
             tool_use_id=e.get("tool_use_id"),
             launch_ts=e["ts"],
             launch_line=e["line"],
             command=(e.get("tool_input") or {}).get("command", ""),
-            output_file=m_out.group(1) if m_out else None,
+            output_file=outputs[-1] if outputs else None,
         )
+        tasks[task_id]["monitor"] = e.get("tool_name") == "Monitor"
 
     # Pass 2: task-notifications
     for m, content in _task_notifications(meta_events):
@@ -2582,6 +2597,8 @@ def compute_bg_tasks(events: list[dict], meta_events: list[dict]) -> str:
             continue  # Agent task — no Bash launch, summary delivered inline
         if t["launch_ts"] and not t["notified_ts"]:
             launched_never_notified.append(t)
+        elif t["monitor"]:  # its notifications carried what it printed: nothing is left to read
+            full.append(t)
         elif t["notified_ts"] and not t["read_ts"]:
             # An output file that is gone (restart, /tmp cleanup) cannot be
             # read, so flagging it as never-read is a violation nobody can fix.
@@ -4997,7 +5014,7 @@ def main():
     analysis_group = parser.add_argument_group("analysis modes")
     analysis_group.add_argument("--agent-tasks", action="store_true", help="Async Agent launches (agentId, output file, completion)")
     analysis_group.add_argument("--api-errors", action="store_true", help="API errors (system/api_error and assistant error records)")
-    analysis_group.add_argument("--bg-tasks", action="store_true", help="Background Bash task lifecycle (launch/notify/read)")
+    analysis_group.add_argument("--bg-tasks", action="store_true", help="Background Bash and Monitor task lifecycle (launch/notify/read)")
     analysis_group.add_argument("--branches", action="store_true", help="Conversation-tree rewind branches: genuine forks (collapsing streaming-split + tool_result joins), abandoned branches dumped in full, live branches summarized. Additive — does not change any other mode. --range/--path/--tool don't apply (reconstructs from full session files); --after/--before scope by branch-point time")
     analysis_group.add_argument("--cache", action="store_true", help="Prompt cache hit rate + token totals (per-model)")
     analysis_group.add_argument("--cache-anomalies", action="store_true", help="Flag single-turn cache outliers (>=25%% of session cache_create, >=1M cache_read, >=5k output)")
