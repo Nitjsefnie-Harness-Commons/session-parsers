@@ -1,5 +1,7 @@
 """parse_codex turns: per file in line order, each task_started opens one, closed by the next end, start or the file's end."""
+import json
 from bisect import bisect_right
+from collections import Counter
 from collections.abc import Callable
 
 KINDS = frozenset(("turn_start", "turn_end", "turn_abort"))
@@ -42,7 +44,33 @@ def state(row: dict) -> str:
         return ORPHAN
     if row["end"] is None:
         return "open"
-    return "complete" if row["end"]["kind"] == "turn_end" else "aborted"
+    if row["end"]["kind"] == "turn_abort":
+        return "aborted"
+    return "failed" if row["end"].get("error") else "complete"
+
+
+def error_of(payload: dict) -> dict | None:
+    error = payload.get("error")
+    return error if isinstance(error, dict) else None
+
+
+def error_code(ev: dict) -> str:
+    """An ended turn's codex_error_info: a name, or as JSON an object that adds data to the name."""
+    info = ev["error"].get("codex_error_info")
+    return info if isinstance(info, str) else json.dumps(info) if info else "-"
+
+
+def outcome(row: dict) -> str:
+    """The state, with the reason of a turn that did not complete."""
+    name = state(row)
+    if name == "failed":
+        return f"FAILED({error_code(row['end'])})"
+    return f"ABORTED({row['end'].get('reason')})" if name == "aborted" else name
+
+
+def tally(rows: list[dict]) -> str:
+    states = Counter(state(row) for row in rows)
+    return f"{states['complete']} completed, {states['failed']} failed, {states['aborted']} aborted, {states['open']} open"
 
 
 def locator(rows: list[dict]) -> Callable[[dict], dict | None]:
