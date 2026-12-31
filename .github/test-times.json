@@ -46,6 +46,9 @@
       "tests/test_parse_session_queued_user.py": [
         0.04
       ],
+      "tests/test_parse_session_record_links.py": [
+        0.01
+      ],
       "tests/test_parse_session_reports.py": [
         0.04
       ],
@@ -124,6 +127,9 @@
       "tests/test_parse_session_queued_user.py": [
         0.03
       ],
+      "tests/test_parse_session_record_links.py": [
+        0.02
+      ],
       "tests/test_parse_session_reports.py": [
         0.03
       ],
@@ -198,6 +204,9 @@
       "tests/test_parse_session_queued_user.py": [
         0.03
       ],
+      "tests/test_parse_session_record_links.py": [
+        0.01
+      ],
       "tests/test_parse_session_reports.py": [
         0.04
       ],
@@ -271,6 +280,9 @@
       ],
       "tests/test_parse_session_queued_user.py": [
         0.04
+      ],
+      "tests/test_parse_session_record_links.py": [
+        0.01
       ],
       "tests/test_parse_session_reports.py": [
         0.04
@@ -361,6 +373,9 @@
       ],
       "tests/test_parse_session_queued_user.py": [
         0.18
+      ],
+      "tests/test_parse_session_record_links.py": [
+        0.01
       ],
       "tests/test_parse_session_reports.py": [
         0.31
@@ -457,6 +472,9 @@
       ],
       "tests/test_parse_session_queued_user.py": [
         0.19
+      ],
+      "tests/test_parse_session_record_links.py": [
+        0.01
       ],
       "tests/test_parse_session_reports.py": [
         0.18
