@@ -41,9 +41,9 @@ def _events(win_out, read_event=None):
         read_event.update({"ts": TS.format(4), "line": 4})
         events.append(read_event)
     meta = [{
-        "type": "queue-operation", "ts": TS.format(2), "line": 2,
+        "type": "queue-operation", "operation": "enqueue", "ts": TS.format(2), "line": 2,
         "content": (
-            "enqueue task-notification <task-id>abc123</task-id>"
+            "task-notification <task-id>abc123</task-id>"
             "<status>completed</status>"
             f"<output-file>{win_out}</output-file>"
             "<summary>task finished</summary>"

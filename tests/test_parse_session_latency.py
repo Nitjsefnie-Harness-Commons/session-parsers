@@ -1003,48 +1003,25 @@ def test_turns_joins_usage_by_parent_uuid(tmp):
         ["2026-07-30", "12:00:01", "L2", "1500", "7", "req-a1", "1,000", "42"]]
 
 
-def test_turns_sorts_by_duration_descending(tmp):
-    meta = []
+def test_turns_sorts_by_duration_descending_and_totals_it(tmp):
+    meta = [{"type": "system", "subtype": "something_else", "line": 9, "ts": _ts(0), "raw": {}}]
+    assert "(no system/turn_duration records found" in _PS.compute_turns([], meta)
     for i, ms in enumerate([100, 5000, 900], start=1):
         meta.append(_usage_meta(f"a{i}", i * 2 - 1, i, output_tokens=i))
         meta.append(_turn_meta(f"a{i}", i * 2, i, ms))
 
-    rows = _turn_rows(_PS.compute_turns([], meta))
+    report = _PS.compute_turns([], meta)
 
-    assert [r[3] for r in rows] == ["5000", "900", "100"], rows
-
-
-def test_turns_totals_compute_time_across_turns(tmp):
-    meta = [_usage_meta("a1", 1, 0), _turn_meta("a1", 2, 0, 1500),
-            _usage_meta("a2", 3, 1), _turn_meta("a2", 4, 1, 2500)]
-
-    assert _line(_PS.compute_turns([], meta), "Total turns:") == \
-        "Total turns: 2  total compute: 4.0s"
+    assert [r[3] for r in _turn_rows(report)] == ["5000", "900", "100"], report
+    assert _line(report, "Total turns:") == "Total turns: 3  total compute: 6.0s"
 
 
-def test_turns_survives_a_turn_with_no_matching_usage(tmp):
-    """A turn whose parent record is missing still reports its duration."""
-    report = _PS.compute_turns([], [_turn_meta("nobody", 1, 0, 1500)])
+@pytest.mark.parametrize("duration", [1500, None])
+def test_turns_survives_a_turn_with_no_matching_usage_or_duration(tmp, duration):
+    rows = _turn_rows(_PS.compute_turns([], [_turn_meta("nobody", 1, 0, duration)]))
 
-    rows = _turn_rows(report)
-    assert len(rows) == 1, rows
     # requestId renders empty, so the row splits to 7 tokens ending 0 / 0.
-    assert rows[0] == ["2026-07-30", "12:00:00", "L1", "1500", "0", "0", "0"]
-
-
-def test_turns_defaults_a_missing_duration_to_zero(tmp):
-    meta = [{"type": "system", "subtype": "turn_duration", "line": 1,
-             "ts": _ts(0), "raw": {"parentUuid": "a1"}}]
-
-    assert _line(_PS.compute_turns([], meta), "Total turns:") == \
-        "Total turns: 1  total compute: 0.0s"
-
-
-def test_turns_ignores_other_system_subtypes(tmp):
-    meta = [{"type": "system", "subtype": "something_else", "line": 1,
-             "ts": _ts(0), "raw": {}}]
-
-    assert "(no system/turn_duration records found" in _PS.compute_turns([], meta)
+    assert rows == [["2026-07-30", "12:00:00", "L1", str(duration or 0), "0", "0", "0"]]
 
 
 def _growth_usage(line, at, fresh=0, create=0, read=0, output=0,
