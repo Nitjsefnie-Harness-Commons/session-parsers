@@ -358,7 +358,7 @@ def classify(rtype, payload):
 
     if rtype == "session_meta":
         return "meta", {
-            "session_id": payload.get("session_id"),
+            "session_id": payload.get("session_id") or payload.get("id"),  # older rollouts have only `id`
             "forked_from": payload.get("forked_from_id"),
             "cwd": payload.get("cwd"),
             "cli_version": payload.get("cli_version"),
