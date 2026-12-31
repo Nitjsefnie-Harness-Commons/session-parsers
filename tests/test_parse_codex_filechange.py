@@ -1,5 +1,4 @@
 """Suite for parse_codex.py's patch reading: FileChange items and patch_apply_end."""
-import json
 import os
 
 import _util
@@ -9,11 +8,7 @@ _ARGS = _PC.argparse.Namespace(with_source=False, full=False)
 
 
 def _events(tmpdir, records):
-    path = os.path.join(tmpdir, "rollout.jsonl")
-    with open(path, "w", encoding="utf-8") as fh:
-        for rec in records:
-            fh.write(json.dumps(rec) + "\n")
-    evs = _PC.extract_events([path])
+    evs = _PC.extract_events([_util.write_jsonl(os.path.join(tmpdir, "rollout.jsonl"), records)])
     _PC.backfill_models(evs)
     _PC.link_pairs(evs)
     return evs
@@ -27,11 +22,8 @@ def _mode(name, evs):
 
 def _file_change_line(second, item_id, status, changes):
     return {"timestamp": f"2026-08-05T10:00:0{second}.000Z", "type": "event_msg",
-            "payload": {"type": "item_completed", "thread_id": "th1",
-                        "turn_id": "t1",
-                        "item": {"type": "FileChange", "id": item_id,
-                                 "changes": changes, "status": status,
-                                 "stdout": "", "stderr": ""}}}
+            "payload": {"type": "item_completed", "thread_id": "th1", "turn_id": "t1",
+                        "item": {"type": "FileChange", "id": item_id, "changes": changes, "status": status, "stdout": "", "stderr": ""}}}
 
 
 def test_file_change_items_report_as_patches(tmp):
@@ -54,8 +46,7 @@ def test_file_change_items_report_as_patches(tmp):
     ])
     patches = [e for e in evs if e["kind"] == "patch"]
     assert [e["ok"] for e in patches] == [True, False]
-    assert [(e["call_id"], e["turn_id"]) for e in patches] == [
-        ("exec-1", "t1"), ("exec-2", "t1")]
+    assert [(e["call_id"], e["turn_id"]) for e in patches] == [("exec-1", "t1"), ("exec-2", "t1")]
     files, writes, edits = ("\n".join(_mode(m, evs)) for m in ("files", "writes", "edits"))
     assert "no patched files" not in files and "early.txt" not in files, files
     assert "4 distinct paths" in files, files
@@ -96,8 +87,7 @@ def test_patch_rows_count_their_own_change_and_zero_a_failed_patch(tmp):
         for call_id, ok, changes in (
             ("p1", True, {"/w/new.txt": {"type": "add", "content": "1\n2\n3\n"},
                           "/w/old.txt": {"type": "delete", "content": "x\ny\n"},
-                          "/w/mod.txt": {"type": "update",
-                                         "unified_diff": "--- a\n+++ b\n" + diff},
+                          "/w/mod.txt": {"type": "update", "unified_diff": "--- a\n+++ b\n" + diff},
                           "/w/ren.txt": {"type": "update"}}),
             ("p2", False, {"/w/bad.txt": {"type": "update", "unified_diff": diff}}))])
     assert "ADD  /w/new.txt  (+3/-0)" in "\n".join(_mode("writes", evs))

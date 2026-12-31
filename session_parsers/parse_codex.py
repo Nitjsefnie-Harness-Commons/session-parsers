@@ -49,7 +49,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-__version__ = "1.2.1"
+__version__ = "1.3.0"
 
 DEFAULT_ROOT = os.path.expanduser("~/.codex/sessions")
 
@@ -407,10 +407,11 @@ def classify(rtype, payload):
                 "duration_ms": payload.get("duration_ms"),
                 "ttft_ms": payload.get("time_to_first_token_ms"),
                 "text": payload.get("last_agent_message") or "",
+                "error": _turns.error_of(payload),
             }
         if ptype == "turn_aborted":
             return "turn_abort", {"turn_id": payload.get("turn_id"),
-                                  "reason": payload.get("reason"),
+                                  "reason": payload.get("reason"), "error": _turns.error_of(payload),
                                   "duration_ms": payload.get("duration_ms")}
         if ptype == "patch_apply_end":
             changes = payload.get("changes") or {}
@@ -668,12 +669,11 @@ def format_event(ev, args):
                                            ev.get("effort"))
     if kind == "turn_start":
         return "%s  TURN-START %s" % (head, ev.get("turn_id"))
-    if kind == "turn_end":
-        return "%s  TURN-END %s  %s" % (head, ev.get("turn_id"),
-                                        fmt_dur((ev.get("duration_ms") or 0) / 1000.0))
-    if kind == "turn_abort":
-        return "%s  TURN-ABORT %s  reason=%s" % (head, ev.get("turn_id"),
-                                                 ev.get("reason"))
+    if kind in ("turn_end", "turn_abort"):
+        error = "  ERROR(%s) %s" % (_turns.error_code(ev), clip(ev["error"].get("message"), full)) if ev.get("error") else ""
+        if kind == "turn_abort":
+            return "%s  TURN-ABORT %s  reason=%s%s" % (head, ev.get("turn_id"), ev.get("reason"), error)
+        return "%s  TURN-END %s  %s%s" % (head, ev.get("turn_id"), fmt_dur((ev.get("duration_ms") or 0) / 1000.0), error)
     if kind == "compact":
         return "%s  COMPACTED (replaced %d items)" % (head, ev.get("replaced") or 0)
     if kind == "compact_evt":
@@ -732,9 +732,7 @@ def mode_stats(events, args, emit):
         sum(1 for e in events if e["kind"] == "patch" and not e.get("ok"))))
     emit("Compactions:%d" % kinds.get("compact", 0))
 
-    states = [_turns.state(row) for row in _turns.delimit(events)]
-    emit("Turns:      %d completed, %d aborted, %d open" % (
-        states.count("complete"), states.count("aborted"), states.count("open")))
+    emit("Turns:      %s" % _turns.tally(_turns.delimit(events)))
 
     models = Counter(e.get("model_name") for e in events if e["kind"] == "model")
     if models:
@@ -987,18 +985,15 @@ def mode_turns(events, args, emit):
         emit("no turn records")
         return 0
     emit("%-8s %-38s %10s %10s  %s" % ("time", "turn_id", "duration", "ttft", "state"))
-    states = Counter()
     for row in rows:
-        ev, state = row["end"] or row["start"], _turns.state(row)
-        states[state] += 1
+        ev = row["end"] or row["start"]
         emit("%-8s %-38s %10s %10s  %s" % (
             fmt_ts(ev["ts"]), ev.get("turn_id"),
             fmt_dur((ev.get("duration_ms") or 0) / 1000.0) if row["end"] else "-",
             fmt_dur((ev.get("ttft_ms") or 0) / 1000.0) if ev.get("ttft_ms") else "-",
-            "ABORTED(%s)" % ev.get("reason") if state == "aborted" else state))
+            _turns.outcome(row)))
     emit("")
-    emit("%d turns (%d completed, %d aborted, %d open)" % (
-        len(rows) - states[_turns.ORPHAN], states["complete"], states["aborted"], states["open"]))
+    emit("%d turns (%s)" % (sum(row["start"] is not None for row in rows), _turns.tally(rows)))
     return 0
 
 
@@ -1040,7 +1035,7 @@ def mode_reply_latency(events, args, emit):
     return 0
 
 
-def mode_shell_errors(events, args, emit):
+def mode_shell_errors(events, args, emit, turns=False):
     n = 0
     for ev in events:
         if ev["kind"] == "tool_result" and not ev.get("ok"):
@@ -1056,6 +1051,10 @@ def mode_shell_errors(events, args, emit):
             emit("%s  PATCH FAILED  %s" % (label(ev, args), ", ".join(ev.get("paths") or [])))
             if ev.get("stderr"):
                 emit("  %s" % clip(ev["stderr"], args.full, 400))
+            emit("")
+        elif turns and ev["kind"] in ("turn_end", "turn_abort") and ev.get("error"):
+            n += 1
+            emit(format_event(ev, args))
             emit("")
     emit("%d failures" % n)
     return 0
@@ -1247,7 +1246,7 @@ def mode_pairs(events, args, emit):
 
 
 def mode_errors(events, args, emit):
-    return mode_shell_errors(events, args, emit)
+    return mode_shell_errors(events, args, emit, turns=True)
 
 
 def mode_last_assistant_message(events, args, emit):
@@ -1324,7 +1323,7 @@ def build_parser():
     m.add_argument("--context-growth", action="store_true",
                    help="prompt size per request and per turn")
     m.add_argument("--turns", action="store_true",
-                   help="per-turn duration, time-to-first-token, aborted and open turns")
+                   help="per-turn duration, time-to-first-token, failed, aborted and open turns")
     m.add_argument("--latency", action="store_true",
                    help="rank tool calls by wall-clock latency")
     m.add_argument("--reply-latency", action="store_true",
@@ -1343,7 +1342,7 @@ def build_parser():
     m.add_argument("--websearch", action="store_true", help="web searches")
     m.add_argument("--compact", action="store_true", help="compaction events")
     m.add_argument("--pairs", action="store_true", help="tool calls with results")
-    m.add_argument("--errors", action="store_true", help="failures only")
+    m.add_argument("--errors", action="store_true", help="failed calls, patches and turns")
     m.add_argument("--last-assistant-message", action="store_true",
                    help="last assistant text, verbatim")
 

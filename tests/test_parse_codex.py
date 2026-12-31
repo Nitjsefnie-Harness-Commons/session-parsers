@@ -130,13 +130,9 @@ def test_cache_prices_each_request_at_its_dated_rate(tmp, requests, argv, costs,
 def test_rates_override_parses_and_rejects_junk():
     got = _PC.parse_rates("input=1,cached=0.1,output=5")
     assert got == {"input": 1.0, "cached": 0.1, "output": 5.0}, got
-    for bad in ("nonsense", "banana=3", "", "input=-1", "input=nan",
-                "output=inf"):
-        try:
+    for bad in ("nonsense", "banana=3", "", "input=-1", "input=nan", "output=inf"):
+        with pytest.raises(ValueError):
             _PC.parse_rates(bad)
-        except ValueError:
-            continue
-        raise AssertionError("parse_rates accepted %r" % bad)
 
 
 def test_verbose_is_a_real_alias_for_full():
@@ -206,6 +202,13 @@ _REPLIES = [_meta_line(_ts(0), "s-1"), _at(0, _ST, turn_id="u1"), _model_line(_t
             # No value: a turn that ends before its request, a prompt with no task_started, a negative gap.
             _at(180, _ST), _at(181, "agent_message"), _at(182, _DONE), _tok(183, (4000, 0, 400)), _at(184, "user_message"),
             _at(185, "agent_message"), _tok(186, (5000, 0, 500)), _at(240, _ST), _at(239, "reasoning", "response_item"), _tok(241, (6000, 0, 600))]
+_BUSY, _HTTP = {"message": "at\ncapacity", "codex_error_info": "server_overloaded"}, {"http_connection_failed": {"http_status_code": 503}}
+_FAILED = [_at(0, _ST), _at(1, _DONE, turn_id="u1", error=_BUSY), _at(2, _ST), _at(3, _DONE, turn_id="u2", error={"message": [7], "codex_error_info": _HTTP}),
+           _at(4, _ST), _at(5, "turn_aborted", turn_id="u3", reason="interrupted", error={"message": "gone"}), _at(6, _ST), _at(7, _DONE, turn_id="u4", error="x"),
+           _at(8, "custom_tool_call_output", "response_item", output="Script failed")]
+_ENDS = ["L2 10:00:01 TURN-END u1 0.0s ERROR(server_overloaded) at capacity",
+         'L4 10:00:03 TURN-END u2 0.0s ERROR({"http_connection_failed": {"http_status_code": 503}})',
+         "L6 10:00:05 TURN-ABORT u3 reason=interrupted ERROR(-) gone"]
 _SPAN = [_meta_line(_ts(0), "s-1"), _at(0.1, _ST), _model_line(_ts(0.2), "gpt-5.6-luna"), _tok(5, (1000, 0, 100)),
          _tok(65, (2500, 0, 200), (1500, 0, 100)), _at(300, _DONE)]
 _SEARCHED = [*_SPAN[:5], _at(70, "web_search_call", "response_item"), _tok(90.5, (2500, 0, 200), (1500, 0, 100)), _SPAN[5]]
@@ -219,13 +222,20 @@ _GROWTH.insert(9, _SEARCHED[5])  # a search, then a snapshot that does not advan
 @pytest.mark.parametrize("records,mode,rows,shown", [
     (_TURNS, "--turns", r"\d\d:|\d+ turns", ["10:00:00 u0 4.0s - started before this file", "10:00:06 u1 5.0s - complete",
                                              "10:01:00 u2 - - open", "10:02:06 u3 6.0s - complete", "10:03:00 u4 - - open",
-                                             "4 turns (2 completed, 0 aborted, 2 open)"]),
-    (_TURNS, "--stats", "Turns", ["Turns: 2 completed, 0 aborted, 2 open"]),
+                                             "4 turns (2 completed, 0 failed, 0 aborted, 2 open)"]),
+    (_TURNS, "--stats", "Turns", ["Turns: 2 completed, 0 failed, 0 aborted, 2 open"]),
+    (_FAILED, "--turns", r"\d\d:|\d+ turns", ["10:00:01 u1 0.0s - FAILED(server_overloaded)", f"10:00:03 u2 0.0s - FAILED({json.dumps(_HTTP)})",
+                                              "10:00:05 u3 0.0s - ABORTED(interrupted)", "10:00:07 u4 0.0s - complete",
+                                              "4 turns (1 completed, 2 failed, 1 aborted, 0 open)"]),
+    (_FAILED, "--stats", "Turns", ["Turns: 1 completed, 2 failed, 1 aborted, 0 open"]),
+    (_FAILED, "--timeline", ".*(END|ABORT)", [*_ENDS, "L8 10:00:07 TURN-END u4 0.0s"]),
+    (_FAILED, "--errors", r"L|\d", [*_ENDS, "L9 10:00:08 FAILED", "4 failures"]),
+    (_FAILED, "--shell-errors", r"L|\d", ["L9 10:00:08 FAILED", "1 failures"]),
     (_REPLIES, "--reply-latency", r"[\d.]+s |\d+ replies", ["6.0s 10:00:00 L2 first prompt", "7.0s 10:01:00 L9 second prompt",
                                                             "3.0s 10:02:00 L15 third prompt", "3 replies, mean 5.3s"]),
     (_SPAN, "--stats", _STATS, ["Start: 2026-09-01 10:00:00 UTC (event span)", "End: 2026-09-01 10:05:00 UTC (event span)",
                                 "Duration: 5m 00s (wall, event span)", "Req span: 1m 00s (wall, request span)",
-                                "Turns: 1 completed, 0 aborted, 0 open", "BILLED REQUESTS: 2 (see --cache for tokens and cost)"]),
+                                "Turns: 1 completed, 0 failed, 0 aborted, 0 open", "BILLED REQUESTS: 2 (see --cache for tokens and cost)"]),
     (_SEARCHED, "--stats", "Req|BILLED", ["Req span: 1m 26s (wall, request span)", "BILLED REQUESTS: 2 (see --cache for tokens and cost)"]),
     (_SPAN[:2] + _SPAN[5:], "--stats", "Duration|Req|BILLED", ["Duration: 5m 00s (wall, event span)"]),
     (_GROWTH, "--context-growth", r"\d|Total", ["1 - 10:00:00 gpt-5.6-luna 800 100", "2 1 10:00:05 gpt-5.6-luna 1,000 100 +200",
@@ -329,8 +339,7 @@ def test_malformed_lines_are_skipped_not_fatal(tmp):
 
 def test_timestamps_normalize_to_utc():
     got = _PC.parse_ts("2026-08-05T10:00:00.000Z")
-    assert got is not None and got.tzinfo is not None
-    assert got.hour == 10 and got.utcoffset().total_seconds() == 0
+    assert got is not None and got.hour == 10 and got.utcoffset().total_seconds() == 0
     assert _PC.parse_ts(None) is None
     assert _PC.parse_ts("not a time") is None
 
@@ -341,10 +350,8 @@ def test_forks_mode_reports_shared_ids_and_inherited_baselines(tmp):
     # A fork keeps the PARENT's session_id.
     _write(tmp, "rollout-child.jsonl", [_meta_line(_ts(3600), "shared-id", forked_from="shared-id"), _model_line(_ts(3601), "gpt-5.6-sol"),
                                         _token_line(_ts(3602), _usage(4_000_000, 3_000_000, 500), _usage(500, 200, 5))])
-    evs = _PC.extract_events(_PC.resolve_target(tmp))
-    _PC.backfill_models(evs)
     lines = []
-    _PC.mode_forks(evs, None, lines.append)
+    _PC.mode_forks(_PC.extract_events(_PC.resolve_target(tmp)), None, lines.append)
     text = "\n".join(lines)
     assert "shared-id" in text and "in 2 files" in text and "inherited from parent" in text, text
     # total_tokens 4,000,500 at the first snapshot, less its own 505.

@@ -74,6 +74,7 @@ CODEX = {
     **dict.fromkeys(("duration_ms", "ttft_ms"), _COUNT_OR_NULL),
     "total": _Whole({_EACH: _COUNT}),  # cumulative: a zero would bill the file's whole count again
     "last": {_EACH: _COUNT},
+    "error": {"message": _TEXT_OR_NULL},
     "rate_limits": {
         "plan_type": _TEXT_OR_NULL,
         "primary": dict.fromkeys(("used_percent", "window_minutes"), _COUNT_OR_NULL),
