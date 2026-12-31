@@ -17,22 +17,8 @@ def _ts(n):
     return f"2026-09-30T10:00:{n:02d}Z"
 
 
-def _tool_use(n, tuid, command, name="Bash", tool_input=None, **extra):
-    return {"type": "assistant", "timestamp": _ts(n), "message": {
-        "role": "assistant", "content": [
-            {"type": "tool_use", "id": tuid, "name": name,
-             "input": tool_input or {"command": command, **extra}}]}}
-
-
-def _tool_result(n, tuid, content, is_error=False):
-    return {"type": "user", "timestamp": _ts(n), "message": {
-        "role": "user", "content": [
-            {"type": "tool_result", "tool_use_id": tuid, "content": content,
-             "is_error": is_error}]}}
-
-
-def _records(tmp, errored_content, errored_command=None, **errored_call):
-    """Launch + notification, errored call (`errored_call` swaps its tool), read."""
+def _records(tmp, errored_content, errored_command=None, name="Bash", tool_input=None):
+    """Launch + notification, errored call (`name` and `tool_input` swap its tool), read."""
     out = _util.output_file(tmp, f"{TID}.output", b"3 failed, 10 passed in 1.0s\n")
     if errored_command is None:
         errored_command = f"O={tmp}; tail -3 $O/{TID}.output; false"
@@ -41,18 +27,20 @@ def _records(tmp, errored_content, errored_command=None, **errored_call):
         f"<task-id>{TID}</task-id>\n<tool-use-id>tu1</tool-use-id>\n"
         f"<output-file>{out}</output-file>\n<status>failed</status>\n"
         "<summary>suite failed with exit code 1</summary>\n</task-notification>")
-    return [
-        _tool_use(0, "tu1", "pytest -q", run_in_background=True),
-        _tool_result(1, "tu1", (
+    records = [
+        _util.tool_use(_ts(0), "tu1", "Bash", {"command": "pytest -q", "run_in_background": True}),
+        _util.tool_result(_ts(1), "tu1", (
             f"Command running in background with ID: {TID}. Output is being "
             f"written to: {out}. You will be notified when it completes.")),
         {"type": "queue-operation", "operation": "enqueue", "timestamp": _ts(2),
          "content": notification},
-        _tool_use(3, "tu2", errored_command, **errored_call),
-        _tool_result(4, "tu2", errored_content.replace("<OUT>", out), is_error=True),
-        _tool_use(5, "tu3", f"tail -1 {out}"),
-        _tool_result(6, "tu3", "3 failed, 10 passed in 1.0s"),
+        _util.tool_use(_ts(3), "tu2", name, tool_input or {"command": errored_command}),
+        _util.tool_result(_ts(4), "tu2", errored_content.replace("<OUT>", out)),
+        _util.tool_use(_ts(5), "tu3", "Bash", {"command": f"tail -1 {out}"}),
+        _util.tool_result(_ts(6), "tu3", "3 failed, 10 passed in 1.0s"),
     ]
+    records[4]["message"]["content"][0]["is_error"] = True
+    return records
 
 
 def _report(tmp, errored_content, errored_command=None, **errored_call):

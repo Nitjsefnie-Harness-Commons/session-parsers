@@ -7,7 +7,6 @@ Windows in CI, and a POSIX-only assumption here would be a platform failure
 reported as a test failure.
 """
 import contextlib
-import glob
 import importlib.util
 import io
 import json
@@ -23,7 +22,6 @@ SCRIPTS = str(_PROJECT_ROOT / "session_parsers")
 import so that a broken `__init__` cannot mask a parser defect as an
 ImportError."""
 
-CLAUDE = os.path.expanduser("~/.claude")
 LONG_INT = "1" + "0" * 5000
 
 
@@ -108,19 +106,6 @@ def run_main(module, tmp, argv):
             else:
                 os.environ[key] = value
     return code, out.getvalue(), err.getvalue()
-
-
-def transcripts(limit=None, min_size=0):
-    """Real Claude session transcripts on this box, smallest first.
-
-    Empty on a machine that has none -- CI runners included -- so a suite that
-    wants one must skip rather than fail when the list comes back empty.
-    """
-    found = [p for p in glob.glob(os.path.join(CLAUDE, "projects", "**", "*.jsonl"),
-                                  recursive=True)
-             if os.path.getsize(p) >= min_size]
-    found.sort(key=os.path.getsize)
-    return found[-limit:] if limit else found
 
 
 class Skipped(pytest.skip.Exception):
