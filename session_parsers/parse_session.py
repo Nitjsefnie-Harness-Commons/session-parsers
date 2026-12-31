@@ -763,6 +763,8 @@ def _process_record_objs(objs, line_num, events, meta_events,
                     content, obj.get("toolUseResult"), line_num, ts,
                     obj.get("uuid", ""), obj.get("taskDelivery"), meta_events
                 ))
+                if "isMeta" in obj and obj["isMeta"] is True:  # a link of the parent chain --turns follows
+                    meta_events.append({"type": "injected_user", "line": line_num, "ts": ts, "raw": obj})
             elif role == "assistant":
                 parsed = _parse_assistant_content(content, line_num, ts)  # first: a bad block leaves no merged usage
                 usage = msg.get("usage")
@@ -2701,12 +2703,18 @@ def compute_turns(events: list[dict], meta_events: list[dict]) -> str:
                 if u:
                     usage_by_uuid[u] = m
 
+    # Hook records stand between a turn's last assistant record and its turn_duration.
+    parents = {raw["uuid"]: raw.get("parentUuid") for m in meta_events if (raw := m.get("raw")) and raw.get("uuid")}
     turn_records = []
     for m in meta_events:
         if m["type"] != "system" or m.get("subtype") != "turn_duration":
             continue
         raw = m["raw"]
         parent_uuid = raw.get("parentUuid")
+        for _ in parents:  # bounded: a malformed chain can be a loop
+            if parent_uuid in usage_by_uuid or parent_uuid not in parents:
+                break
+            parent_uuid = parents[parent_uuid]
         parent_usage = usage_by_uuid.get(parent_uuid)
         entry = {
             "ts": m["ts"],

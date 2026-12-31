@@ -40,7 +40,7 @@ SESSION = {
         "cache_creation": {_EACH: _COUNT_OR_NULL},
     },
     "raw": {
-        **dict.fromkeys(("parentUuid", "content"), _TEXT_OR_NULL),
+        **dict.fromkeys(("uuid", "parentUuid", "content"), _TEXT_OR_NULL),
         **dict.fromkeys(("durationMs", "messageCount"), _COUNT_OR_NULL),
         "compactMetadata": {"preTokens": _COUNT_OR_NULL},
         "attachment": {
