@@ -107,14 +107,14 @@ def file_paths(path: str, open_text: Callable) -> set[str]:
 
 
 def with_subagents(files: Iterable[str]) -> list[str]:
-    """`files` plus each one's `<stem>/subagents/*.jsonl[.xz]` companions not already among them."""
+    """`files` plus each one's `<stem>/subagents/**/agent-*.jsonl[.xz]` companions not already among them."""
     out = list(files)
     known = {os.path.realpath(f) for f in out}
     for file in list(out):
         base = Path(file)
         stem = next((base.name[:-len(s)] for s in _SUFFIXES if base.name.endswith(s)), base.name)
         subagents = base.with_name(stem) / "subagents"
-        for companion in sorted(subagents.iterdir()) if subagents.is_dir() else ():
+        for companion in sorted(subagents.rglob("agent-*")):
             real = os.path.realpath(companion)
             if companion.name.endswith(_SUFFIXES) and real not in known:
                 known.add(real)

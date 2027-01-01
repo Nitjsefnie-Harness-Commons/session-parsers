@@ -65,11 +65,15 @@ def test_subagent_transcripts_join_a_single_file_once_and_a_directory_walk(tmp):
         fh.write('{"type":"assistant","message":{"content":[{"type":"tool_use","id":"c","name":"Write",'
                  '"input":{"file_path":"/w/sub2.txt"}}]}}\n')
     Path(subagents, "notes.txt").touch()
-    want = ["/w/main.txt", "/w/sub1.txt", "/w/sub2.txt"]
+    run = os.path.join(subagents, "workflows", "wf_1")
+    os.makedirs(run)
+    flow = _util.write_jsonl(os.path.join(run, "agent-3.jsonl"), [_call("d", "Write", file_path="/w/sub3.txt")])
+    _util.write_jsonl(os.path.join(run, "journal.jsonl"), [{"type": "started", "key": "k", "agentId": "3"}])
+    want = ["/w/main.txt", "/w/sub1.txt", "/w/sub2.txt", "/w/sub3.txt"]
     assert _util.run_main(_PS, tmp, [os.path.join(tmp, "s.jsonl"), "--written"])[1].splitlines() == want
     assert _util.run_main(_PS, tmp, [tmp, "--written"])[1].splitlines() == want
     assert _PS._written().with_subagents([os.path.join(tmp, "s.jsonl"), os.path.join(subagents, "agent-1.jsonl")]) == [
-        os.path.join(tmp, "s.jsonl"), os.path.join(subagents, "agent-1.jsonl"), os.path.join(subagents, "agent-2.jsonl.xz")]
+        os.path.join(tmp, "s.jsonl"), os.path.join(subagents, "agent-1.jsonl"), os.path.join(subagents, "agent-2.jsonl.xz"), flow]
 
 
 def test_existing_keeps_only_paths_still_on_disk(tmp):
