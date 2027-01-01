@@ -10,7 +10,7 @@ name: tag
 #
 # So this composes with it rather than replacing it: it watches the one file
 # that carries the version, pushes the tag, and then STARTS release.yml by
-# hand. That last part is not belt-and-braces: a `v*` tag pushed with the
+# hand, since a `v*` tag pushed with the
 # built-in GITHUB_TOKEN does not trigger release.yml at all. GitHub suppresses
 # workflow runs from token-authored events so a workflow cannot loop on its
 # own pushes, and `workflow_dispatch` is one of the two documented exceptions
@@ -46,12 +46,13 @@ concurrency:
   # tag.
   group: tag
   cancel-in-progress: false
+  queue: max
 
 jobs:
   # One job: only this tag waits on the gates.
   tag:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 330
 
     permissions:
       # Creating the tag. release.yml holds its own write permission for the
@@ -124,14 +125,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SESSION_PARSERS_SHA: ${{ inputs.sha || github.sha }}
           SESSION_PARSERS_REPO: ${{ github.repository }}
-        # Three details that are each a way this can be wrong:
+        # Three details:
         #   - it excludes ITSELF, or it would wait on a job waiting on it;
         #   - it requires the `aggregate` check to exist, so it cannot tag
         #     before ci gate has scheduled the legs `aggregate` waits on;
         #   - `cancelled` counts as failure. A cancelled run means a newer
         #     push superseded this SHA, which is not a commit to release.
         run: |
-          deadline=$(( SECONDS + 45 * 60 ))
+          # A runner can take hours; a job ends at six.
+          deadline=$(( SECONDS + 5 * 3600 ))
           while [ "$SECONDS" -lt "$deadline" ]; do
             runs="$(gh api --paginate \
               -H "Cache-Control: no-cache" \
@@ -143,6 +145,15 @@ jobs:
               echo "no other check runs reported yet, waiting..."
               sleep 20
               continue
+            fi
+
+            bad="$(echo "$runs" \
+              | awk -F'\t' '$1 == "completed" && $2 != "success" \
+                               && $2 != "skipped" && $2 != "neutral"')"
+            if [ -n "$bad" ]; then
+              echo "Refusing to tag: these checks did not pass:" >&2
+              echo "$bad" | awk '{print "    " $0}' >&2
+              exit 1
             fi
 
             if [ -z "$(echo "$runs" | awk -F'\t' '$3 == "aggregate"')" ]; then
@@ -161,17 +172,10 @@ jobs:
 
             echo "All checks completed:"
             echo "$runs" | awk '{print "    " $0}'
-            bad="$(echo "$runs" \
-              | awk -F'\t' '$2 != "success" && $2 != "skipped" && $2 != "neutral"')"
-            if [ -n "$bad" ]; then
-              echo "Refusing to tag: these checks did not pass:" >&2
-              echo "$bad" | awk '{print "    " $0}' >&2
-              exit 1
-            fi
             echo "Every check passed — proceeding."
             exit 0
           done
-          echo "Timed out after 45 minutes waiting for checks on $SESSION_PARSERS_SHA" >&2
+          echo "Timed out after 5 hours waiting for checks on $SESSION_PARSERS_SHA" >&2
           exit 1
 
       - name: Create and push the tag

@@ -83,7 +83,7 @@ wrote.
 
 `actionlint` here is the `Nitjsefnie-OSC/actionlint` 1.7.12-queue.3 build
 the `actionlint` workflow installs: stock 1.7.12 rejects the `queue: max`
-key in `claim.yml`.
+key.
 
 Coverage:
 
