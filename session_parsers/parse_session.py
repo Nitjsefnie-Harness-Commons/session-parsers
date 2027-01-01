@@ -119,7 +119,7 @@ Examples:
                                                           # 3 modes, single load
 """
 
-__version__ = "1.40.1"
+__version__ = "1.41.0"
 # Cross-platform: must work on Linux AND Windows. No POSIX-only calls.
 # Bump __version__ (SemVer) on every change to this module's behaviour, and in the
 # same release that changes it: `--version` is how a consumer tells builds apart.
@@ -127,9 +127,7 @@ __version__ = "1.40.1"
 import contextlib
 import functools
 import importlib.util
-import io
 import json
-import lzma
 import os
 import sys
 import argparse
@@ -138,7 +136,6 @@ import time
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from collections import Counter, defaultdict
-from typing import TextIO
 
 
 def _sibling(name: str):
@@ -161,6 +158,8 @@ _is_prompt_text, _is_prompt_record, _prompt_lines, _ctx_turn_records, _MESSAGE_T
 _api_errors = _sibling("_session_api_errors")
 _api_error_marker = _api_errors.marker
 _reply = _sibling("_session_reply_latency")
+_command = _sibling("_command")
+_open_text = _command.open_text
 _wrong_types = _sibling("_wrong_types")
 _BAD_RECORD, _repairs = _wrong_types.BAD_RECORD, _wrong_types.Repairs(_wrong_types.SESSION)
 
@@ -189,18 +188,6 @@ JSONL_SUFFIXES = (".jsonl", ".jsonl.xz")
 # The two shell tools share the `command` / `run_in_background` / result shape,
 # so every mode that reasons about "a shell call" must accept both.
 _SHELL_TOOLS = ("Bash", "PowerShell")
-
-
-def _open_text(path) -> TextIO:
-    """Open a .jsonl or .jsonl.xz path as a UTF-8 text stream.
-
-    Transparent xz handling via stdlib `lzma` — a drop-in for
-    `open(path, encoding="utf-8")` at every JSONL read site, with zero
-    third-party dependency. Plain files take the unchanged `open()` path.
-    """
-    if str(path).endswith(".xz"):
-        return io.TextIOWrapper(lzma.LZMAFile(path, "rb"), encoding="utf-8")
-    return open(path, encoding="utf-8")
 
 
 def parse_timestamp(ts: str) -> datetime | None:
@@ -4930,6 +4917,7 @@ def find_linegrep(jsonl_path: str, args0: argparse.Namespace, max_tests: int = 1
     return "\n".join(lines)
 
 
+@_command.command
 def main():
     # Force UTF-8 on stdout/stderr so print() / file=sys.stderr work on Windows
     # locales like cp1250 (Czech) / cp932 (Japanese) where the session content
@@ -5161,10 +5149,10 @@ def main():
             # same API call appearing in two files (main jsonl + subagent
             # data/subagents/agent-*.jsonl) is processed exactly once.
             seen_uuids: set[str] = set()
-            for f in files:
-                ev, me = extract_events(f, line_filter=line_filter, seen_uuids=seen_uuids)
+            for ev, me in _command.read_each(files, functools.partial(extract_events, line_filter=line_filter, seen_uuids=seen_uuids)):
                 events.extend(ev)
                 meta_events.extend(me)
+            files = [f for f in files if f not in _command.unread]
             _tick(f"extract_events ({len(events):,} ev / {len(meta_events):,} meta, "
                   f"{len(seen_uuids):,} unique record uuids)", t0)
             t0 = time.perf_counter()
@@ -5172,7 +5160,7 @@ def main():
             _tick("sort by ts", t0)
         else:
             t0 = time.perf_counter()
-            events, meta_events = extract_events(jsonl_path, line_filter=line_filter)
+            events, meta_events = next(_command.read_each([jsonl_path], functools.partial(extract_events, line_filter=line_filter)))
             _tick(f"extract_events ({len(events):,} ev / {len(meta_events):,} meta)", t0)
 
         t0 = time.perf_counter()
@@ -5190,6 +5178,8 @@ def main():
         t0 = time.perf_counter()
         try:
             output = _repairs.run((events, meta_events), _run_segment, seg, events, meta_events, src_files=files)
+            if seg.output:
+                Path(seg.output).write_text(output, encoding="utf-8")
         except Exception as exc:
             failures.append((i, label, str(exc)))
             print(f"[--and segment {i} ({label}) failed: {exc}]", file=sys.stderr)
@@ -5198,7 +5188,6 @@ def main():
         _tick(f"segment {i} {label}", t0)
 
         if seg.output:
-            Path(seg.output).write_text(output, encoding="utf-8")
             print(f"Output written to {seg.output}")
         else:
             if is_chained:

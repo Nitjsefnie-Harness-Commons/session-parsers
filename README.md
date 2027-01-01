@@ -21,7 +21,9 @@ pip install ./session_parsers-1.0.1-py3-none-any.whl
 | `parse-codex` | Codex rollout JSONL (`~/.codex/sessions/`) |
 | `parse-pi` | Pi session JSONL (`~/.pi/agent/sessions/`) |
 
-Each takes `--help`, and each reports its own version with `--version`.
+Each takes `--help`, and each reports its own version with `--version`. A
+file that cannot be read or written is one error line and a non-zero exit
+code; a directory's other files are still reported.
 
 `parse-session --cache` prices each request the way claudit does, at the
 rates for its own model, timestamp and serving provider (`message.provider`)
