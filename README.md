@@ -43,8 +43,9 @@ Updating the rates means copying claudit's file over that one.
 per line and sorted: the `Edit`, `Write` and `NotebookEdit` calls' files and
 the paths its `Bash` commands write, by claudit's shell write model (only a
 path the command text names, resolved against the cwd as its own `cd`s move
-it; a `~`-led target, or one after `cd ~` or `cd -`, is listed as a literal
-name under the cwd, a path that was never written, which `--existing` drops).
+it, in loop and `if` bodies, behind `sudo`, `env` or `time` and in a literal
+`bash -c` string too; a `~`-led target, or a relative one after `cd ~`,
+`cd -` or a `cd` that may not have run, is left out).
 A session file's `<name>/subagents/*.jsonl[.xz]` transcripts count too. A call that errored wrote nothing, unless a shell
 result opens with `Exit code N`: that command ran. `--existing` keeps only
 the paths still on disk.

@@ -1,27 +1,21 @@
-"""Bounded shell words, brace lists, option parsing and command segments, ported from claudit.
+"""Bounded shell words, brace lists and option parsing, ported from claudit.
 
 Nothing is expanded or run: a word keeps its quote provenance so a caller can tell a literal path
 from one built at runtime, and malformed or unsupported syntax yields no tokens rather than a guess.
 """
 import re
-from typing import cast
 
 MAX_LITERAL_CHARS = 100_000
 MAX_BRACE_WORDS = 256
 MAX_BRACE_CHARS = 100_000
-MAX_NESTED_GROUP_DEPTH = 32
 NULL_SINKS = ("/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty")
-DECLARATION_BUILTINS = frozenset({"export", "readonly", "local", "declare", "typeset"})
-ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.S)
-_OPERATORS = frozenset({"|", "||", "&&", ";", "&", "|&"})
-_WORD = re.compile(r'''(?:'[^']*'|"(?:\\.|[^"\\])*"|\$\{[^}]*\}|\\[\s\S]|[^\s'"\\|;&<>()])+''')
+_WORD = re.compile(r'''(?:'[^']*'|"(?:\\.|[^"\\])*"|\$\{[^}]*\}|`(?:\\[\s\S]|[^`\\])*+`|\\[\s\S]|[^\s'"\\|;&<>()])+''')
 _RUNTIME = re.compile(r'''\$|`|[*?\[]|^~''')
+_TILDE = re.compile(r"~|[A-Za-z_][A-Za-z0-9_]*=~")
 _PART = re.compile(r'''('[^']*'|"(?:\\.|[^"\\])*"|\\[\s\S]|[^'"\\]+)''')
 _PROTECTED = re.compile(r'''(?:'[^']*'|"(?:\\.|[^"\\])*"|\\[\s\S])''')
 _QUOTING = re.compile(r'''['"\\\x00]''')
 _RANGE = re.compile(r"(?:-?[0-9]+\.\.-?[0-9]+|[a-zA-Z]\.\.[a-zA-Z])(?:\.\.-?[0-9]+)?")
-_REDIRECT = re.compile(r"([0-9]*)(>>?|<|>&|<&|>\||&>>?)")
-_FD_TARGET = re.compile(r"[0-9]+|-")
 
 
 class ShellWord(str):
@@ -32,6 +26,9 @@ class ShellWord(str):
     double_paren: bool
     brace_unknown: bool
     brace_raw: str | None
+    tilde: bool  # a leading `~` the shell expands
+    quoted: bool
+    glued: bool  # a `)` with a word right behind it
 
     def __new__(cls, value: str, literal: bool = True, operator: bool = False) -> "ShellWord":
         word = super().__new__(cls, value)
@@ -42,6 +39,7 @@ class ShellWord(str):
         word.double_paren = False
         word.brace_unknown = False
         word.brace_raw = None
+        word.tilde = word.quoted = word.glued = False
         return word
 
 
@@ -53,6 +51,7 @@ def _decode_word(raw: str) -> ShellWord:
     if not _QUOTING.search(raw):
         word = ShellWord(raw, not _RUNTIME.search(raw))
         word.unquoted_expansion = "$" in raw or "`" in raw
+        word.tilde = bool(_TILDE.match(raw))
         return word
     parts: list[str] = []
     literal = True
@@ -75,6 +74,7 @@ def _decode_word(raw: str) -> ShellWord:
     word = ShellWord(expansion.replace("\x00", "$"), literal)
     word.expansion = expansion
     word.unquoted_expansion = unquoted_expansion
+    word.tilde, word.quoted = bool(_TILDE.match(raw)), True
     return word
 
 
@@ -162,7 +162,7 @@ def shell_tokens(command: str, *, recover_braces: bool = False) -> list[ShellWor
             continue
         if char in "\n|;&<>()":
             end = idx + 1
-            if command[idx:end + 2] == "&>>":
+            if command[idx:end + 2] in ("&>>", "<<<"):
                 end += 2
             elif command[idx:end + 1] in ("&&", "||", ">>", "<<", "|&", ">&", "<&", ">|", "&>"):
                 end += 1
@@ -173,6 +173,7 @@ def shell_tokens(command: str, *, recover_braces: bool = False) -> list[ShellWor
             # `((` and `))` mark bash's arithmetic command; spaced apart they are real subshells
             token.double_paren = (token == "(" and end < len(command) and command[end] == "(") or (
                 token == ")" and idx > 0 and command[idx - 1] == ")")
+            token.glued = token == ")" and end < len(command) and command[end] not in " \t\r\n|;&<>()"
             tokens.append(token)
             idx = end
             continue
@@ -253,129 +254,3 @@ def command_options(args: list[str], modes: dict[str, int]) -> tuple[list[tuple[
     except (KeyError, IndexError) as exc:
         raise ValueError("unknown option or missing option value") from exc
     return options, operands
-
-
-def segments(tokens: list[ShellWord]) -> list[list[str]]:
-    """Command segments; a `( … )` group, a capture's included, stays whole inside one segment."""
-    found: list[list[str]] = []
-    current: list[str] = []
-    depth = 0
-    for tok in tokens:
-        if is_operator(tok):
-            if tok == "(":
-                depth += 1
-            elif tok == ")" and depth > 0:
-                depth -= 1
-            if tok in _OPERATORS and depth == 0:
-                if current:
-                    found.append(current)
-                current = []
-                continue
-        current.append(tok)
-    if current:
-        found.append(current)
-    return found
-
-
-def matching_paren(tokens: list[str], open_idx: int) -> int | None:
-    depth = 0
-    for idx in range(open_idx, len(tokens)):
-        tok = tokens[idx]
-        if is_operator(tok) and tok in ("(", ")"):
-            depth += 1 if tok == "(" else -1
-            if tok == ")" and depth == 0:
-                return idx
-    return None
-
-
-def unmatched_close(expr: list[str]) -> bool:
-    depth = 0
-    for tok in expr:
-        if is_operator(tok) and tok in ("(", ")"):
-            if tok == ")" and depth == 0:
-                return True
-            depth += 1 if tok == "(" else -1
-    return False
-
-
-def _capture_close(value: str) -> int | None:
-    depth = 1
-    idx = 2
-    while idx < len(value):
-        ch = value[idx]
-        if ch in '"`\\':
-            return None
-        if ch == "'":
-            end = value.find("'", idx + 1)
-            if end < 0:
-                return None
-            idx = end + 1
-            continue
-        if ch in "()":
-            depth += 1 if ch == "(" else -1
-            if depth == 0:
-                return idx if idx == len(value) - 1 else None
-        idx += 1
-    return None
-
-
-def capture_split(raw_segment: list[str]) -> tuple[list[str], list[ShellWord]] | None:
-    """(prefix, inner tokens) of a segment that is one `NAME=$( … )` capture, quoted or not."""
-    saw_builtin = False
-    for idx, tok in enumerate(raw_segment):
-        if is_operator(tok):
-            return None
-        if tok in DECLARATION_BUILTINS:
-            saw_builtin = True
-            continue
-        if saw_builtin and tok.startswith("-"):
-            continue
-        m = ASSIGN.match(tok)
-        if m is None:
-            return None
-        value = getattr(tok, "expansion", tok)[m.start(2):]
-        nxt = raw_segment[idx + 1] if idx + 1 < len(raw_segment) else None
-        if nxt is not None and is_operator(nxt) and nxt == "(" and value.endswith("$"):
-            nxt2 = raw_segment[idx + 2] if idx + 2 < len(raw_segment) else None
-            if nxt2 is None or not is_operator(nxt2) or nxt2 != "(":
-                close = matching_paren(raw_segment, idx + 1)
-                if close != len(raw_segment) - 1:
-                    return None
-                return raw_segment[:idx], cast("list[ShellWord]", raw_segment[idx + 2:close])
-            continue  # `$((` opens arithmetic: the operator refusal above ends the scan
-        if nxt is None and value.startswith("$(") and value[2:3] != "(":
-            close = _capture_close(value)
-            if close is not None:
-                return raw_segment[:idx], shell_tokens(value[2:close], recover_braces=True)
-    return None
-
-
-def split_redirects(args: list[str]) -> tuple[list[str], list[str], list[str]]:
-    """(operands, written files, stdin files) of one segment's words; an unsupported redirect raises ValueError."""
-    operands: list[str] = []
-    writes: list[str] = []
-    inputs: list[str] = []
-    idx = 0
-    while idx < len(args):
-        tok = args[idx]
-        if not is_operator(tok):
-            operands.append(tok)
-            idx += 1
-            continue
-        match = _REDIRECT.fullmatch(tok)
-        if not match or idx + 1 == len(args) or is_operator(args[idx + 1]):
-            raise ValueError("unsupported or incomplete shell redirection")
-        fd, operator = match.groups()
-        if fd and operator in ("&>", "&>>"):
-            raise ValueError("the stream redirects take no fd prefix")
-        target = args[idx + 1]
-        if operator in (">", ">>", ">|", "&>", "&>>"):
-            writes.append(target)
-        elif operator == ">&" and fold_fd(fd) in ("", "1") and not _FD_TARGET.fullmatch(target):
-            writes.append(target)  # `>& file`: stdout and stderr to a file, `&>`'s twin
-        elif operator == "<" and fold_fd(fd) in ("", "0"):
-            inputs.append(target)
-        elif operator in (">&", "<&") and not _FD_TARGET.fullmatch(target):
-            raise ValueError("unsupported descriptor target")
-        idx += 2
-    return operands, writes, inputs
