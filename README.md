@@ -72,7 +72,10 @@ in `session_parsers/pricing.json`, a verbatim copy of claudit's
 `src/pricing.json`: long-context bands apply per request, cache writes with
 no `ephemeral_5m`/`ephemeral_1h` split bill at the 1-hour rate, and each web
 search adds its per-search fee. A model no rate row matches is priced at a
-fallback rate that a `NOTE` line names. `parse-codex --cache` prices from
+fallback rate that a `NOTE` line names. For one session file the report ends
+with the tokens and cost of its subagents (`<name>/subagents/**/agent-*.jsonl[.xz]`),
+summed apart from the session's own, and the cost of both; `--range` leaves
+them out, and a directory counts every file in it as one. `parse-codex --cache` prices from
 the same file the same way, at each request's model, timestamp and service
 tier (Fast mode is `priority`), with the per-search fee for each
 `web_search_call`; a tier without a factor for the model is priced at the

@@ -93,3 +93,48 @@ def test_top_tables_show_a_cache_write_in_the_column_it_was_priced_at(tmp, split
     report = _report(tmp, [("claude-opus-4-7", "2026-12-01T10:00:03Z", {"cache_creation_input_tokens": M, "cache_creation": split}, None, 0)])
     by_output, by_create = [line.split()[4:9] for line in report.splitlines() if " req_0 " in line]
     assert (by_output[2:4], by_create[:2]) == (shown, shown), report
+
+
+def _reply(ident, output, request=True):
+    record = {"type": "assistant", "uuid": ident, "timestamp": f"2026-12-31T10:0{output}:00Z", "message": {
+        "id": f"msg_{ident}", "role": "assistant", "model": "claude-opus-5-6", "content": [],
+        "usage": {"output_tokens": output * M}}}
+    return {**record, "requestId": f"req_{ident}"} if request else record
+
+
+def test_a_sessions_subagents_end_its_cost_report(tmp):
+    """Every subagent file counts once, a Workflow's too; a record the session holds itself is not counted again."""
+    path = _util.write_jsonl(os.path.join(tmp, "s.jsonl"), [_reply("main", 1)])
+    run = os.path.join(tmp, "s", "subagents", "workflows", "wf_1")
+    os.makedirs(run)
+    _util.write_jsonl(os.path.join(tmp, "s", "subagents", "agent-1.jsonl"), [_reply("main", 1), _reply("sub", 2)])
+    _util.write_jsonl(os.path.join(run, "agent-2.jsonl"), [_reply("flow", 4)])
+
+    def costs(*extra):
+        code, out, err = _util.run_main(_PS, tmp, [path, "--cache", *extra])
+        assert code is None and not err, (code, err)
+        return [line.split("$")[1].strip() for line in out.splitlines()
+                if line.startswith(("  TOTAL ", "  COST ", "  WITH THE SESSION "))]
+
+    assert costs() == ["20.00", "120.00", "140.00"]
+    assert costs("--before", "2026-12-31T10:03:00") == ["20.00", "40.00", "60.00"]
+    assert costs("--range", "1-1") == ["20.00"]
+
+
+def test_an_unreadable_subagent_file_keeps_the_report(tmp):
+    path = _util.write_jsonl(os.path.join(tmp, "s.jsonl"), [_reply("main", 1)])
+    os.makedirs(os.path.join(tmp, "s", "subagents"))
+    with open(os.path.join(tmp, "s", "subagents", "agent-1.jsonl.xz"), "wb") as fh:
+        fh.write(b"not xz")
+    code, out, err = _util.run_main(_PS, tmp, [path, "--cache"])
+    assert code == 1 and "agent-1.jsonl.xz" in err and "$    20.00" in out, (code, out, err)
+
+
+def test_requests_without_an_id_on_the_same_line_of_two_files_stay_apart(tmp):
+    """One request over haiku's 100,000-token threshold costs more than two below it."""
+    for name in ("a", "b"):
+        record = _reply(name, 1, request=False)
+        record["message"].update(model="claude-haiku-5-5", usage={"input_tokens": 60_000})
+        del record["message"]["id"]
+        _util.write_jsonl(os.path.join(tmp, f"{name}.jsonl"), [record])
+    assert "$   0.0060  (2 turns)" in _util.run_main(_PS, tmp, [tmp, "--cache"])[1].split("TOTAL")[-1]
