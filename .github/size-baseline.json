@@ -1,6 +1,6 @@
 {
   "trees": {
-    "tests/": 8490
+    "tests/": 8486
   },
   "schema_version": 1,
   "baseline": {
@@ -10,9 +10,9 @@
     "session_parsers/parse_wire.py": 2250,
     "tests/test_parse_pi.py": 594,
     "tests/test_parse_session_cli.py": 1137,
-    "tests/test_parse_session_extract.py": 1150,
-    "tests/test_parse_session_latency.py": 1227,
-    "tests/test_parse_session_reports_extra.py": 970,
-    "tests/test_parse_wire.py": 525
+    "tests/test_parse_session_extract.py": 1137,
+    "tests/test_parse_session_latency.py": 1216,
+    "tests/test_parse_session_reports_extra.py": 963,
+    "tests/test_parse_wire.py": 512
   }
 }
