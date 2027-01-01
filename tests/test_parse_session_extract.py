@@ -552,29 +552,16 @@ def test_process_record_objs_skips_noise_record_types(tmp):
     assert meta == []
 
 
-def test_process_record_objs_dedupes_by_uuid_when_a_set_is_given(tmp):
-    rec = _user_rec("only once", uuid="dup1")
-    seen = set()
-    events = []
-
-    _PS._process_record_objs([rec], 1, events, [], {}, seen)
-    _PS._process_record_objs([rec], 2, events, [], {}, seen)
-
-    assert len(events) == 1, _types(events)
-    assert seen == {"dup1"}
-
-
-def test_process_record_objs_keeps_a_record_with_no_uuid(tmp):
-    rec = {"type": "user", "timestamp": TS.format(1),
-           "message": {"role": "user", "content": "legacy"}}
-    seen = set()
-    events = []
-
-    _PS._process_record_objs([rec], 1, events, [], {}, seen)
-    _PS._process_record_objs([rec], 2, events, [], {}, seen)
-
+@pytest.mark.parametrize("rec, kept", [
+    (_user_rec("only once", uuid="dup1"), 1),
     # Dedup keys on uuid; a record without one must not be collapsed away.
-    assert len(events) == 2
+    ({"type": "user", "timestamp": TS.format(1), "message": {"role": "user", "content": "legacy"}}, 2)])
+def test_process_record_objs_dedupes_by_uuid_when_a_set_is_given(tmp, rec, kept):
+    seen, events = set(), []
+    _PS._process_record_objs([rec], 1, events, [], {}, seen)
+    _PS._process_record_objs([rec], 2, events, [], {}, seen)
+    assert len(events) == kept, _types(events)
+    assert seen == ({"dup1"} if kept == 1 else set())
 
 
 def test_extract_events_parses_a_written_transcript(tmp):

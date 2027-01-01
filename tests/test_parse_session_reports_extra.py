@@ -11,6 +11,7 @@ import pytest
 import _util
 
 _PS = _util.load(_util.script("parse_session.py"))
+_row = _util.report_row
 
 # The private helpers under test, via `vars()` so pylint does not read them as
 # reaching past a class's encapsulation.
@@ -101,14 +102,6 @@ def _usage(line=1, model="claude-opus-5", request_id="", **counts):
 
 
 # --- report readers ---------------------------------------------------------
-
-def _row(report, prefix):
-    """The first report line starting with `prefix`, stripped."""
-    for line in report.splitlines():
-        if line.strip().startswith(prefix):
-            return line.strip()
-    raise AssertionError(f"no {prefix!r} row in report:\n{report}")
-
 
 def _has(report, needle):
     return needle in report

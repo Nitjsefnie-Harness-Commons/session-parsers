@@ -8,6 +8,7 @@ import pytest
 import _util
 
 _PS = _util.load(_util.script("parse_session.py"))
+_row = _util.report_row
 
 TS = "2026-07-30T12:00:{:02d}Z"
 
@@ -37,14 +38,6 @@ def _assistant(text, line=1, second=0):
 def _result(line=1, second=0, is_error=False):
     return {"type": "tool_result", "ts": TS.format(second), "line": line,
             "detail": "ok", "is_error": is_error}
-
-
-def _row(report, prefix):
-    """The first report line starting with `prefix`, stripped."""
-    for line in report.splitlines():
-        if line.strip().startswith(prefix):
-            return line.strip()
-    raise AssertionError(f"no {prefix!r} row in report:\n{report}")
 
 
 def _has(report, needle):

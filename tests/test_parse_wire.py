@@ -14,6 +14,7 @@ import _util
 import pytest
 
 _PW = _util.load(_util.script("parse_wire.py"))
+_category_cost = _util.report_cost
 
 # A fixed instant past every rate cutoff, in kimi-code's milliseconds.
 T0_MS = 1_784_300_000_000
@@ -46,20 +47,6 @@ def _legacy(ts, msg_type, payload):
 
 def _types(evs):
     return [e["type"] for e in evs]
-
-
-def _total(report):
-    for line in report.splitlines():
-        if line.strip().startswith("TOTAL"):
-            return float(line.split("$")[1])
-    raise AssertionError(f"no TOTAL line in report:\n{report}")
-
-
-def _category_cost(report, label):
-    for line in report.splitlines():
-        if line.strip().startswith(label):
-            return float(line.split("$")[1].split()[0])
-    raise AssertionError(f"no {label!r} cost line in report:\n{report}")
 
 
 # ------------------------------------------------- kimi-code tool results
@@ -285,7 +272,7 @@ def test_wire_model_string_prices_the_record(tmp):
     assert _category_cost(report, "Cache read") == 0.60
     assert _category_cost(report, "Cache create") == 1.50
     assert _category_cost(report, "Output") == 1.50
-    assert _total(report) == 6.60
+    assert _category_cost(report, "TOTAL") == 6.60
     assert "Detected model: kimi-k3" in report
     assert "input total:        3,500,000" in report
 
@@ -300,9 +287,9 @@ def test_a_mid_session_model_switch_reconciles_with_the_total(tmp):
     # k2.7-code rates for the ambiguous id, k3 rates for the named one.
     assert _category_cost(report, "Fresh input") == 0.95 + 3.00
     assert _category_cost(report, "Output") == 4.00 + 15.00
-    assert _total(report) == 22.95
+    assert _category_cost(report, "TOTAL") == 22.95
     assert (_category_cost(report, "Fresh input")
-            + _category_cost(report, "Output")) == _total(report)
+            + _category_cost(report, "Output")) == _category_cost(report, "TOTAL")
     assert "PER TURN" in report and "(2 turns)" in report
 
 
@@ -316,7 +303,7 @@ def test_a_legacy_status_update_is_priced_by_its_own_time(tmp):
     events, meta = _PW.extract_events(path)
     report = _PW.compute_cache(meta, events=events)
 
-    assert _total(report) == 3.00
+    assert _category_cost(report, "TOTAL") == 3.00
     assert "Detected model: kimi-k3" in report
 
 
@@ -325,7 +312,7 @@ def test_explicit_rates_override_every_other_source(tmp):
     _events, meta = _PW.extract_events(path)
     rates = {"fresh": 1.0, "cache_read": 0.0, "cache_create": 0.0, "output": 2.0}
     report = _PW.compute_cache(meta, rates=rates)
-    assert _total(report) == 3.00 and "Detected model: kimi-k3" in report
+    assert _category_cost(report, "TOTAL") == 3.00 and "Detected model: kimi-k3" in report
     assert "fresh=$1.00  cache_read=$0.00  cache_create=$0.00  output=$2.00" in report
 
 
@@ -335,7 +322,7 @@ def test_rates_naming_some_keys_replace_only_those_of_the_records_own_rates(tmp)
     own = _PW.compute_cache(_PW.extract_events(path)[1])
     rest = own.split("  cache_read=", 1)[1].split("\n")[0]  # the model's own cache_read, cache_create and output rates
     assert f"fresh=$1.00  cache_read={rest}" in report
-    assert _total(report) == _total(own) - _category_cost(own, "Fresh input") + 1.00
+    assert _category_cost(report, "TOTAL") == _category_cost(own, "TOTAL") - _category_cost(own, "Fresh input") + 1.00
 
 
 @pytest.mark.parametrize("spec, entry", [("fresh=1,outptu=9", "outptu=9"), ("fresh=abc", "fresh=abc"), ("fresh=1,output", "output")])

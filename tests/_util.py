@@ -79,6 +79,18 @@ def linked_events(parser, tmp, records):
     return events, meta
 
 
+def report_row(report, prefix):
+    """The first report line starting with `prefix`, stripped."""
+    for line in report.splitlines():
+        if line.strip().startswith(prefix):
+            return line.strip()
+    raise AssertionError(f"no {prefix!r} row in report:\n{report}")
+
+
+def report_cost(report, label):
+    return float(report_row(report, label).split("$")[1].split()[0])
+
+
 def run_main(module, tmp, argv):
     """Call `module.main()` as `parse_session.py argv` with HOME/USERPROFILE in `tmp`.
 

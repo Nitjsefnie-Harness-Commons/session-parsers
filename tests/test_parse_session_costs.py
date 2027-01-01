@@ -12,6 +12,7 @@ import pytest
 import _util
 
 _PS = _util.load(_util.script("parse_session.py"))
+_category_cost = _util.report_cost
 M = 1_000_000
 _SONNET5_ALL = {"input_tokens": M, "cache_creation_input_tokens": 2 * M, "cache_read_input_tokens": M, "output_tokens": M,
                 "cache_creation": {"ephemeral_5m_input_tokens": M, "ephemeral_1h_input_tokens": M}}
@@ -59,13 +60,6 @@ def _report(tmp, rows):
 
 def _request_cost(report, n):
     return next(float(line.rsplit("$", 1)[1]) for line in report.splitlines() if f" req_{n} " in line)
-
-
-def _category_cost(report, label):
-    for line in report.splitlines():
-        if line.strip().startswith(label):
-            return float(line.split("$")[1].split()[0])
-    raise AssertionError(f"no {label!r} cost line in report:\n{report}")
 
 
 @pytest.mark.parametrize("row", _ROWS, ids=lambda row: f"{row[0]}@{row[1][:10]}")

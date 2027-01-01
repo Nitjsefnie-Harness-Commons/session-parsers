@@ -278,11 +278,9 @@ def test_reply_latency_pairs_follow_the_wait_rules(tmp, items, expected):
     assert [(dur, ev["line"], label) for dur, ev, label in pairs] == expected
 
 
-def _convo(specs, gap=100):
+def _convo(specs, gap=100, line=1, at=0.0):
     """Alternating prompt/reply events from (prompt, latency, model), `gap` apart."""
     events = []
-    at = 0.0
-    line = 1
     for prompt, dur, model in specs:
         events.append(_u(prompt, at, line, uuid=f"u{line}"))
         line += 1
@@ -600,16 +598,7 @@ def _word_rows(report):
 
 
 def _model_convo(specs, model, start_line=1, start_at=0.0, gap=100):
-    events = []
-    at = start_at
-    line = start_line
-    for prompt, dur in specs:
-        events.append(_u(prompt, at, line, uuid=f"u{line}"))
-        line += 1
-        events.append(_a("ok", at + dur, line, model=model))
-        line += 1
-        at += dur + gap
-    return events
+    return _convo([(prompt, dur, model) for prompt, dur in specs], gap, start_line, start_at)
 
 
 def test_reply_latency_words_needs_twice_min_count_samples(tmp):
