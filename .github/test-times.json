@@ -337,7 +337,8 @@
         1.38,
         4.52,
         4.39,
-        2.58
+        2.58,
+        6.13
       ],
       "tests/test_package_contract.py": [
         3.4,
@@ -354,7 +355,8 @@
         0.04
       ],
       "tests/test_parse_codex_filechange.py": [
-        0.01
+        0.01,
+        1.41
       ],
       "tests/test_parse_pi.py": [
         0.34,
@@ -370,7 +372,8 @@
         0.03
       ],
       "tests/test_parse_session_bg_tasks.py": [
-        0.08
+        0.08,
+        1.5
       ],
       "tests/test_parse_session_cli.py": [
         0.49,
@@ -380,7 +383,8 @@
         0.71
       ],
       "tests/test_parse_session_costs.py": [
-        0.02
+        0.02,
+        1.79
       ],
       "tests/test_parse_session_extract.py": [
         0.46,
