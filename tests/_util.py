@@ -82,7 +82,7 @@ def linked_events(parser, tmp, records):
 def run_main(module, tmp, argv):
     """Call `module.main()` as `parse_session.py argv` with HOME/USERPROFILE in `tmp`.
 
-    Returns (exit_code, stdout, stderr); exit_code is None without sys.exit.
+    Returns (exit_code, stdout, stderr); exit_code is None for success.
     """
     home_keys = ("HOME", "USERPROFILE")
     saved_argv = sys.argv
@@ -95,7 +95,7 @@ def run_main(module, tmp, argv):
             os.environ[key] = tmp
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             try:
-                module.main()
+                code = module.main() or None
             except SystemExit as exc:
                 code = exc.code
     finally:

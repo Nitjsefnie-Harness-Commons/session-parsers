@@ -49,7 +49,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-__version__ = "1.3.1"
+__version__ = "1.4.0"
 
 DEFAULT_ROOT = os.path.expanduser("~/.codex/sessions")
 
@@ -74,6 +74,7 @@ _requests = _sibling("_codex_requests")
 USAGE_KEYS, source_key, backfill_models, request_usage = (
     _requests.USAGE_KEYS, _requests.source_key, _requests.backfill_models, _requests.request_usage)
 _turns = _sibling("_codex_turns")
+_command = _sibling("_command")
 _wrong_types = _sibling("_wrong_types")
 _BAD_RECORD, _repairs = _wrong_types.BAD_RECORD, _wrong_types.Repairs(_wrong_types.CODEX, _requests.carry_models)
 
@@ -313,7 +314,7 @@ def extract_events(files, line_grep=None):
         try:
             handle = open(path, "r", encoding="utf-8", errors="replace")
         except OSError as exc:
-            print("warning: cannot read %s (%s)" % (path, exc), file=sys.stderr)
+            _command.note_unread(path, exc)
             continue
         with handle:
             for lineno, raw in enumerate(handle, 1):
@@ -1477,6 +1478,7 @@ def split_segments(argv):
     return segments
 
 
+@_command.command
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     segments = split_segments(argv)
@@ -1492,6 +1494,7 @@ def main(argv=None):
     t0 = time.time()
     files = resolve_target(head.rollout)
     events = extract_events(files, head.line_grep)
+    _command.stop_if_none_read(files)
     _repairs.reset()
     _repairs.run((events,), backfill_models, events)
     _repairs.run((events,), link_pairs, events)
@@ -1518,13 +1521,8 @@ def main(argv=None):
             print("===== %s =====" % (selected_mode(args) or "events"))
         try:
             _repairs.run((events,), run_segment, events, args, sys.stdout)
-        except SystemExit as exc:
-            print("segment error: %s" % exc, file=sys.stderr)
-            rc = rc or 2
-        except Exception as exc:  # one bad segment must not kill the chain
-            print("segment error: %s: %s" % (type(exc).__name__, exc),
-                  file=sys.stderr)
-            rc = rc or 2
+        except (Exception, SystemExit) as exc:  # one bad segment must not kill the chain
+            rc = rc or _command.segment_error(exc)
     if head.timing:
         print("total: %.2fs" % (time.time() - t0), file=sys.stderr)
     return rc

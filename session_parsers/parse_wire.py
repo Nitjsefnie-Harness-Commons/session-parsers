@@ -61,14 +61,12 @@ Examples:
     parse-wire <wire.jsonl> --path web/browse.py           # all events touching file
 """
 
-__version__ = "1.5.2"
+__version__ = "1.6.0"
 
 import functools
 import importlib
 import importlib.util
-import io
 import json
-import lzma
 import os
 import sys
 import argparse
@@ -79,7 +77,6 @@ from datetime import datetime, timezone, timedelta
 from collections import Counter, defaultdict
 from itertools import compress, repeat
 from operator import itemgetter
-from typing import TextIO
 
 
 def _sibling(name: str):
@@ -109,6 +106,7 @@ def _wire_reply_latency():
 
 
 _turns = _sibling("_wire_turns")
+_command = _sibling("_command")
 _wrong_types = _sibling("_wrong_types")
 _BAD_RECORD, _repairs = _wrong_types.BAD_RECORD, _wrong_types.Repairs(_wrong_types.WIRE)
 
@@ -116,14 +114,6 @@ _BAD_RECORD, _repairs = _wrong_types.BAD_RECORD, _wrong_types.Repairs(_wrong_typ
 # wire.jsonl files may be stored plain or transparently xz-compressed (the R2
 # bucket archives them per-object as `wire.jsonl.xz`). xz is stdlib (`lzma`),
 # so reading either form needs no third-party dependency.
-
-
-def _open_text(path) -> TextIO:
-    """Open a .jsonl or .jsonl.xz path as a UTF-8 text stream (drop-in for
-    open(path, encoding='utf-8')); xz handled transparently via stdlib lzma."""
-    if str(path).endswith(".xz"):
-        return io.TextIOWrapper(lzma.LZMAFile(path, "rb"), encoding="utf-8")
-    return open(path, encoding="utf-8")
 
 
 def _wire_file(d: Path):
@@ -615,7 +605,7 @@ def extract_events(wire_path: str) -> tuple[list[dict], list[dict]]:
     - events: conversational events (user/assistant/tool_call/tool_result/thinking)
     - meta_events: StatusUpdate, TurnBegin/TurnEnd, StepBegin, etc.
     """
-    with _open_text(wire_path) as f:
+    with _command.open_text(wire_path) as f:
         lines = list(f)
 
     fmt = _detect_format(lines)
@@ -1836,6 +1826,7 @@ def _merge_order(record: dict) -> tuple[bool, float]:
     return stamp is None, stamp.timestamp() if stamp else 0.0
 
 
+@_command.command
 def main():
     for stream in (sys.stdout, sys.stderr):
         reconfigure = getattr(stream, "reconfigure", None)
@@ -2069,8 +2060,7 @@ def main():
             print(f"No wire.jsonl files under {wire_path}", file=sys.stderr)
             sys.exit(1)
         t0 = time.perf_counter()
-        for f in files:
-            ev, me = extract_events(f)
+        for ev, me in _command.read_each(files, extract_events):
             events.extend(ev)
             meta_events.extend(me)
         _tick(
@@ -2081,7 +2071,7 @@ def main():
         _tick("sort by ts", t0)
     else:
         t0 = time.perf_counter()
-        events, meta_events = extract_events(wire_path)
+        events, meta_events = next(_command.read_each([wire_path], extract_events))
         _tick(
             f"extract_events ({len(events):,} ev / {len(meta_events):,} meta)", t0)
 

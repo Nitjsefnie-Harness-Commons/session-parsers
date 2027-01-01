@@ -1,6 +1,9 @@
 """A record of the wrong shape or a value of the wrong type costs at most itself, in every parser and its report modes."""
+import builtins
 import functools
 import os
+import subprocess
+import sys
 
 import _util
 import pytest
@@ -104,3 +107,53 @@ def test_a_wrong_cumulative_count_or_model_moves_no_tokens(tmp):
     _code, report, note = run("x", [1])
     assert "gpt-5" in report.splitlines()[2] and "          200 " in report.splitlines()[2], report
     assert note == "note: 2 values of the wrong type were ignored\n"
+
+
+@pytest.mark.parametrize("name", _CASES)
+def test_a_line_cut_inside_a_character_costs_only_itself(tmp, name):
+    """What a full disk or a killed writer leaves at the end of a transcript."""
+    parser, _modes, good, _bad = _CASES[name]
+    path = _util.write_jsonl(os.path.join(tmp, "s.jsonl"), good)
+    with open(path, "ab") as fh:
+        fh.write('{"type": "user", "text": "caf\u00e9'.encode()[:-1])
+    code, out, err = _util.run_main(_util.load(_util.script(f"{parser}.py")), tmp, [path, "--stats"])
+    assert not code and "SESSION STATISTICS" in out, err
+
+
+@pytest.mark.parametrize("parser", ["parse_session", "parse_wire", "parse_codex", "parse_pi"])
+def test_a_file_that_may_not_be_read_is_an_error_not_an_empty_session(tmp, monkeypatch, parser):
+    module, real = _util.load(_util.script(f"{parser}.py")), builtins.open
+    assert _util.run_main(module, tmp, [tmp, "--stats"])[0], "a directory without a session"
+    for folder in "ab":
+        os.mkdir(os.path.join(tmp, folder))
+        path = _util.write_jsonl(os.path.join(tmp, folder, "wire.jsonl"), [{}])
+
+    def refuse(file, *args, **kwargs):
+        if str(file) == path:
+            raise PermissionError(13, "Permission denied", path)
+        return real(file, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", refuse)    # root reads a file of mode 0
+    for target in (path, tmp):  # a directory's other files are still reported
+        code, out, err = _util.run_main(module, tmp, [target, "--stats"])
+        assert (code, err, "SESSION STATISTICS" in out) == (1, f"error: cannot read {path}: Permission denied\n", target == tmp)
+
+
+@pytest.mark.parametrize("parser", ["parse_session", "parse_wire", "parse_codex"])
+def test_an_output_file_that_cannot_be_written_is_one_error_line(tmp, parser):
+    path, output = _util.write_jsonl(os.path.join(tmp, "s.jsonl"), [{}]), os.path.join(tmp, "none", "x")
+    code, out, err = _util.run_main(_util.load(_util.script(f"{parser}.py")), tmp, [path, "--stats", "-o", output])
+    told = f"{code}\n{err}" if isinstance(code, str) else err
+    assert code and not out and told.count("none") == 1 and "Traceback" not in told
+
+
+@pytest.mark.parametrize("name", _CASES)
+def test_a_reader_that_has_seen_enough_ends_the_report_quietly(tmp, name):
+    """`parse-session FILE --timeline | head`"""
+    parser, _modes, good, _bad = _CASES[name]
+    path = _util.write_jsonl(os.path.join(tmp, "s.jsonl"), good)
+    read, write = os.pipe()
+    os.close(read)
+    run = subprocess.run([sys.executable, _util.script(f"{parser}.py"), path, "--timeline"], stdout=write, stderr=subprocess.PIPE, text=True, check=False, timeout=120)
+    os.close(write)
+    assert (run.stderr, run.returncode) == ("", 0)

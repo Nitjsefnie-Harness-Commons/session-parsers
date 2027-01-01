@@ -52,7 +52,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-__version__ = "1.0.1"
+__version__ = "1.1.0"
 
 DEFAULT_ROOT = os.path.expanduser("~/.pi/agent/sessions")
 
@@ -70,6 +70,7 @@ def _sibling(name: str):
     return module
 
 
+_command = _sibling("_command")
 _wrong_types = _sibling("_wrong_types")
 _BAD_RECORD, _repairs = _wrong_types.BAD_RECORD, _wrong_types.Repairs(_wrong_types.PI)
 
@@ -154,7 +155,8 @@ def extract_events(files, line_grep=None):
     for path in files:
         try:
             handle = open(path, encoding="utf-8", errors="replace")
-        except OSError:
+        except OSError as exc:
+            _command.note_unread(path, exc)
             continue
         with handle:
             for lineno, line in enumerate(handle, 1):
@@ -251,7 +253,9 @@ def resolve_target(target):
     directory (recursively joined, sorted by name)."""
     path = Path(target)
     if path.is_dir():
-        return sorted(str(p) for p in path.rglob("*.jsonl"))
+        if files := sorted(str(p) for p in path.rglob("*.jsonl")):
+            return files
+        raise SystemExit("error: no .jsonl under %s" % target)
     if path.is_file():
         return [str(path)]
     # A bare session id: search the default root for a file carrying it.
@@ -648,6 +652,7 @@ def split_segments(argv):
     return segments
 
 
+@_command.command
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     segments = split_segments(argv)
@@ -662,6 +667,7 @@ def main(argv=None):
 
     files = resolve_target(head.session)
     events = extract_events(files, head.line_grep)
+    _command.stop_if_none_read(files)
     _repairs.reset()
 
     rc = 0
@@ -683,13 +689,8 @@ def main(argv=None):
             print("===== %s =====" % (selected_mode(args) or "events"))
         try:
             run_segment(events, args, sys.stdout)
-        except SystemExit as exc:
-            print("segment error: %s" % exc, file=sys.stderr)
-            rc = rc or 2
-        except Exception as exc:  # one bad segment must not kill the chain
-            print("segment error: %s: %s" % (type(exc).__name__, exc),
-                  file=sys.stderr)
-            rc = rc or 2
+        except (Exception, SystemExit) as exc:  # one bad segment must not kill the chain
+            rc = rc or _command.segment_error(exc)
     return rc
 
 
