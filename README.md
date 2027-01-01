@@ -4,15 +4,28 @@ Transcript parsers for Claude Code, Kimi, Codex and Pi agent sessions.
 
 ## Install
 
+Needs Python 3.14 or newer (`python3 --version`) and `curl`. Where `python3`
+is older, put the newer one's name, such as `python3.14`, in the block below.
+
 Not on PyPI. Every release publishes the wheel with a `SHA256SUMS` file beside
-it, and checking against it is the point: fetching "the newest release" is
-otherwise a promise about a URL, not about the artifact CI built.
+it. The block downloads both from the latest release, checks the wheel against
+the file and installs it into a virtual environment of its own:
 
 ```sh
-gh release download v1.0.1 --repo Nitjsefnie-Harness-Commons/session-parsers
-sha256sum -c SHA256SUMS
-pip install ./session_parsers-1.0.1-py3-none-any.whl
+release=https://github.com/Nitjsefnie-Harness-Commons/session-parsers/releases/latest/download
+venv=~/.local/share/session-parsers
+curl -fLO "$release/SHA256SUMS" &&
+  wheel=$(awk '{print $2}' SHA256SUMS) &&
+  curl -fLO "$release/$wheel" &&
+  sha256sum -c SHA256SUMS &&
+  python3 -m venv "$venv" &&
+  "$venv/bin/pip" install "./$wheel"
 ```
+
+- **Run:** the commands are in `~/.local/share/session-parsers/bin`; add it to
+  your `PATH`.
+- **Update:** run the block again.
+- **Remove:** `rm -r ~/.local/share/session-parsers`.
 
 | Tool | Reads |
 |---|---|
@@ -24,6 +37,34 @@ pip install ./session_parsers-1.0.1-py3-none-any.whl
 Each takes `--help`, and each reports its own version with `--version`. A
 file that cannot be read or written is one error line and a non-zero exit
 code; a directory's other files are still reported.
+
+`parse-session <file> --stats` on a short session:
+
+```text
+SESSION STATISTICS
+========================================
+Start:      2026-12-01 10:00:00 UTC  (event span)
+End:        2026-12-01 10:00:46 UTC  (event span)
+Duration:   0m 46s  (wall, event span)
+Req start:  2026-12-01 10:00:06 UTC
+Req end:    2026-12-01 10:00:46 UTC
+Req span:   0m 40s  (wall, request span)
+Events:     10
+User msgs:  1
+Prompts:    1
+Asst msgs:  1
+Thinking:   0
+Tool calls: 4
+Results:    4 (0 errors)
+
+TOOL USAGE:
+  Bash                    2
+  Read                    1
+  Edit                    1
+
+NOTABLE GAPS (>10s):
+  L5->L6     16.0s  [stall]  RESULT Read  ->  TOOL Edit
+```
 
 `parse-session --cache` prices each request the way claudit does, at the
 rates for its own model, timestamp and serving provider (`message.provider`)
