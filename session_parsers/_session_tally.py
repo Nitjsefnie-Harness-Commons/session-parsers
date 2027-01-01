@@ -59,7 +59,7 @@ def tally(meta_events: list[dict], pricing: ModuleType, parse_timestamp: Callabl
         request["provider"] = request["provider"] or pricing.request_provider(m.get("provider"))
         request["searches"] += pricing.web_searches(m["usage"])
 
-    costs = dict.fromkeys(CATEGORIES, 0.0)
+    costs: dict[str, float] = dict.fromkeys(CATEGORIES, 0.0)
     fallbacks: dict[str, str] = {}
     for r in requests.values():
         # Unsplit writes are priced at the 1h rate, so the tables show them in that column.
