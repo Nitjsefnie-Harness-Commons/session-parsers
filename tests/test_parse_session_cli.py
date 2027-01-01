@@ -606,27 +606,19 @@ def test_split_argv_on_and_keeps_empty_segments(tmp):
 
 def test_active_mode_flags_lists_every_active_mode(tmp):
     """--hook-event is the hooks mode, alone or with --hooks."""
-    for flags, want in (({}, []), ({"stats": True, "latency": True}, ["stats", "latency"]),
-                        ({"hook_event": "Stop"}, ["hooks"]),
-                        ({"hooks": True, "hook_event": "Stop"}, ["hooks"])):
+    for flags, want in (({}, []), ({"stats": True, "latency": True}, ["stats", "latency"]), ({"hook_event": "Stop"}, ["hooks"]), ({"hooks": True, "hook_event": "Stop"}, ["hooks"])):
         assert _PS._active_mode_flags(_ns(**flags)) == want, flags
 
 
 def test_segment_label_reads_as_typed(tmp):
     """Short-circuit flags win; a mode reads in its CLI spelling, not bg_tasks."""
-    for flags, want in (({"version": True, "stats": True}, "--version"),
-                        ({"cheat_sheet": True, "version": True}, "--cheat-sheet"),
-                        ({"bg_tasks": True}, "--bg-tasks"),
-                        ({"hook_event": "Stop"}, "--hooks"),
-                        ({"tools": True, "user": True}, "--tools+--user"),
-                        ({}, "(default)")):
+    for flags, want in (({"version": True, "stats": True}, "--version"), ({"cheat_sheet": True, "version": True}, "--cheat-sheet"), ({"bg_tasks": True}, "--bg-tasks"),
+                        ({"hook_event": "Stop"}, "--hooks"), ({"tools": True, "user": True}, "--tools+--user"), ({}, "(default)")):
         assert _PS._segment_label(_ns(**flags)) == want, flags
 
 
 def _segment_events():
-    return [_call("Bash", line=1, second=1, command="echo alpha"),
-            _call("Read", line=2, second=2, file_path="/repo/beta.py"),
-            _user("hello", line=3, second=3)]
+    return [_call("Bash", line=1, second=1, command="echo alpha"), _call("Read", line=2, second=2, file_path="/repo/beta.py"), _user("hello", line=3, second=3)]
 
 
 def test_run_segment_dispatches_the_selected_mode(tmp):

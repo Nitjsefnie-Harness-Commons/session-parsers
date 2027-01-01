@@ -1,0 +1,491 @@
+"""Lists, compound commands, wrappers, substitutions and `bash -c` bodies of the shell model, ported from claudit.
+
+The commands inside run for real, so each scans as a segment of its own. What may not have run, or ran in a
+subshell, leaves the cwd and the names it set unknown.
+"""
+import importlib
+import importlib.util
+import posixpath
+import re
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+
+def _sibling(name: str):
+    if __package__:
+        return importlib.import_module(f"{__package__}.{name}")
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(f"{name}.py"))
+    if spec is None or spec.loader is None:
+        raise ImportError(f"no {name}.py beside {__file__}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_words = _sibling("_shell_words")
+_segments = _sibling("_shell_segments")
+ShellWord = _words.ShellWord
+ASSIGN, LEADS, MAX_NESTED_GROUP_DEPTH, cd_operands, matching_paren = (
+    _segments.ASSIGN, _segments.LEADS, _segments.MAX_NESTED_GROUP_DEPTH, _segments.cd_operands, _segments.matching_paren)
+
+_SHELL_PROGS = ("sh", "bash", "zsh", "dash", "ksh", "ash")
+_INLINE_FLAGS = ("-c", "-lc", "-ic", "-lic")
+_Mark = tuple[str | None, int, int]  # cwd, len(assigned), moves
+
+
+class ListState:
+    """Marks of one and-or list: opened, first element done, current element."""
+
+    def __init__(self, state: Any) -> None:
+        self.state = state
+        self.opened: _Mark = (None, 0, 0)
+        self.first: _Mark | None = None
+        self.element: _Mark = self.opened
+        self.command = self.moves = 0
+        self.piped = self.tail = False
+        self.open()
+
+    def mark(self) -> _Mark:
+        return self.state.base, len(self.state.assigned), self.state.moves
+
+    def open(self) -> None:
+        self.opened = self.mark()
+        self.first, self.tail = None, False
+        self.next_element()
+
+    def next_element(self) -> None:
+        self.element = self.mark()
+        self.command, self.piped = self.element[1], False
+
+    def forget(self, start: int) -> None:
+        assigned = self.state.assigned
+        self.state.env.update(dict.fromkeys(assigned[start:]))
+        del assigned[start:]
+
+    def lastpipe(self) -> bool:
+        text = self.state.text
+        text[0] = "lastpipe" if "lastpipe" in text[0] else ""
+        return bool(text[0])
+
+    def step(self, op: str) -> None:
+        """Settle what `op` ends, before the next command runs."""
+        state = self.state
+        if op in ("|", "|&") or self.piped:
+            self.forget(self.command)
+            if op in ("|", "|&"):
+                state.base = self.element[0]
+                self.command, self.moves, self.piped = len(state.assigned), state.moves, True
+                return
+            # `shopt -s lastpipe` runs the last command in this shell
+            state.base = None if state.moves > self.moves and self.lastpipe() else self.element[0]
+        if self.tail:
+            state.base = None if state.moves > self.element[2] else state.base
+            self.forget(self.element[1])
+        if self.first is None:
+            self.first = self.mark()
+        if op == "&":
+            state.base = self.opened[0]
+            self.forget(self.opened[1])
+            self.open()
+        elif op not in ("&&", "||"):
+            base, names, moves = self.first
+            state.base = base if state.moves == moves else None
+            self.forget(names)
+            self.open()
+        else:
+            if op == "||" and not self.tail:
+                self.tail = True
+                state.base = self.opened[0] if state.moves == self.opened[2] else None
+                self.forget(self.first[1])
+            self.next_element()
+
+
+def run_list(state: Any, segments: list[list[str]], ops: list[str | None]) -> None:
+    lists = ListState(state)
+    for segment, op in zip(segments, ops):
+        if op is not None:
+            lists.step(op)
+        state.segment(segment)
+
+
+def for_words(tokens: list[ShellWord], i: int) -> tuple[list[ShellWord] | None, int]:
+    """The literal words of the `for` header at tokens[i], else None, and the index past its word list."""
+    j = i + 2
+    if j >= len(tokens) or tokens[j].operator or tokens[j] != "in":
+        return None, j
+    j += 1
+    words: list[ShellWord] = []
+    while j < len(tokens) and not tokens[j].operator:
+        words.append(tokens[j])
+        j += 1
+    if not all(w.literal for w in words):
+        return None, j
+    return words, j
+
+
+# Text without any of these takes the plain segment loop.
+NEEDS_WALK = re.compile(r"\$\(|(?<![^\s;&|({])!\s|(?<![\w.-])(?:if|while|until|for|select|case|sudo|env"
+                        r"|time|nohup|nice|timeout|(?:ba|z|da|k|a)?sh)(?![\w.-])"
+                        r"|(?<![^\s;&|<>()])\{(?![^\s;&|<>()])")
+
+_OPENERS = frozenset({"if", "while", "until"})
+_CLOSERS = frozenset({"fi", "done", "}"})
+_LOOPS = frozenset({"for", "select"})
+_KEYWORDS = LEADS | _CLOSERS | _LOOPS
+_LOOPED = frozenset({"while", "until"}) | _LOOPS
+_OWNERS = dict.fromkeys(("then", "elif", "else", "fi"), frozenset({"if"})) | dict.fromkeys(("do", "done"), _LOOPED) | {"}": frozenset("{")}
+_LATE = frozenset({"for", "select", "function"})  # if/while/until cut at their then/do
+_LISTED = frozenset({";", "&&", "||", "|", "|&", "&", "(", "{"})
+_EXITS = frozenset({"break", "continue", "exit", "return"})
+MAX_LOOP_ITERATIONS = 16  # product over enclosing loops
+WALK_FLOOR = 65_536  # tokens nested walks may add to the text's length
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_ORDINARY = ShellWord("")
+
+
+def _reserved(seg: list[ShellWord], k: int) -> ShellWord:
+    """seg[k], or an ordinary word when quoted."""
+    return seg[k] if k < len(seg) and not seg[k].quoted else _ORDINARY
+
+
+def _past_lead(seg: list[ShellWord], k: int) -> int:
+    """Past a reserved word and the options of `time`."""
+    timed = seg[k] == "time"
+    k += 1
+    while timed and seg[k:k + 1] in (["-p"], ["--"]):
+        k += 1
+    return k
+
+
+def _unopened(seg: list[ShellWord], k: int) -> bool:
+    """A compound past seg's leading reserved words, outside `( … )`: no frame opens for it."""
+    pair = seg[k + 1:k + 3]
+    if (pair == ["(", ")"] and all(w.operator for w in pair)
+            and not seg[k].operator and not seg[k].expansion.endswith(("$", "="))):
+        return True  # `NAME ( )`, not `x=$()` or `a=()`
+    depth = 0
+    for word in seg[k:]:
+        if word.operator:
+            depth += (word == "(") - (word == ")" and depth > 0)
+            if word == "{" and not depth:
+                return True
+        elif not depth and not word.quoted and word in _LATE:
+            return True
+    return False
+
+
+# Wrapper: (its flags, its options taking a value); the wrapped command follows.
+_WRAPPERS = {
+    "sudo": ("AbEHknPS", "CghprTtUu"), "env": ("0iv", "u"), "time": ("p", ""),
+    "nohup": ("", ""), "nice": ("0123456789", "n"), "timeout": ("v", "ks"),
+}
+
+
+_TRIGGERS = _OPENERS | _LOOPS | _WRAPPERS.keys() | {"case", "!"}
+
+
+def confirms_walk(tokens: list[ShellWord]) -> bool:
+    """A NEEDS_WALK hit outside quotes, else the plain loop: `grep 'for x'` runs no compound."""
+    for idx, tok in enumerate(tokens):
+        if tok.operator:
+            if tok == "{":
+                return True
+        elif not tok.literal and ("$(" in tok.expansion or tok.expansion.endswith("$")):
+            return True
+        elif not tok.quoted and ((name := posixpath.basename(tok)) in _TRIGGERS or (
+                name in _SHELL_PROGS and next(iter(tokens[idx + 1:idx + 2]), "") in _INLINE_FLAGS)):
+            return True
+    return False
+
+
+def _wrapped_start(segment: list[str], at: int, name: str, flags: str, valued: str) -> int | None:
+    idx = at + 1
+    while idx < len(segment) and len(word := segment[idx]) > 1 and word.startswith("-"):
+        idx += 1
+        if word == "--":
+            break
+        for pos, char in enumerate(word[1:], 2):
+            if char in valued:
+                idx += pos == len(word)
+                break
+            if char not in flags:
+                return None
+    idx += name == "timeout"
+    while name in ("sudo", "env", "time") and idx < len(segment) and ASSIGN.match(segment[idx]):
+        idx += 1
+    return idx
+
+
+def wrapped_command(state: Any, segment: list[str]) -> list[str]:
+    """Past each wrapper with known options; a `bash -c` body scans nested."""
+    at = 0
+    while at < len(segment) and (spec := _WRAPPERS.get(name := posixpath.basename(segment[at]))):
+        start = _wrapped_start(segment, at, name, *spec)
+        if start is None or start >= len(segment) or getattr(segment[start], "operator", False):
+            break
+        at = start
+    segment = segment[at:]
+    if at and cd_operands(posixpath.basename(segment[0]), segment[1:]) is not None:
+        return [_ORDINARY, *segment[1:]]  # a child's cd; its redirects still open
+    if (len(segment) > 2 and posixpath.basename(segment[0]) in _SHELL_PROGS
+            and segment[1] in _INLINE_FLAGS and getattr(segment[2], "literal", False)):
+        if state.depth >= MAX_NESTED_GROUP_DEPTH:
+            return segment
+        nested = state.nested()
+        nested.env = {}  # the child sees only exported names, which are not tracked
+        nested.run(_words.shell_tokens(segment[2], recover_braces=True))
+        state.absorb(nested)
+    return segment
+
+
+def substitutions(segment: list[str]) -> tuple[list[str], list[list[ShellWord]]] | None:
+    """The segment with each `$( … )` cut to its `$` word (a word glued to the
+    close joins it), and their commands; None when one is unclosed."""
+    outer: list[str] = []
+    inners: list[list[ShellWord]] = []
+    glued = False
+    idx = 0
+    while idx < len(segment):
+        tok = segment[idx]
+        nxt = segment[idx + 1] if idx + 1 < len(segment) else ""
+        if (not getattr(tok, "operator", False) and getattr(tok, "expansion", tok).endswith("$")
+                and getattr(nxt, "operator", False) and nxt == "(" and not getattr(nxt, "double_paren", False)):
+            close = matching_paren(segment, idx + 1)
+            if close is None:
+                return None
+            inners.append(segment[idx + 2:close])
+            if not glued:
+                outer.append(tok)
+            glued = getattr(segment[close], "glued", False)
+            idx = close + 1
+            continue
+        if not glued:
+            outer.append(tok)
+        glued = False
+        idx += 1
+    return outer, inners
+
+
+def _command_end(seg: list[ShellWord], k: int) -> int | None:
+    """Where a closer, `( … )` or `[[ … ]]` at seg[k] ends."""
+    word = _reserved(seg, k)
+    if word == "(":
+        return matching_paren(seg, k)
+    if word == "[[":
+        return next((j for j in range(k, len(seg)) if _reserved(seg, j) == "]]"), None)
+    return k if word in _CLOSERS else None
+
+
+def _parted(segments: list[list[ShellWord]], ops: list[str | None]) -> tuple[list[list[ShellWord]], list[str | None]]:
+    """A reserved word right after a closer, `( … )` or `[[ … ]]` starts a segment, as after `;`."""
+    parted: list[list[ShellWord]] = []
+    before: list[str | None] = []
+    for seg, op in zip(segments, ops):
+        start = k = 0
+        while k < len(seg):
+            if _reserved(seg, k) in LEADS:
+                k = _past_lead(seg, k)
+                continue
+            end = _command_end(seg, k)
+            if end is None or _reserved(seg, end + 1) not in _KEYWORDS:
+                break
+            k = end + 1
+            parted.append(seg[start:k])
+            before.append(op)
+            start, op = k, ";"
+        parted.append(seg[start:])
+        before.append(op)
+    return parted, before
+
+
+class _Unknown(dict[str, str | None]):
+    """A cut scan's names: each one set holds an unknown value."""
+
+    def __init__(self, before: Mapping[str, str | None]) -> None:
+        super().__init__()
+        self.before = before
+
+    def __contains__(self, key: object) -> bool:
+        return dict.__contains__(self, key) or key in self.before
+
+    def __missing__(self, key: str) -> None:
+        if key not in self.before:
+            raise KeyError(key)
+
+    def __setitem__(self, key: str, value: str | None) -> None:
+        super().__setitem__(key, None)
+
+    def update(self, *args: Any, **kwargs: Any) -> None:
+        super().update(dict.fromkeys(dict(*args, **kwargs)))
+
+
+class _Walk:
+    """Frames hold each open compound's opening cwd and the list it stands in."""
+
+    def __init__(self, state: Any, segments: list[list[ShellWord]], ops: list[str | None],
+                 frames: list[tuple[str, str | None, bool, int, bool, ListState]] | None = None) -> None:
+        self.state = state
+        self.segments = segments
+        self.ops = ops
+        self.frames = [] if frames is None else frames
+        self.lists = ListState(state)
+
+    def run(self) -> None:
+        i = 0
+        while i < len(self.segments):
+            i = self.segment(i)
+
+    def segment(self, i: int) -> int:
+        seg = self.segments[i]
+        self.step(self.ops[i])
+        k = 0
+        while (word := _reserved(seg, k)) in _KEYWORDS and word.operator == (word in ("{", "}")):
+            if word in _OWNERS and not (self.frames and self.frames[-1][0] in _OWNERS[word]):
+                self.unopened()
+                if word in _CLOSERS and k == 0:
+                    break
+            elif word in _CLOSERS and k == 0:
+                self.close(seg)
+                return i + 1
+            elif word in _LOOPS:
+                return self.loop(i, k)
+            elif word in _OPENERS or word == "{":
+                self.open(word, word == "{")
+            elif word in ("then", "do", "elif", "else"):
+                self.branch(word)
+            k = _past_lead(seg, k)
+        if _unopened(seg, k):
+            self.unopened()
+        if k < len(seg):
+            self.scan(seg[k:])
+        return i + 1
+
+    def step(self, op: str | None) -> None:
+        """After a cut no list restores anything."""
+        if isinstance(self.state.env, _Unknown):
+            self.state.base = None
+        elif op is not None:
+            self.lists.step(op)
+
+    def open(self, word: str, certain: bool) -> None:
+        self.frames.append((word, self.state.base, certain, len(self.state.assigned), False, self.lists))
+        self.lists = ListState(self.state)
+
+    def unopened(self) -> None:
+        """Structure this walk did not open: no earlier frame places a closer."""
+        self.frames.clear()
+        self.state.base = None
+        if not isinstance(self.state.env, _Unknown):
+            self.state.env = _Unknown(self.state.env)
+
+    def scan(self, seg: list[ShellWord]) -> None:
+        self.state.segment(seg)
+
+    def branch(self, word: str) -> None:
+        kind, opened, certain, start, _, outer = self.frames[-1]
+        if word in ("elif", "else"):
+            self.lists.forget(start)
+        if self.state.base != opened:
+            self.frames[-1] = (kind, opened, certain, start, True, outer)
+            if word in ("elif", "else"):
+                self.state.base = None
+        self.lists.open()
+
+    def close(self, seg: list[ShellWord]) -> None:
+        """The closer's redirects open, and expand, as the compound opened."""
+        _, opened, certain, start, moved, self.lists = self.frames.pop()
+        if not certain or not all(word.literal for word in seg[1:]):
+            self.lists.forget(start)
+        after = self.state.base if certain or (self.state.base == opened and not moved) else None
+        self.state.base = opened
+        self.scan(seg)
+        self.state.base = after
+
+    def done(self, i: int) -> int | None:
+        """Index of the `done` closing the loop whose header is segment i."""
+        depth = 0
+        for j in range(i + 1, len(self.segments)):
+            for k in range(len(self.segments[j])):
+                word = _reserved(self.segments[j], k)
+                if word not in _KEYWORDS:
+                    break
+                if word == "done" and k == 0:
+                    if depth == 0:
+                        return j
+                    depth -= 1
+                if word in _LOOPS or word in ("while", "until"):
+                    depth += 1
+                    if depth > MAX_NESTED_GROUP_DEPTH:
+                        return None
+                    if word in _LOOPS:
+                        break
+        return None
+
+    def loop(self, i: int, k: int) -> int:
+        """A literal `for` unrolls with its name bound; any other loop leaves it unknown."""
+        seg = self.segments[i]
+        close = matching_paren(seg, k + 1) if _reserved(seg, k + 1) == "(" else None
+        if (close is not None and _reserved(seg, close + 1) in ("{", "do")  # `for ((…)) {`
+                or any(_reserved(body, 0) == "{" for body in self.segments[i + 1:i + 2])):
+            self.unopened()
+            return i + 1
+        self.state.unbind_arithmetic(seg)
+        name = str(seg[k + 1]) if k + 1 < len(seg) and seg[k + 1].isidentifier() else ""
+        words = for_words(seg, k)[0] if seg[k] == "for" and name else None
+        if words and any(w.tilde or getattr(w, "brace_raw", None) is not None for w in words):
+            words = None  # the values expand at runtime
+        end = self.done(i) if words is not None else None
+        outer = self.state.repeats
+        body = self.segments[i + 1:end] if end is not None else []
+        cost = len(words or ()) * sum(map(len, body))
+        if end is None or outer * max(len(words or ()), 2) > MAX_LOOP_ITERATIONS or not all(
+                _EXITS.isdisjoint(s) for s in body) or cost > self.state.walk_budget[0]:
+            # `for ((…))` assigns names in its header.
+            self.state.env.update(dict.fromkeys([name] if name else _NAME.findall(" ".join(seg[k + 1:]))))
+            self.open(seg[k], False)
+            return i + 1
+        self.state.repeats = outer * max(len(words or ()), 2)
+        self.state.walk_budget[0] -= cost
+        self.open(seg[k], True)
+        for word in words or ():
+            self.state.env[name] = str(word)
+            self.state.assigned.append(name)
+            turn = _Walk(self.state, body, self.ops[i + 1:end], self.frames)
+            turn.run()
+            turn.step(self.ops[end])
+        self.lists.open()  # the `done` steps the last pass's operator again
+        self.state.repeats = outer
+        return end
+
+
+def _before_case(tokens: list[ShellWord]) -> list[ShellWord]:
+    """Tokens before the first `case` in command position, open groups closed."""
+    lead = True
+    for idx, tok in enumerate(tokens):
+        prior = tokens[idx - 1] if idx else _ORDINARY
+        if getattr(tok, "operator"):  # a function header's `( )` also leads
+            lead = tok in _LISTED or (tok == ")" and prior == "(" and getattr(prior, "operator"))
+        elif lead and tok == "case" and not getattr(tok, "quoted"):
+            depth = sum((t == "(") - (t == ")") for t in tokens[:idx] if t.operator)
+            return tokens[:idx] + [ShellWord(")", operator=True)] * max(depth, 0)
+        else:
+            timed = tok in ("-p", "--") and prior in ("time", "-p", "--")
+            named = tok in ("function", "coproc") or (prior in ("function", "coproc") and not getattr(prior, "quoted"))
+            lead = lead and not getattr(tok, "quoted") and (tok in LEADS or timed or named)
+    return tokens
+
+
+def refused(state: Any, name: str, words: list[str]) -> None:
+    """A refused `cd` still runs."""
+    if cd_operands(name, words) is not None:
+        state.change_directory([])
+
+
+def walk(state: Any, tokens: list[ShellWord]) -> None:
+    if len(tokens) > state.walk_budget[0]:
+        return  # shortcut: a scan past the budget books nothing; raise WALK_FLOOR if real commands reach it
+    state.walk_budget[0] -= len(tokens)
+    if "case" in tokens:
+        tokens = _before_case(tokens)
+    _Walk(state, *_parted(*_segments.segments(tokens))).run()

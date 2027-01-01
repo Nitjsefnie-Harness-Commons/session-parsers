@@ -8,6 +8,8 @@ import importlib
 import importlib.util
 import posixpath
 import re
+from collections import ChainMap
+from collections.abc import Iterable, MutableMapping
 from pathlib import Path
 
 
@@ -23,9 +25,10 @@ def _sibling(name: str):
 
 
 _words = _sibling("_shell_words")
+_segments = _sibling("_shell_segments")
+_compound = _sibling("_shell_compound")
 _paths = _sibling("_shell_paths")
 _targets = _sibling("_shell_targets")
-_python = _sibling("_shell_python")
 _scripts = _sibling("_shell_scripts")
 ShellWord = _words.ShellWord
 
@@ -34,10 +37,11 @@ MAX_COMMAND_CHARS = 1_000_000
 MAX_EXPANSION_CHARS = MAX_COMMAND_CHARS
 MAX_SCAN_EXPANSION_CHARS = 4 * MAX_COMMAND_CHARS
 _VAR_REF = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
+_CD_OPTION = re.compile(r"-[LPe]+|--")
 _EXPANDED_COMMANDS = frozenset({"sed", "cp", "install", "mv", "mkdir", "mktemp", "git", "gh"}) | _targets.WRITE_TARGET_COMMANDS
 
 
-def _expansion_size(token: str, env: dict[str, str | None], source: str) -> tuple[int | None, bool]:
+def _expansion_size(token: str, env: MutableMapping[str, str | None], source: str) -> tuple[int | None, bool]:
     """(length of the expanded word or None when it cannot be known, whether it references a variable)."""
     length = 0
     cursor = 0
@@ -60,13 +64,20 @@ def _expansion_size(token: str, env: dict[str, str | None], source: str) -> tupl
 class _Scan:
     """One command's running state: the cwd as `cd` moves it, the variables it assigned, and its writes."""
 
-    def __init__(self, cwd: str, depth: int = 0) -> None:
-        self.base: str | None = cwd or ""
+    def __init__(self, cwd: str | None, text: list[str], depth: int = 0, heredocs: dict | None = None) -> None:
+        self.base = cwd
+        self.text = text  # shared with nested scans, as are the heredoc bodies and the walk budget
         self.depth = depth
-        self.env: dict[str, str | None] = {}
+        self.heredocs = heredocs or {}
+        self.walks_compounds = self.arithmetic = False
+        self.repeats = 1  # unrolled loop iterations enclosing this scan
+        self.env: MutableMapping[str, str | None] = {}
+        self.assigned: list[str] = []  # names given a value, in order
+        self.walk_budget = [0]  # tokens left to walk
+        self.moves = 0  # cd-like calls
         self.expansion_chars = 0
         self.expansion_budget_exceeded = False
-        self.writes: list[str] = []
+        self.writes: dict[str, None] = {}
 
     def _reserve(self, size: int) -> bool:
         if self.expansion_budget_exceeded:
@@ -78,7 +89,9 @@ class _Scan:
         return True
 
     def expand(self, token: str) -> str | None:
-        """`token` with each `$VAR` this command assigned substituted; None when any other `$` survives."""
+        """`token` with each `$VAR` this command assigned substituted; None when any other `$` or a `~` survives."""
+        if getattr(token, "tilde", False):
+            return None
         if getattr(token, "literal", False):
             return str(token)
         if self.expansion_budget_exceeded:
@@ -100,15 +113,16 @@ class _Scan:
         builtin_lead = False
         while idx < len(segment):
             tok = segment[idx]
-            if tok in _words.DECLARATION_BUILTINS and "=" not in tok:
+            if tok in _segments.DECLARATION_BUILTINS and "=" not in tok:
                 builtin_lead = True
             elif not (builtin_lead and tok.startswith("-")):
                 if tok.startswith("-") or "=" not in tok.split("/")[0]:
                     break
-                if m := _words.ASSIGN.match(tok):
+                if m := _segments.ASSIGN.match(tok):
                     value = ShellWord(m.group(2), getattr(tok, "literal", True))
                     value.expansion = getattr(tok, "expansion", tok)[m.start(2):]
-                    self.env[m.group(1)] = self.expand(value)
+                    self.env[m.group(1)] = None if getattr(tok, "tilde", False) else self.expand(value)
+                    self.assigned.append(m.group(1))
             idx += 1
         rest = segment[idx:]
         return None if builtin_lead and rest else rest
@@ -118,72 +132,112 @@ class _Scan:
         if not expanded or expanded in _words.NULL_SINKS:
             return
         resolved = _paths.resolve_target(expanded, self.base)
-        if resolved is not None and resolved not in self.writes:
-            self.writes.append(resolved)
+        if resolved is not None:
+            self.writes[resolved] = None
 
-    def _nested(self) -> "_Scan":
-        nested = _Scan(self.base or "", self.depth + 1)
-        nested.env = dict(self.env)
+    def add_each(self, paths: Iterable[str]) -> None:
+        for path in paths:
+            self.add(path)
+
+    def nested(self) -> "_Scan":
+        nested = _Scan(self.base, self.text, self.depth + 1, self.heredocs)
+        nested.env = ChainMap({}, self.env)  # a copy per substitution is quadratic
+        nested.walks_compounds, nested.arithmetic = self.walks_compounds, self.arithmetic
+        nested.repeats, nested.walk_budget = self.repeats, self.walk_budget
         return nested
 
-    def segment(self, raw_segment: list[str]) -> None:
-        body = raw_segment
-        if body and _words.is_operator(body[0]) and body[0] == "{":
-            body = body[1:]
+    def run(self, tokens: list[str]) -> None:
+        if self.walks_compounds:
+            _compound.walk(self, tokens)
+            return
+        segments, ops = _segments.segments(tokens)
+        _compound.run_list(self, segments, ops)
+
+    def absorb(self, nested: "_Scan") -> None:
+        self.writes.update(nested.writes)
+
+    def unbind_arithmetic(self, words: list[str]) -> None:
+        if self.arithmetic:
+            self.env.update(dict.fromkeys(_segments.arithmetic_assigned_names(words)))
+
+    def segment(self, body: list[str]) -> None:
+        self.unbind_arithmetic(body)
         if body and _words.is_operator(body[0]) and body[0] == "(":
             self._subshell(body)
             return
-        if (capture := _words.capture_split(body)) is not None:
+        if (capture := _segments.capture_split(body)) is not None:
             self._captured(*capture)
+            self.strip_env_prefix(body[len(capture[0]):len(capture[0]) + 1])  # the name holds runtime output
             return
+        if self.walks_compounds:
+            if (split := _compound.substitutions(body)) is None:
+                return
+            body = split[0]
+            for inner in split[1]:
+                self._captured([], inner)
         segment = self.strip_env_prefix(_command_braces(body))
+        if self.walks_compounds and segment:
+            segment = _compound.wrapped_command(self, segment)
         if not segment:
             return
-        try:
-            operands, redirected, _ = _words.split_redirects(segment[1:])
-        except ValueError:
-            return
         name = posixpath.basename(segment[0])
+        if name in _segments.REASSIGNING:
+            self.env.update(dict.fromkeys(_segments.reassigned_names(name, segment[1:])))
+        try:
+            operands, redirected, _ = _segments.split_redirects(segment[1:])
+        except ValueError:
+            _compound.refused(self, name, segment[1:])
+            return
+        if _scripts.PYTHON.fullmatch(name):
+            self.add_each(_scripts.script_writes(segment, operands, self.heredocs))
         if name == "gh" and operands[:2] == ["repo", "clone"] and "--" in operands:
             operands = operands[:operands.index("--")]
         self.command_effects(name, operands, redirected)
 
     def _subshell(self, raw_segment: list[str]) -> None:
         """A `( … )` group's writes join this scan's, its `cd`s stay inside; a balanced `(( … ))` is arithmetic."""
-        if self.depth >= _words.MAX_NESTED_GROUP_DEPTH:
+        if self.depth >= _segments.MAX_NESTED_GROUP_DEPTH:
             return
-        close = _words.matching_paren(raw_segment, 0)
+        close = _segments.matching_paren(raw_segment, 0)
         if close is None:
             return
         try:
-            tail_operands, tail_writes, _ = _words.split_redirects(raw_segment[close + 1:])
+            tail_operands, tail_writes, _ = _segments.split_redirects(raw_segment[close + 1:])
         except ValueError:
             return
         if tail_operands:
             return
-        if not (getattr(raw_segment[0], "double_paren", False) and getattr(raw_segment[close], "double_paren", False)
-                and not _words.unmatched_close(raw_segment[2:close - 1])):
-            nested = self._nested()
-            for sub in _words.segments(raw_segment[1:close]):
-                nested.segment(sub)
-            for path in nested.writes:
-                self.add(path)
+        if (getattr(raw_segment[0], "double_paren", False) and getattr(raw_segment[close], "double_paren", False)
+                and not _segments.unmatched_close(raw_segment[2:close - 1])):
+            self.env.update(dict.fromkeys(_segments.expression_names(raw_segment[2:close - 1])))
+        else:
+            nested = self.nested()
+            nested.run(raw_segment[1:close])
+            self.absorb(nested)
         for path in tail_writes:
             if _words.literal_path(path) or _paths.looks_like_path(path):
                 self.add(path)
 
     def _captured(self, prefix: list[str], inner: list[ShellWord]) -> None:
-        """A `NAME=$( … )` capture's inner commands run for real: their writes join this scan's."""
-        if self.depth >= _words.MAX_NESTED_GROUP_DEPTH:
+        """A `$( … )` substitution's inner commands run for real: their writes join this scan's."""
+        if self.depth >= _segments.MAX_NESTED_GROUP_DEPTH:
             return
-        nested = self._nested()
+        nested = self.nested()
         prefix = _command_braces(prefix)
         nested.strip_env_prefix(prefix)
         self.strip_env_prefix(prefix)
-        for sub in _words.segments(inner):
-            nested.segment(sub)
-        for path in nested.writes:
-            self.add(path)
+        nested.run(inner)
+        self.absorb(nested)
+
+    def change_directory(self, operands: list[str]) -> None:
+        """A bare `cd` goes to HOME and `cd -` to OLDPWD: unknown."""
+        ended = False
+        while operands and not ended and _CD_OPTION.fullmatch(operands[0]):
+            ended, operands = operands[0] == "--", operands[1:]
+        known = operands and operands[0] != "-" and (ended or not operands[0].startswith("-"))
+        target = self.expand(operands[0]) if known else None
+        self.moves += 1
+        self.base = _paths.resolve_target(target, self.base) if target is not None else None
 
     def command_effects(self, name: str, operands: list[str], redirected: list[str]) -> None:
         if name in _EXPANDED_COMMANDS:
@@ -196,28 +250,24 @@ class _Scan:
         if name in _EXPANDED_COMMANDS and any(
                 getattr(arg, "unquoted_expansion", False) and not getattr(arg, "brace_unknown", False) for arg in operands):
             return
-        if name == "cd" and operands:
-            target = self.expand(operands[0])
-            self.base = _paths.resolve_target(target, self.base) if target is not None else None
+        if name in _segments.CD_LIKE and (target := _segments.cd_operands(name, operands)) is not None:
+            self.change_directory(target)
         elif name in ("cp", "install", "mv"):
             targets = _targets.destination_paths(name, operands, base=self.base)
             if any(getattr(arg, "brace_unknown", False) for arg in operands):
                 targets.extend(_targets.destination_paths(name, operands, literal_only=False, base=self.base))
-            for path in targets:
-                self.add(path)
+            self.add_each(targets)
         elif targets := _targets.directory_targets(name, operands) or _targets.write_targets(name, operands):
-            for path in targets:
-                self.add(path)
+            self.add_each(targets)
         elif name == "tee" or (name == "sed" and _targets.sed_parts(operands)[2]):
-            for path in _targets.operand_paths(name, operands, _paths.windows_absolute(self.base)):
-                self.add(path)
+            self.add_each(_targets.operand_paths(name, operands, _paths.windows_absolute(self.base)))
 
 
 def _command_braces(segment: list[str]) -> list[str]:
     words: list[str] = []
     assignment_prefix = True
     for word in segment:
-        assignment_prefix = assignment_prefix and bool(_words.ASSIGN.match(word))
+        assignment_prefix = assignment_prefix and bool(_segments.ASSIGN.match(word))
         raw = getattr(word, "brace_raw", None)
         words.extend(_words.brace_tokens(raw) if raw is not None and not assignment_prefix else [word])
     return words
@@ -231,12 +281,9 @@ def write_paths(command: str, cwd: str) -> list[str]:
     tokens = _words.shell_tokens(text)
     if not tokens and "{" in text:
         tokens = _words.shell_tokens(text, recover_braces=True)
-    scan = _Scan(cwd)
-    for raw_segment in _words.segments(tokens):
-        scan.segment(raw_segment)
-    script_paths: list[str] = []
-    for script in _scripts.python_scripts(heredocs, text):
-        script_paths.extend(path for path in _python.script_write_paths(script) if path not in script_paths)
-    for path in script_paths:
-        scan.add(path)
-    return scan.writes
+    scan = _Scan(cwd or "", [command], heredocs=_scripts.heredoc_bodies(heredocs, text, tokens))
+    if _compound.NEEDS_WALK.search(text) and _compound.confirms_walk(tokens):
+        scan.walks_compounds, scan.arithmetic = True, "$((" in text
+        scan.walk_budget[0] = len(text) + _compound.WALK_FLOOR
+    scan.run(tokens)
+    return list(scan.writes)
