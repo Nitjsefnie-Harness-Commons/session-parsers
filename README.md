@@ -87,7 +87,8 @@ path the command text names, resolved against the cwd as its own `cd`s move
 it, in loop and `if` bodies, behind `sudo`, `env` or `time` and in a literal
 `bash -c` string too; a `~`-led target, or a relative one after `cd ~`,
 `cd -` or a `cd` that may not have run, is left out).
-A session file's `<name>/subagents/*.jsonl[.xz]` transcripts count too. A call that errored wrote nothing, unless a shell
+A session file's `<name>/subagents/**/agent-*.jsonl[.xz]` transcripts count
+too, a Workflow's agents included. A call that errored wrote nothing, unless a shell
 result opens with `Exit code N`: that command ran. `--existing` keeps only
 the paths still on disk.
 
