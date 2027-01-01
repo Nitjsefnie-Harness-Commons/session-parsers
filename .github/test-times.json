@@ -3,12 +3,14 @@
   "cells": {
     "macos-latest-py3.14": {
       "tests/test_bad_records.py": [
-        0.58
+        0.58,
+        3.7
       ],
       "tests/test_package_contract.py": [
         2.14,
         3.53,
-        1.13
+        1.13,
+        3.37
       ],
       "tests/test_parse_codex.py": [
         0.01
@@ -90,7 +92,8 @@
         2.89,
         3.39,
         1.08,
-        3.31
+        3.31,
+        1.68
       ],
       "tests/test_parse_codex.py": [
         0.01
@@ -164,7 +167,8 @@
     },
     "ubuntu-latest-py3.14": {
       "tests/test_bad_records.py": [
-        0.96
+        0.96,
+        3.05
       ],
       "tests/test_package_contract.py": [
         1.41
@@ -322,7 +326,8 @@
       "tests/test_bad_records.py": [
         1.14,
         3.91,
-        1.38
+        1.38,
+        4.52
       ],
       "tests/test_package_contract.py": [
         3.4,
@@ -421,7 +426,8 @@
         2.8,
         1.23,
         3.66,
-        1.13
+        1.13,
+        4.32
       ],
       "tests/test_package_contract.py": [
         3.32,
