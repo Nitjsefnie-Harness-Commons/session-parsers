@@ -50,15 +50,15 @@ Output:
     -o FILE             write to file
 
 Examples:
-    parse_wire.py <wire.jsonl> --tools --tool Shell          # all Shell calls
-    parse_wire.py <wire.jsonl> --pairs --tool Read            # Read calls with results
-    parse_wire.py <wire.jsonl> --pairs --full                 # pairs with full bodies
-    parse_wire.py <wire.jsonl> --files                        # all files touched
-    parse_wire.py <wire.jsonl> --writes                       # all files created/overwritten
-    parse_wire.py <wire.jsonl> --errors                       # find failures
-    parse_wire.py <wire.jsonl> --commands --after 10:25:00    # commands after time
-    parse_wire.py <wire.jsonl> --edits --full                 # edits with full diffs
-    parse_wire.py <wire.jsonl> --path web/browse.py           # all events touching file
+    parse-wire <wire.jsonl> --tools --tool Shell          # all Shell calls
+    parse-wire <wire.jsonl> --pairs --tool Read            # Read calls with results
+    parse-wire <wire.jsonl> --pairs --full                 # pairs with full bodies
+    parse-wire <wire.jsonl> --files                        # all files touched
+    parse-wire <wire.jsonl> --writes                       # all files created/overwritten
+    parse-wire <wire.jsonl> --errors                       # find failures
+    parse-wire <wire.jsonl> --commands --after 10:25:00    # commands after time
+    parse-wire <wire.jsonl> --edits --full                 # edits with full diffs
+    parse-wire <wire.jsonl> --path web/browse.py           # all events touching file
 """
 
 __version__ = "1.5.2"

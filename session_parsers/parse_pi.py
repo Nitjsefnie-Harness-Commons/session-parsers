@@ -576,7 +576,6 @@ MODES = {
 
 def build_parser():
     ap = argparse.ArgumentParser(
-        prog="parse_pi.py",
         description="Parse Pi coding-agent session JSONL for investigation",
         formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("session", nargs="?",

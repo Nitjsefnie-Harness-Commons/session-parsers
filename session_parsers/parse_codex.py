@@ -1289,7 +1289,6 @@ EVENT_FILTER_FLAGS = ("tools", "results", "user", "assistant", "thinking",
 # --------------------------------------------------------------------------
 def build_parser():
     ap = argparse.ArgumentParser(
-        prog="parse_codex.py",
         description="Parse Codex CLI rollout JSONL for investigation",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=EPILOG)
@@ -1372,8 +1371,7 @@ def build_parser():
 
 
 EPILOG = """
-Codex rollout parser — sibling to parse_session.py (Claude) and parse_wire.py
-(Kimi). Reads ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl.
+Codex rollout parser — sibling to parse-session (Claude) and parse-wire (Kimi). Reads ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl.
 
 COST
     --cache prices every request at PUBLIC API LIST RATES, always, including
@@ -1406,13 +1404,13 @@ FORKS
     an inherited counter. Read it before quoting any per-file total.
 
 Examples:
-    parse_codex.py <file|id|dir> --stats
-    parse_codex.py <file> --cache
-    parse_codex.py ~/.codex/sessions --forks
-    parse_codex.py <file> --commands --after 10:25:00
-    parse_codex.py <file> --tools --tool apply_patch
-    parse_codex.py <file> --edits --full
-    parse_codex.py <file> --cache -o cost.txt --and --turns
+    parse-codex <file|id|dir> --stats
+    parse-codex <file> --cache
+    parse-codex ~/.codex/sessions --forks
+    parse-codex <file> --commands --after 10:25:00
+    parse-codex <file> --tools --tool apply_patch
+    parse-codex <file> --edits --full
+    parse-codex <file> --cache -o cost.txt --and --turns
 """
 
 

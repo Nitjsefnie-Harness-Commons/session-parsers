@@ -104,18 +104,18 @@ Chained mode (--and):
     and the next segment runs.
 
 Examples:
-    parse_session.py <file/folder> --tools --tool Bash          # all Bash calls
-    parse_session.py <file/folder> --pairs --tool Edit           # Edit calls with results
-    parse_session.py <file/folder> --pairs --full                # pairs with full result bodies
-    parse_session.py <file/folder> --files                       # all files touched
-    parse_session.py <file/folder> --writes                      # all files created/overwritten
-    parse_session.py <file/folder> --errors                      # find failures
-    parse_session.py <file/folder> --tools --grep parallel       # find parallel batches
-    parse_session.py <file/folder> --thinking --range 50-80      # thinking in range
-    parse_session.py <file/folder> --commands --after 10:25:00   # commands after time
-    parse_session.py <file/folder> --edits --full                # edits with full diffs
-    parse_session.py <file/folder> --path web/browse.py          # all events touching file
-    parse_session.py <file/folder> --cache -o c.txt --and --latency -o l.txt --and --turns
+    parse-session <file/folder> --tools --tool Bash          # all Bash calls
+    parse-session <file/folder> --pairs --tool Edit           # Edit calls with results
+    parse-session <file/folder> --pairs --full                # pairs with full result bodies
+    parse-session <file/folder> --files                       # all files touched
+    parse-session <file/folder> --writes                      # all files created/overwritten
+    parse-session <file/folder> --errors                      # find failures
+    parse-session <file/folder> --tools --grep parallel       # find parallel batches
+    parse-session <file/folder> --thinking --range 50-80      # thinking in range
+    parse-session <file/folder> --commands --after 10:25:00   # commands after time
+    parse-session <file/folder> --edits --full                # edits with full diffs
+    parse-session <file/folder> --path web/browse.py          # all events touching file
+    parse-session <file/folder> --cache -o c.txt --and --latency -o l.txt --and --turns
                                                           # 3 modes, single load
 """
 
@@ -5081,7 +5081,7 @@ def main():
                     f"--and segment {i}: each segment must specify exactly "
                     f"ONE mode flag. Got: {shown}.\n"
                     f"Use one mode per segment, e.g. "
-                    f"`parse_session.py JSONL --cache --and --latency`."
+                    f"`parse-session JSONL --cache --and --latency`."
                 )
 
     # Single-segment short-circuits: --cheat-sheet / --version do not
