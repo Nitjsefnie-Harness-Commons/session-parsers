@@ -44,15 +44,11 @@
     20270
   ],
   "session_parsers/parse_session.py": [
-    45826,
-    163618
+    45741,
+    165139
   ],
   "tests/_util.py": [
     1091,
     4787
-  ],
-  "tests/test_package_contract.py": [
-    825,
-    5424
   ]
 }
