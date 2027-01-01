@@ -9,7 +9,7 @@
     "session_parsers/parse_session.py": 5209,
     "session_parsers/parse_wire.py": 2250,
     "tests/test_parse_pi.py": 594,
-    "tests/test_parse_session_cli.py": 1145,
+    "tests/test_parse_session_cli.py": 1137,
     "tests/test_parse_session_extract.py": 1150,
     "tests/test_parse_session_latency.py": 1227,
     "tests/test_parse_session_reports_extra.py": 1036,
