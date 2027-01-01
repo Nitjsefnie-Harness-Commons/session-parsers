@@ -30,7 +30,8 @@ Analysis modes:
                         WITHOUT OUTPUT, NOTIFIED BUT NEVER READ (result ignored
                         — may indicate dropped work). A read counts once the
                         task ended; a TaskStop ends it unless it failed.
-    --cache             prompt cache hit rate + token totals (per-model if mixed)
+    --cache             prompt cache hit rate + token totals (per-model if mixed), and for a
+                        session file the tokens and cost of its subagents, summed apart
     --cache-anomalies   single-turn outliers: cache_create >=25% of session
                         total, cache_read >=1M (approaching 1M limit), or
                         output >=5k tokens
@@ -173,6 +174,11 @@ def _edit_churn():
 @functools.cache
 def _pricing():
     return _sibling("_session_pricing")
+
+
+@functools.cache
+def _tally():
+    return _sibling("_session_tally")
 
 
 @functools.cache
@@ -1414,84 +1420,18 @@ def _top_turns_table(
     return out
 
 
-def compute_cache(meta_events: list[dict]) -> str:
+def compute_cache(meta_events: list[dict], subagents: "list[list[dict]] | None" = None) -> str:
     """Compute prompt cache hit rate from assistant usage meta events.
 
     hit_rate = cache_read / (cache_read + cache_creation + fresh_input)
     Includes per-turn breakdown and ephemeral_5m/ephemeral_1h split.
+    `subagents` holds the meta events of each subagent transcript: their sum ends the report.
     """
-    # model -> {fresh, create, read, output, turns, eph5, eph1h}
-    per_model: dict[str, dict[str, int]] = defaultdict(
-        lambda: {
-            "fresh": 0,
-            "create": 0,
-            "read": 0,
-            "output": 0,
-            "turns": 0,
-            "eph5": 0,
-            "eph1h": 0,
-        }
-    )
-
-    # Per-request accumulation (a turn can span multiple assistant records
-    # when tool calls are chained — group by requestId).
-    per_request: dict[str, dict] = {}
-
-    for m in meta_events:
-        if m["type"] != "assistant_usage":
-            continue
-        # Skip <synthetic> records — harness-injected stubs with no real
-        # API usage (e.g. post-/exit ack, interrupted partial responses).
-        # Including them inflates turn counts and pollutes per-model rows
-        # with zero-everything entries.
-        if m.get("model") == "<synthetic>":
-            continue
-        usage = m["usage"]
-        model = m.get("model") or "(unknown)"
-        bucket = per_model[model]
-        fresh = usage.get("input_tokens", 0) or 0
-        create = usage.get("cache_creation_input_tokens", 0) or 0
-        read = usage.get("cache_read_input_tokens", 0) or 0
-        output = usage.get("output_tokens", 0) or 0
-        bucket["fresh"] += fresh
-        bucket["create"] += create
-        bucket["read"] += read
-        bucket["output"] += output
-        bucket["turns"] += 1
-        eph = split if isinstance(split := usage.get("cache_creation"), dict) else {}
-        bucket["eph5"] += eph.get("ephemeral_5m_input_tokens", 0) or 0
-        bucket["eph1h"] += eph.get("ephemeral_1h_input_tokens", 0) or 0
-
-        req_id = m.get("requestId") or f"(no-req-L{m['line']})"
-        pr = per_request.setdefault(
-            req_id,
-            {
-                "requestId": req_id,
-                "first_line": m["line"],
-                "first_ts": m["ts"],
-                "model": model,
-                "provider": None,
-                "fresh": 0,
-                "create": 0,
-                "read": 0,
-                "output": 0,
-                "eph5": 0,
-                "eph1h": 0,
-                "searches": 0,
-            },
-        )
-        pr["provider"] = pr["provider"] or _pricing().request_provider(m.get("provider"))
-        pr["fresh"] += fresh
-        pr["create"] += create
-        pr["read"] += read
-        pr["output"] += output
-        pr["eph5"] += eph.get("ephemeral_5m_input_tokens", 0) or 0
-        pr["eph1h"] += eph.get("ephemeral_1h_input_tokens", 0) or 0
-        pr["searches"] += _pricing().web_searches(usage)
-
+    summed = _tally().tally(meta_events, _pricing(), parse_timestamp)
+    per_model = summed.per_model
     lines = ["CACHE / TOKEN USAGE", "=" * 40]
 
-    if not per_model:
+    if not per_model and not subagents:
         lines.append("(no assistant usage records found)")
         return "\n".join(lines)
 
@@ -1515,43 +1455,12 @@ def compute_cache(meta_events: list[dict]) -> str:
             )
         return out
 
-    if len(per_model) > 1:
-        totals = {
-            "fresh": 0,
-            "create": 0,
-            "read": 0,
-            "output": 0,
-            "turns": 0,
-            "eph5": 0,
-            "eph1h": 0,
-        }
-        for model in sorted(per_model.keys()):
-            lines.extend(fmt(model, per_model[model]))
-            for k in totals:
-                totals[k] += per_model[model][k]
-        lines.append("")
-        lines.extend(fmt("SESSION TOTAL", totals))
-    else:
-        model = next(iter(per_model))
+    for model in sorted(per_model):
         lines.extend(fmt(model, per_model[model]))
+    if len(per_model) > 1:
+        lines.extend(["", *fmt("SESSION TOTAL", _tally().total(per_model))])
 
-    # Each request at claudit's rates for its own model, time and provider; its cost shows
-    # in the top-10 tables and sums into the totals block below.
-    cost_totals: dict[str, float] = dict.fromkeys(("fresh", "create_5m", "create_1h", "read", "output", "web_search"), 0.0)
-    fallback_models: dict[str, str] = {}
-    for r in per_request.values():
-        # Unsplit writes are priced at the 1h rate, so the tables show them in that column.
-        r["eph1h"] += max(0, r["create"] - r["eph5"] - r["eph1h"])
-        costs, fallback = _pricing().request_cost(
-            r["model"], parse_timestamp(r["first_ts"]), r["provider"], fresh=r["fresh"], create=r["create"],
-            read=r["read"], output=r["output"], eph5=r["eph5"], eph1h=r["eph1h"], searches=r["searches"])
-        if fallback:
-            fallback_models[r["model"]] = fallback
-        r["cost"] = sum(costs.values())
-        for cat, c in costs.items():
-            cost_totals[cat] += c
-
-    all_requests = list(per_request.values())
+    cost_totals, all_requests = summed.costs, summed.requests
     lines.extend(_top_turns_table(
         "TOP 10 TURNS BY OUTPUT TOKENS",
         all_requests,
@@ -1581,7 +1490,7 @@ def compute_cache(meta_events: list[dict]) -> str:
         lines.append("  Rates (USD ex-VAT): claudit's pricing data, each request at its own model, time and "
                      "provider, long-context bands included. Cache writes with no ephemeral_* split charged "
                      "at the 1h rate; web searches at the per-search rate.")
-        for model, fallback in sorted(fallback_models.items()):
+        for model, fallback in sorted(summed.fallbacks.items()):
             lines.append(f"  NOTE: no rate row matched {model} — priced at the {fallback} fallback rate.")
         lines.append("")
         lines.append(f"  {'Category':<22} {'Cost':>10}  {'%':>6}")
@@ -1603,7 +1512,20 @@ def compute_cache(meta_events: list[dict]) -> str:
             per_turn = total_cost / total_turns
             lines.append(f"  {'PER TURN':<22} ${per_turn:>9.4f}  ({total_turns} turns)")
 
+    if subagents:
+        below = _tally().tally([m for each in subagents for m in each], _pricing(), parse_timestamp)
+        cost = sum(below.costs.values())
+        lines.extend(["", *fmt(f"SUBAGENTS, not counted above: {len(subagents)} transcripts", _tally().total(below.per_model)),
+                      f"  {'COST':<22} ${cost:>9.2f}", f"  {'WITH THE SESSION':<22} ${total_cost + cost:>9.2f}"])
+        for model, fallback in sorted(below.fallbacks.items()):
+            lines.append(f"  NOTE: no rate row matched {model} — priced at the {fallback} fallback rate.")
     return "\n".join(lines)
+
+
+def _subagent_metas(path: str, meta_events: list[dict], line_filter: "str | None") -> list[list[dict]]:
+    """The meta events of each subagent transcript beside `path`, less the records `meta_events` already holds."""
+    read = functools.partial(extract_events, line_filter=line_filter, seen_uuids=_tally().uuids(meta_events))
+    return [_repairs.reread(meta) for _, meta in _command.read_readable(_written().with_subagents([path])[1:], read)]
 
 
 def compute_writes(events: list[dict], verbose: bool = False) -> str:
@@ -4407,6 +4329,7 @@ def _run_segment(
     events: list[dict],
     meta_events: list[dict],
     src_files: "list[str] | None" = None,  # a directory's walk: --context-growth reports each file
+    subagents: "list[list[dict]] | None" = None,  # a single file's companions, for --cache
 ) -> str:
     """Apply this segment's filters, dispatch its mode, return formatted output.
 
@@ -4455,7 +4378,8 @@ def _run_segment(
         (lambda a: a.commands,        lambda a, e, m: compute_commands(e)),
         (lambda a: a.edits,           lambda a, e, m: compute_edits(e, verbose=a.verbose)),
         (lambda a: a.writes,          lambda a, e, m: compute_writes(e, verbose=a.verbose)),
-        (lambda a: a.cache,           lambda a, e, m: compute_cache(m)),
+        (lambda a: a.cache,           lambda a, e, m: compute_cache(
+            m, None if a.range else [filter_time(each, a.after, a.before) for each in subagents or ()])),
         (lambda a: a.cache_anomalies, lambda a, e, m: compute_cache_anomalies(m)),
         (lambda a: a.script_churn,    lambda a, e, m: compute_script_churn(e)),
         (lambda a: a.fast_bg,          lambda a, e, m: compute_fast_bg(e, m)),
@@ -4962,7 +4886,7 @@ def main():
     analysis_group.add_argument("--api-errors", action="store_true", help="API errors (system/api_error and assistant error records)")
     analysis_group.add_argument("--bg-tasks", action="store_true", help="Background Bash and Monitor task lifecycle (launch/notify/read)")
     analysis_group.add_argument("--branches", action="store_true", help="Conversation-tree rewind branches: genuine forks (collapsing streaming-split + tool_result joins), abandoned branches dumped in full, live branches summarized. Additive — does not change any other mode. --range/--path/--tool don't apply (reconstructs from full session files); --after/--before scope by branch-point time")
-    analysis_group.add_argument("--cache", action="store_true", help="Prompt cache hit rate + token totals (per-model)")
+    analysis_group.add_argument("--cache", action="store_true", help="Prompt cache hit rate + token totals (per-model); a session file's subagents are summed apart")
     analysis_group.add_argument("--cache-anomalies", action="store_true", help="Flag single-turn cache outliers (>=25%% of session cache_create, >=1M cache_read, >=5k output)")
     analysis_group.add_argument("--commands", action="store_true", help="All Bash commands")
     analysis_group.add_argument("--compact", action="store_true", help="Compact events (system/compact_boundary)")
@@ -5101,6 +5025,7 @@ def main():
     events: list[dict] = []
     meta_events: list[dict] = []
     files: "list[str] | None" = None  # a directory's walk, every file even when deduplicated away
+    subagents: "list[list[dict]]" = []
     _repairs.reset()
 
     if needs_load:
@@ -5162,6 +5087,10 @@ def main():
             t0 = time.perf_counter()
             events, meta_events = next(_command.read_each([jsonl_path], functools.partial(extract_events, line_filter=line_filter)))
             _tick(f"extract_events ({len(events):,} ev / {len(meta_events):,} meta)", t0)
+            if any(a.cache for a in seg_args):
+                t0 = time.perf_counter()
+                subagents = _subagent_metas(jsonl_path, meta_events, line_filter)
+                _tick(f"extract_events ({len(subagents)} subagent files)", t0)
 
         t0 = time.perf_counter()
         _repairs.run((events, meta_events), annotate_parallel, events)
@@ -5177,7 +5106,7 @@ def main():
         label = _segment_label(seg)
         t0 = time.perf_counter()
         try:
-            output = _repairs.run((events, meta_events), _run_segment, seg, events, meta_events, src_files=files)
+            output = _repairs.run((events, meta_events), _run_segment, seg, events, meta_events, src_files=files, subagents=subagents)
             if seg.output:
                 Path(seg.output).write_text(output, encoding="utf-8")
         except Exception as exc:

@@ -27,12 +27,16 @@ def stop_if_none_read(files: list[str]) -> None:
         raise SystemExit(1)
 
 
-def read_each[T](files: list[str], read: Callable[[str], T]) -> Iterator[T]:
+def read_readable[T](files: list[str], read: Callable[[str], T]) -> Iterator[T]:
     for path in files:
         try:
             yield read(path)
         except (OSError, EOFError, lzma.LZMAError) as exc:
             note_unread(path, exc)
+
+
+def read_each[T](files: list[str], read: Callable[[str], T]) -> Iterator[T]:
+    yield from read_readable(files, read)
     stop_if_none_read(files)
 
 
