@@ -27,6 +27,18 @@ def _numbers(usage: dict) -> dict[str, int]:
     }
 
 
+def _calls(m: dict) -> list[tuple[str, dict[str, int]]]:
+    """The model and tokens of a request, then of each advisor call its summed usage holds under another model."""
+    model = m.get("model") or "(unknown)"
+    own = _numbers(m["usage"])
+    advised = [(call["model"], _numbers(call)) for call in m["usage"].get("iterations") or ()
+               if isinstance(call, dict) and call.get("type") == "advisor_message"
+               and isinstance(call.get("model"), str) and call["model"] not in ("", model)]
+    for _, numbers in advised:
+        own = {name: own[name] - count for name, count in numbers.items()}
+    return [(model, own), *advised]
+
+
 def tally(meta_events: list[dict], pricing: ModuleType, parse_timestamp: Callable) -> Tally:
     """Sum the assistant usage events; a <synthetic> stub reached no API and is left out."""
     per_model: dict[str, dict[str, int]] = defaultdict(lambda: dict.fromkeys(COUNTS, 0))
@@ -34,16 +46,16 @@ def tally(meta_events: list[dict], pricing: ModuleType, parse_timestamp: Callabl
     for m in meta_events:
         if m["type"] != "assistant_usage" or m.get("model") == "<synthetic>":
             continue
-        model = m.get("model") or "(unknown)"
-        numbers = _numbers(m["usage"])
-        per_model[model]["turns"] += 1
         req_id = m.get("requestId")
-        request = requests.setdefault(req_id or (m.get("src"), m["line"]), {
-            "requestId": req_id or f"(no-req-L{m['line']})", "first_line": m["line"], "first_ts": m["ts"], "model": model, "provider": None,
-            **dict.fromkeys(numbers, 0), "searches": 0})
-        for name, count in numbers.items():
-            per_model[model][name] += count
-            request[name] += count
+        # The request's own call last: the provider and searches below are its.
+        for n, (model, numbers) in reversed(list(enumerate(_calls(m)))):
+            per_model[model]["turns"] += 1
+            request = requests.setdefault((req_id or (m.get("src"), m["line"]), n), {
+                "requestId": req_id or f"(no-req-L{m['line']})", "first_line": m["line"], "first_ts": m["ts"],
+                "model": model, "provider": None, **dict.fromkeys(numbers, 0), "searches": 0})
+            for name, count in numbers.items():
+                per_model[model][name] += count
+                request[name] += count
         request["provider"] = request["provider"] or pricing.request_provider(m.get("provider"))
         request["searches"] += pricing.web_searches(m["usage"])
 
