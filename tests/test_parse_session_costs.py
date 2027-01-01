@@ -138,3 +138,12 @@ def test_requests_without_an_id_on_the_same_line_of_two_files_stay_apart(tmp):
         del record["message"]["id"]
         _util.write_jsonl(os.path.join(tmp, f"{name}.jsonl"), [record])
     assert "$   0.0060  (2 turns)" in _util.run_main(_PS, tmp, [tmp, "--cache"])[1].split("TOTAL")[-1]
+
+
+def test_an_advisor_call_counts_and_costs_as_its_own_model(tmp):
+    record = _reply("a", 1)
+    record["message"].update(model="claude-sonnet-5-6", usage={"output_tokens": M, "iterations": [
+        {"type": "message", "output_tokens": M}, {"type": "advisor_message", "model": "claude-opus-5-6", "input_tokens": M, "output_tokens": M}]})
+    report = _util.run_main(_PS, tmp, [_util.write_jsonl(os.path.join(tmp, "s.jsonl"), [record]), "--cache"])[1]
+    assert "claude-opus-5-6  (1 turns)" in report and "claude-sonnet-5-6  (1 turns)" in report
+    assert "TOTAL                  $    34.00" in report, report
