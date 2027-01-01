@@ -171,13 +171,17 @@
       ],
       "tests/test_parse_wire_turns.py": [
         0.14
+      ],
+      "tests/test_tag_wait.py": [
+        0.58
       ]
     },
     "ubuntu-latest-py3.14": {
       "tests/test_bad_records.py": [
         0.96,
         3.05,
-        3.05
+        3.05,
+        2.03
       ],
       "tests/test_package_contract.py": [
         1.41
@@ -250,6 +254,9 @@
       ],
       "tests/test_parse_wire_turns.py": [
         0.09
+      ],
+      "tests/test_tag_wait.py": [
+        0.27
       ]
     },
     "ubuntu-latest-py3.15": {
@@ -329,6 +336,9 @@
       ],
       "tests/test_parse_wire_turns.py": [
         0.14
+      ],
+      "tests/test_tag_wait.py": [
+        0.3
       ]
     },
     "windows-latest-py3.14": {
@@ -435,6 +445,9 @@
       ],
       "tests/test_parse_wire_turns.py": [
         0.24
+      ],
+      "tests/test_tag_wait.py": [
+        0.0
       ]
     },
     "windows-latest-py3.15": {
@@ -444,7 +457,8 @@
         3.66,
         1.13,
         4.32,
-        3.89
+        3.89,
+        4.4
       ],
       "tests/test_package_contract.py": [
         3.32,
@@ -541,6 +555,9 @@
       ],
       "tests/test_parse_wire_turns.py": [
         0.15
+      ],
+      "tests/test_tag_wait.py": [
+        0.0
       ]
     }
   }
