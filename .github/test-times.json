@@ -4,7 +4,8 @@
     "macos-latest-py3.14": {
       "tests/test_bad_records.py": [
         0.58,
-        3.7
+        3.7,
+        3.51
       ],
       "tests/test_package_contract.py": [
         2.14,
@@ -93,7 +94,8 @@
         3.39,
         1.08,
         3.31,
-        1.68
+        1.68,
+        1.1
       ],
       "tests/test_parse_codex.py": [
         0.01
@@ -327,7 +329,8 @@
         1.14,
         3.91,
         1.38,
-        4.52
+        4.52,
+        4.39
       ],
       "tests/test_package_contract.py": [
         3.4,
@@ -443,7 +446,8 @@
       ],
       "tests/test_parse_pi.py": [
         0.4,
-        1.98
+        1.98,
+        0.18
       ],
       "tests/test_parse_session_agent_tasks.py": [
         0.01
