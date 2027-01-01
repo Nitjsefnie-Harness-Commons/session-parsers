@@ -130,49 +130,18 @@ def _section(report, header_prefix):
 
 # --- compute_files ----------------------------------------------------------
 
-def test_files_rolls_up_the_ops_per_path(tmp):
-    report = _PS.compute_files([
-        _tool_call("Read", line=1, tool_input={"file_path": "a.py"}),
-        _tool_call("Read", line=2, tool_input={"file_path": "a.py"}),
-        _tool_call("Edit", line=3, tool_input={"file_path": "a.py"}),
-        _tool_call("Write", line=4, tool_input={"file_path": "b.py"}),
-    ])
-
-    row = _row(report, "[")
+@pytest.mark.parametrize(("calls", "wanted"), [
     # One row for a.py carrying both ops with their counts, not three rows.
-    assert "edit(1), read(2)" in row, row
-    assert "a.py" in row, row
-    assert "(L1,L2,L3)" in row, row
-    assert _has(report, "Total: 2 files/paths"), report
-
-
-def test_files_truncates_the_line_refs_past_five(tmp):
-    report = _PS.compute_files(
-        [_tool_call("Read", line=n, tool_input={"file_path": "a.py"})
-         for n in range(1, 8)])
-
-    row = _row(report, "[")
-    assert "L1,L2,L3,L4,L5…+2" in row, row
-
-
-def test_files_labels_a_pathless_grep_as_cwd(tmp):
-    report = _PS.compute_files(
-        [_tool_call("Grep", line=1, tool_input={"pattern": "x"})])
-
-    assert _has(report, "(cwd)"), report
-    assert _has(report, "grep(1)"), report
-
-
-def test_files_keys_a_glob_by_path_and_pattern(tmp):
-    """Two globs over one directory with different patterns are two searches."""
-    report = _PS.compute_files([
-        _tool_call("Glob", line=1, tool_input={"path": "src", "pattern": "*.py"}),
-        _tool_call("Glob", line=2, tool_input={"path": "src", "pattern": "*.md"}),
-    ])
-
-    assert _has(report, "src [*.py]"), report
-    assert _has(report, "src [*.md]"), report
-    assert _has(report, "Total: 2 files/paths"), report
+    ([("Read", {"file_path": "a.py"})] * 2 + [("Edit", {"file_path": "a.py"}), ("Write", {"file_path": "b.py"})],
+     ["edit(1), read(2)]  a.py  (L1,L2,L3)", "Total: 2 files/paths"]),
+    ([("Read", {"file_path": "a.py"})] * 7, ["L1,L2,L3,L4,L5…+2"]),
+    ([("Grep", {"pattern": "x"})], ["(cwd)", "grep(1)"]),
+    # Two globs over one directory with different patterns are two searches.
+    ([("Glob", {"path": "src", "pattern": "*.py"}), ("Glob", {"path": "src", "pattern": "*.md"})],
+     ["src [*.py]", "src [*.md]", "Total: 2 files/paths"])], ids=["ops per path", "line refs past five", "pathless grep", "globs"])
+def test_files_rolls_up_the_calls_per_path(tmp, calls, wanted):
+    report = _PS.compute_files([_tool_call(name, line=n, tool_input=given) for n, (name, given) in enumerate(calls, 1)])
+    assert [text for text in wanted if text not in report] == [], report
 
 
 def test_files_counts_only_the_paths_a_tool_names(tmp):
@@ -189,51 +158,16 @@ def test_files_counts_only_the_paths_a_tool_names(tmp):
 
 # --- compute_commands -------------------------------------------------------
 
-def test_commands_marks_a_background_call(tmp):
-    fg = _PS.compute_commands(
-        [_tool_call("Bash", line=1, tool_input={"command": "make"})])
-    bg = _PS.compute_commands(
-        [_tool_call("Bash", line=1,
-                    tool_input={"command": "make", "run_in_background": True})])
-
-    assert not _has(fg, "[bg]"), fg
-    assert _has(bg, "[bg]"), bg
-
-
-def test_commands_uses_the_powershell_prompt_marker(tmp):
-    """A mixed-shell session must not present PowerShell as Bash."""
-    report = _PS.compute_commands([
-        _tool_call("Bash", line=1, tool_input={"command": "ls"}),
-        _tool_call("PowerShell", line=2, tool_input={"command": "Get-ChildItem"}),
-    ])
-
-    assert _has(report, "  $ ls"), report
-    assert _has(report, "PS> Get-ChildItem"), report
-
-
-def test_commands_tags_a_parallel_batch_member(tmp):
-    report = _PS.compute_commands([
-        _tool_call("Bash", line=1, tool_input={"command": "a"},
-                   batch_size=3, batch_index=2),
-    ])
-
-    assert _has(report, "[parallel 2/3]"), report
-
-
-def test_commands_appends_the_description(tmp):
-    report = _PS.compute_commands([
-        _tool_call("Bash", line=1,
-                   tool_input={"command": "make", "description": "build it"}),
-    ])
-
-    assert _has(report, "— build it"), report
-
-
-def test_commands_ignores_non_shell_tools(tmp):
-    report = _PS.compute_commands(
-        [_tool_call("Read", line=1, tool_input={"file_path": "a.py"})])
-
-    assert not _has(report, "a.py"), report
+@pytest.mark.parametrize(("name", "given", "over", "wanted", "absent"), [
+    ("Bash", {"command": "make"}, {}, "  $ make", "[bg]"),
+    ("Bash", {"command": "make", "run_in_background": True}, {}, "[bg]", "PS>"),
+    ("PowerShell", {"command": "Get-ChildItem"}, {}, "PS> Get-ChildItem", "$ "),
+    ("Bash", {"command": "a"}, {"batch_size": 3, "batch_index": 2}, "[parallel 2/3]", "[bg]"),
+    ("Bash", {"command": "make", "description": "build it"}, {}, "— build it", "[bg]"),
+    ("Read", {"file_path": "a.py"}, {}, "", "a.py")], ids=["bash", "background", "powershell", "parallel", "description", "no shell"])
+def test_commands_renders_each_shell_call_and_no_other_tool(tmp, name, given, over, wanted, absent):
+    report = _PS.compute_commands([_tool_call(name, tool_input=given, **over)])
+    assert wanted in report and absent not in report, report
 
 
 # --- compute_writes ---------------------------------------------------------
