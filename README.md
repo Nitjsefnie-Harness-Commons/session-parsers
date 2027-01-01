@@ -30,8 +30,10 @@ in `session_parsers/pricing.json`, a verbatim copy of claudit's
 no `ephemeral_5m`/`ephemeral_1h` split bill at the 1-hour rate, and each web
 search adds its per-search fee. A model no rate row matches is priced at a
 fallback rate that a `NOTE` line names. `parse-codex --cache` prices from
-the same file the same way, at each request's model and timestamp, with the
-per-search fee for each `web_search_call`, and `parse-wire --cache` does the
+the same file the same way, at each request's model, timestamp and service
+tier (Fast mode is `priority`), with the per-search fee for each
+`web_search_call`; a tier without a factor for the model is priced at the
+standard rate and named in a `NOTE` line. `parse-wire --cache` does the
 same at each request's model and timestamp, cache writes at the 1-hour rate.
 Updating the rates means copying claudit's file over that one.
 

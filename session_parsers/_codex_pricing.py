@@ -1,4 +1,4 @@
-"""parse_codex --cache rates: claudit's, from `_session_pricing`, at each request's own time."""
+"""parse_codex --cache rates: claudit's, from `_session_pricing`, at each request's own time and service tier."""
 import importlib
 import importlib.util
 import re
@@ -28,11 +28,16 @@ def model_id(model: str | None) -> str:
     return _SEPARATED.sub("gpt-", (model or "").strip().lower())
 
 
-def request_rates(model: str | None, ts: datetime | None) -> tuple[dict[str, float], str | None]:
-    """--rates keys plus `web_search`, and the default's key if no row priced it."""
+def request_rates(model: str | None, ts: datetime | None,
+                  tier: str | None = None) -> tuple[dict[str, float], tuple[str, str] | None]:
+    """--rates keys plus `web_search`, and for an estimate what is missing and the rate used instead."""
     rates, fallback = _resolver.resolve(model_id(model), ts, None)
+    estimate = ("rate row", f"{fallback} default") if fallback else None
+    if tier and tier != "default" and not fallback:
+        rates, known = _resolver.at_service_tier(model_id(model), rates, tier)
+        estimate = None if known else (f"factor for service tier {tier}", "standard rate")
     return {"input": rates["fresh"], "cached": rates["read"], "cache_write": rates["create_1h"],
-            "output": rates["output"], "web_search": rates.get("web_search", 0.0)}, fallback
+            "output": rates["output"], "web_search": rates.get("web_search", 0.0)}, estimate
 
 
 def price_request(usage: dict, rates: dict[str, float], model: str | None) -> tuple[float, int, bool]:

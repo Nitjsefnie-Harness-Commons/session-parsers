@@ -1,6 +1,8 @@
 """parse_codex request records: each file's counter differenced, each request counted once across files."""
+from bisect import bisect_left
 from collections import defaultdict
 from datetime import datetime, timezone
+from operator import itemgetter
 
 USAGE_KEYS = ("input_tokens", "cached_input_tokens", "cache_write_input_tokens",
               "output_tokens", "reasoning_output_tokens", "total_tokens")
@@ -12,9 +14,10 @@ def source_key(ev: dict) -> str:
 
 
 def backfill_models(events: list[dict]) -> int:
-    """Give model-less events their file's first model by LINE; stamp each token's `thread` and fork `replayed`."""
+    """Give model-less events their file's first model by LINE; stamp each token's `thread`, `tier` and fork `replayed`."""
     declared, thread, first_meta, native = {}, {}, {}, set()
     unattributed, tokens, search_ends = [], [], []
+    tiers = defaultdict(list)  # file -> (line, service tier) per settings record
     for ev in events:
         kind = ev["kind"]
         if ev.get("model") is None:
@@ -26,6 +29,8 @@ def backfill_models(events: list[dict]) -> int:
                 key = source_key(ev)
                 if key not in declared or ev["line"] < declared[key][0]:
                     declared[key] = (ev["line"], ev["model_name"])
+            if "service_tier" in ev:
+                tiers[source_key(ev)].append((ev["line"], ev["service_tier"]))
         elif kind == "meta":
             key = source_key(ev)
             if key not in first_meta or ev["line"] < first_meta[key][0]:
@@ -43,8 +48,12 @@ def backfill_models(events: list[dict]) -> int:
             ev["model"] = first[1]
             ev["model_backfilled"] = True
             filled += 1
+    for settings in tiers.values():
+        settings.sort(key=itemgetter(0))
     for ev in tokens:
         key = source_key(ev)
+        before = bisect_left(tiers[key], ev["line"], key=itemgetter(0)) if key in tiers else 0
+        ev["tier"] = tiers[key][before - 1][1] if before else None
         ev["thread"] = thread[key][1] if key in thread else None
         forked = key in first_meta and first_meta[key][1]
         ev["replayed"] = bool(forked and key in declared and ev["line"] < declared[key][0])
@@ -93,7 +102,7 @@ def file_requests(events: list[dict]) -> list[list[dict]]:
             if not advances and not pending:
                 continue
             rec = {"src": ev["src"], "path": ev.get("path"), "line": ev["line"], "ts": ev["ts"],
-                   "model": ev.get("model"), "usage": delta, "cumulative": total,
+                   "model": ev.get("model"), "tier": ev.get("tier"), "usage": delta, "cumulative": total,
                    "rate_limits": ev.get("rate_limits") or {}, "advances": advances, "searches": len(pending),
                    "search_events": pending, "booked_on": None if advances else booked, "thread": ev.get("thread"),
                    "replayed": ev.get("replayed", False)}

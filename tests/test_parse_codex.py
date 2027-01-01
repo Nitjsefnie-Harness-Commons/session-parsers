@@ -83,6 +83,8 @@ _FORK = [("2026-09-01T10:00:00Z", None, *_ONE)] * 2 + [("2026-09-01T10:00:05Z", 
 _SEARCH = {"timestamp": "2026-12-01T10:00:03Z", "type": "response_item", "payload": {"type": "web_search_call", "action": {"query": "q"}}}
 _SEARCH_END = {"timestamp": "2026-12-01T10:00:03Z", "type": "event_msg", "payload": {"type": "web_search_end", "query": "q"}}
 _LUNA, _IDLE = ("2026-12-01T10:00:05Z", "gpt-5.6-luna", *_ONE), ("2026-12-01T10:00:09Z", "gpt-5.6-luna", 0, 0, 0, 0)
+_SETTINGS = {tier: {"timestamp": "2026-12-01T10:00:00Z", "type": "event_msg", "payload": {"type": "thread_settings_applied", "thread_settings": {"service_tier": tier}}}
+             for tier in (None, "default", "priority", "flex")}
 _COST_ROWS = [  # (requests, extra argv, expected costs, lines shown, estimate notes)
     (_SNIPPET, [], {"gpt-6.1-sol": 0.039, "gpt-6-astra": 0.24, "gpt-5.6-sol": 0.116, "TOTAL": 0.395}, [], 0),
     (_SNIPPET[:2] + [_LATE], [], {"gpt-5.6-sol": 0.155, "TOTAL": 0.434}, [], 0),
@@ -103,6 +105,10 @@ _COST_ROWS = [  # (requests, extra argv, expected costs, lines shown, estimate n
     ([_SEARCH, _LUNA], [], {"gpt-5.6-luna": 0.015, "TOTAL": 0.015}, ["TOTAL   requests=1 "], 0),
     ([_LUNA, _IDLE, _SEARCH, _IDLE, _SEARCH], [], {"gpt-5.6-luna": 0.015}, ["TOTAL   requests=1 "], 0),
     ([_SEARCH_END, _LUNA], [], {"gpt-5.6-luna": 0.005}, [], 0),
+    # The tier of the last settings record multiplies the token rates, not the search fee; one without a factor is noted.
+    ([_SETTINGS["default"], _LUNA, _SETTINGS["priority"], _SEARCH, _LUNA, _SETTINGS[None], _LUNA], [], {"gpt-5.6-luna": 0.03}, [], 0),
+    ([_SETTINGS["flex"], _LUNA, _SETTINGS["priority"], ("2026-12-01T00:00:00Z", "gpt-9-zeta", *_ONE)], [], {"gpt-5.6-luna": 0.005, "gpt-9-zeta": 0.12},
+     ["NOTE: no factor for service tier flex priced 1 request(s): billed at the standard rate", "NOTE: no rate row priced 1 request(s): billed at the claude-opus-4-7 default"], 2),
 ]
 
 
@@ -252,13 +258,8 @@ def test_turn_reports_match_claudit(tmp, capsys, records, mode, rows, shown):
 # ------------------------------------------------------------- extraction
 def test_exec_command_string_survives_js_quoting():
     """The command lives inside a JS literal with mixed quoting and escapes."""
-    src = ('const r = await tools.exec_command({cmd:"grep -n \\"x\\" a.py '
-           '&& echo \\\'done\\\'","workdir":"/root","yield_time_ms":10000}); '
-           'text(r.output)')
-    assert _PC.js_string_value(src, "cmd") == \
-        'grep -n "x" a.py && echo \'done\'', _PC.js_string_value(src, "cmd")
-    assert _PC.js_string_value(src, "workdir") == "/root"
-    assert _PC.js_string_value(src, "missing") is None
+    src = r"""const r = await tools.exec_command({cmd:"grep -n \"x\" a.py && echo \'done\'","workdir":"/root","yield_time_ms":10000}); text(r.output)"""
+    assert [_PC.js_string_value(src, key) for key in ("cmd", "workdir", "missing")] == ["grep -n \"x\" a.py && echo 'done'", "/root", None]
 
 
 def test_js_string_preserves_windows_paths_and_unknown_escapes():
@@ -306,14 +307,12 @@ def test_same_basename_files_do_not_merge_usage_or_tool_pairs(tmp):
 
 
 def test_stats_tool_usage_counts_one_entry_per_call():
-    payloads = [{"type": "custom_tool_call", "name": "exec",
-                 "input": "tools.exec_command({}); tools.whoami({})"},
+    payloads = [{"type": "custom_tool_call", "name": "exec", "input": "tools.exec_command({}); tools.whoami({})"},
                 {"type": "custom_tool_call", "name": "apply_patch", "input": "*** Begin Patch"},
                 {"type": "function_call", "name": "shell", "arguments": "{}"}]
     kinds = [_PC.classify("response_item", p) for p in payloads]
     lines = []
-    _PC.mode_stats([{"kind": k, "ts": None, "src": "f", **d} for k, d in kinds],
-                   None, lines.append)
+    _PC.mode_stats([{"kind": k, "ts": None, "src": "f", **d} for k, d in kinds], None, lines.append)
     text = "\n".join(lines)
     assert "Tool calls: 3" in text, text
     assert text.split("TOOL USAGE:")[1].split() == [

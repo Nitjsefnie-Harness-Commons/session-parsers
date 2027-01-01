@@ -39,6 +39,7 @@ class _Tables(NamedTuple):
     vendor_prefixes: list[str]
     vendor_hosts: dict[str, str]
     meters: dict[str, list[dict]]
+    service_tiers: dict[str, dict[str, float]]
 
 
 def _effective(rates: dict) -> dict:
@@ -114,7 +115,7 @@ def _tables() -> _Tables:
         bands.sort(key=lambda band: band["threshold"])
     models = {key: _history([(_instant(e.get("from")), _effective(e), None) for e in entries])
               for key, entries in doc["models"].items()}
-    return _Tables(models, doc["providers"], bare, prefixes, hosts, meters)
+    return _Tables(models, doc["providers"], bare, prefixes, hosts, meters, doc["service_tiers"])
 
 
 @functools.cache
@@ -229,6 +230,21 @@ def _tier(families: tuple[str, ...]) -> tuple[dict | None, str | None]:
     return _list_rates(key), key
 
 
+def _unprefixed(norm: str) -> str:
+    """`norm` less a vendor prefix whose remainder is a tracked model."""
+    prefix, separator, bare = norm.partition("/")
+    return bare if separator and prefix in _tables().vendor_prefixes and _vendor_match(bare) is not None else norm
+
+
+def at_service_tier(model: str | None, rates: dict, tier: str) -> tuple[dict, bool]:
+    """Token rates times the model's factor at `tier`, and False if it has none."""
+    norm = _unprefixed(_normalise(model))
+    factor = _tables().service_tiers.get(tier, {}).get(_match_key(norm) or _vendor_match(norm) or "")
+    if factor is None:
+        return rates, rates is _FREE_RATES
+    return {**rates, **{field: rates[field] * factor for field in RATE_FIELDS}}, True
+
+
 def resolve(model: str | None, ts: datetime | None, provider: str | None) -> tuple[dict, str | None]:
     """Rates, and the fallback key taken when no row matched: free ids, (model, provider) row,
     models-table key, first-party vendor row, the tier's newest key, then claude-opus-4-7."""
@@ -236,10 +252,7 @@ def resolve(model: str | None, ts: datetime | None, provider: str | None) -> tup
     if _is_free(model, norm):
         return _FREE_RATES, None
     tables = _tables()
-    if "/" in norm:
-        prefix, _, bare = norm.partition("/")
-        if prefix in tables.vendor_prefixes and _vendor_match(bare) is not None:
-            norm = bare
+    norm = _unprefixed(norm)
     row = _provider_match(norm, provider, ts) if provider else None
     if row is not None:
         return _provider_rates(row, ts), None
