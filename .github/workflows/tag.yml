@@ -129,8 +129,7 @@ jobs:
         #   - it excludes ITSELF, or it would wait on a job waiting on it;
         #   - it requires the `aggregate` check to exist, so it cannot tag
         #     before ci gate has scheduled the legs `aggregate` waits on;
-        #   - `cancelled` counts as failure. A cancelled run means a newer
-        #     push superseded this SHA, which is not a commit to release.
+        #   - `cancelled` counts as failure, unless no runner took the job.
         run: |
           # A runner can take hours; a job ends at six.
           deadline=$(( SECONDS + 5 * 3600 ))
@@ -139,13 +138,35 @@ jobs:
               -H "Cache-Control: no-cache" \
               "repos/$SESSION_PARSERS_REPO/commits/$SESSION_PARSERS_SHA/check-runs" \
               --jq '.check_runs[] | select(.name | startswith("tag") | not)
-                    | "\(.status)\t\(.conclusion)\t\(.name)"')"
+                    | "\(.status)\t\(.conclusion)\t\(.name)\t\(.html_url)"')"
 
             if [ -z "$runs" ]; then
               echo "no other check runs reported yet, waiting..."
               sleep 20
               continue
             fi
+
+            # GitHub cancels a job no runner took, which turns `aggregate` red.
+            # A re-run can still turn both green, so they count as running.
+            idle=' ' again=''
+            for url in $(echo "$runs" | awk -F'\t' '$2 == "cancelled" && $4 ~ /\/runs\/[0-9]+\/job\/[0-9]+$/ { print $4 }'); do
+              run="${url%/job/*}"
+              run="${run##*/}"
+              taken="$(gh api -H "Cache-Control: no-cache" "repos/$SESSION_PARSERS_REPO/actions/jobs/${url##*/}" \
+                --jq '(.runner_name // "") != "" or .steps != []')"
+              # A run somebody cancelled leaves the same record of its jobs.
+              ended="$(gh api -H "Cache-Control: no-cache" "repos/$SESSION_PARSERS_REPO/actions/runs/$run" --jq .conclusion)"
+              if [ "$taken" = false ] && [ "$ended" != cancelled ]; then
+                idle="$idle$url $run "
+                again="No runner took a job. Run it again: gh run rerun $run --failed --repo $SESSION_PARSERS_REPO"
+              fi
+            done
+            runs="$(echo "$runs" | awk -F'\t' -v OFS='\t' -v idle="$idle" '{
+              run = $4; sub(/\/job\/.*/, "", run); sub(/.*\//, "", run)
+              if (index(idle, " " $4 " ") || ($3 == "aggregate" && $2 == "failure" && index(idle, " " run " ")))
+                $1 = "no runner"
+              print
+            }')"
 
             bad="$(echo "$runs" \
               | awk -F'\t' '$1 == "completed" && $2 != "success" \
@@ -166,7 +187,9 @@ jobs:
             if [ "$pending" -gt 0 ]; then
               echo "$pending check(s) still running:"
               echo "$runs" | grep -v '^completed' | awk '{print "    " $0}'
-              sleep 20
+              [ -z "$again" ] || echo "$again"
+              # A poll a minute keeps to the job token's hourly request limit.
+              sleep 60
               continue
             fi
 
@@ -176,6 +199,7 @@ jobs:
             exit 0
           done
           echo "Timed out after 5 hours waiting for checks on $SESSION_PARSERS_SHA" >&2
+          [ -z "$again" ] || echo "$again" >&2
           exit 1
 
       - name: Create and push the tag
