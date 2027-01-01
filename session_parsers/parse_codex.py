@@ -49,7 +49,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-__version__ = "1.3.0"
+__version__ = "1.3.1"
 
 DEFAULT_ROOT = os.path.expanduser("~/.codex/sessions")
 
@@ -473,8 +473,8 @@ def classify(rtype, payload):
         if ptype == "thread_settings_applied":
             settings = payload.get("thread_settings") or {}
             return "model", {"model_name": settings.get("model"),
-                             "effort": None, "turn_id": None,
-                             "cwd": settings.get("cwd")}
+                             "service_tier": settings.get("service_tier"),
+                             "effort": None, "turn_id": None, "cwd": settings.get("cwd")}
         return "other", {}
 
     if rtype == "response_item":
@@ -868,10 +868,10 @@ def mode_cache(events, args, emit):
     counts = defaultdict(Counter)   # model -> token/request tallies (ints)
     costs = defaultdict(float)      # model -> USD
     applied = defaultdict(dict)     # model -> each distinct rate, in first-use order
-    defaulted = {}                  # model -> the default rate's key, when no row priced a request
+    estimates = defaultdict(Counter)  # model -> requests per missing rate and its stand-in
     for req in reqs:
         model = req.get("model") or "(unattributed)"
-        rates, fallback = pricing.request_rates(req.get("model"), req["ts"])
+        rates, estimate = pricing.request_rates(req.get("model"), req["ts"], req["tier"])
         rates.update(override or {})
         fee = req["searches"] * rates["web_search"]
         if not req["advances"]:
@@ -882,9 +882,8 @@ def mode_cache(events, args, emit):
         cost, fresh, long_ctx = pricing.price_request(req["usage"], rates, req.get("model"))
         applied[model][tuple(rates[key] for key in pricing.RATE_KEYS)] = None
         tally = counts[model]
-        if fallback and estimated:
-            defaulted[model] = fallback
-            tally["defaulted"] += 1
+        if estimate and estimated:
+            estimates[model][estimate] += 1
         tally["n"] += 1
         tally["fresh"] += fresh
         tally["long"] += 1 if long_ctx else 0
@@ -916,9 +915,8 @@ def mode_cache(events, args, emit):
             emit("%s in=%s cached=%s write=%s out=%s%s" % (
                 "  rates USD/1M:" if index == 0 else " " * 15, *map(_rate_text, rate),
                 "  [--rates override]" if override and index == 0 else ""))
-        if model in defaulted:
-            emit("  NOTE: no rate row priced %d request(s): billed at the %s default, so this cost is an estimate."
-                 % (tally["defaulted"], defaulted[model]))
+        for (missing, used), n in estimates[model].items():
+            emit("  NOTE: no %s priced %d request(s): billed at the %s, so this cost is an estimate." % (missing, n, used))
         emit("  COST:                %14s" % ("$%.4f" % costs[model]))
         total_cost += costs[model]
         grand.update(tally)
@@ -1386,11 +1384,12 @@ COST
     last_token_usage sum overstate the bill.
 
     Each request bills at claudit's dated list rate for its model at its own
-    timestamp; a model with no rate row, or a request dated before its
-    model's row starts, takes claudit's default rate instead, and its block
-    says the cost is an estimate. A request over its model's long-context
-    threshold (272,000 input tokens unless pricing.json's meter bands say
-    otherwise) bills whole at the meter (2x input, 1.5x output by default).
+    timestamp, times the model's factor for the service tier in force (Fast
+    mode is "priority"). A model with no rate row, or a request dated before
+    its row starts, takes claudit's default rate, a tier with no factor the
+    standard one, and the block says the cost is an estimate. A request over
+    its model's long-context threshold (272,000 input tokens unless
+    pricing.json's meter bands say otherwise) bills whole at the meter (2x input, 1.5x output by default).
     --rates overrides any of the four rates. Each web_search_call adds its
     model's per-search fee to the file's next token_count (to the request
     before it when that snapshot does not advance the counter); a
