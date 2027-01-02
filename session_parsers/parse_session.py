@@ -3567,6 +3567,7 @@ _REDIRECT_RE = re.compile(
     r"|(?:Out-File|Tee-Object)(?:\s+-(?:FilePath|Path))?\s+[\"']?([^\"'\s|]+))",
     re.IGNORECASE,
 )
+_NO_FILE_RE = re.compile(r"/dev/(?!shm/)|\$null\b", re.IGNORECASE)  # a device or PowerShell's $null keeps no output
 _INSPECT_CMDS_RE = re.compile(
     r"\b(cat|head|tail|less|more|grep|rg|awk|sed|jq|cut|tac|nl|sort|uniq|fold|column|strings|xxd|od|bat"
     r"|Get-Content|gc|Select-String|sls|findstr)\b", re.IGNORECASE)
@@ -3584,6 +3585,7 @@ def compute_redirect_read(events: list[dict], size_threshold: int = 2000) -> str
     fit inline.
 
     Ignored:
+    - Output sent to a device, as ``> /dev/null 2>&1`` does.
     - Backgrounded shell calls (bg output files are part of a different flow).
     - Read with offset or limit (deliberate slice, not full read).
     - Downstream results larger than the threshold (redirect was prudent).
@@ -3596,18 +3598,11 @@ def compute_redirect_read(events: list[dict], size_threshold: int = 2000) -> str
         if inp.get("run_in_background"):
             continue
         cmd = inp.get("command", "") or ""
-        m = _REDIRECT_RE.search(cmd)
-        if not m:
-            continue
-        fname = m.group(1) or m.group(2) or m.group(3) or m.group(4)
+        targets = map("".join, _REDIRECT_RE.findall(cmd))
+        fname = next((name for name in targets if not _NO_FILE_RE.match(name)), None)
         if not fname:
             continue
-        redirects.append({
-            "line": e["line"],
-            "ts": e["ts"],
-            "fname": fname,
-            "cmd": cmd,
-        })
+        redirects.append({"line": e["line"], "ts": e["ts"], "fname": fname, "cmd": cmd})
 
     pairs: list[dict] = []
     for r in redirects:

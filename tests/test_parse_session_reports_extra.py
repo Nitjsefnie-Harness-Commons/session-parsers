@@ -746,8 +746,8 @@ def test_redirect_read_flags_a_small_reread(tmp):
 
 
 def test_redirect_read_recognizes_every_redirect_form(tmp):
-    """POSIX `&>`, PowerShell `*>`, and both PowerShell pipeline forms."""
-    for cmd in ("make &> o.txt", "make *> o.txt", "make | Out-File o.txt",
+    """POSIX `&>`, PowerShell `*>`, and both PowerShell pipeline forms; a discarded output before one does not hide it."""
+    for cmd in ("make &> o.txt", "cd a > /dev/null 2>&1; make > o.txt 2>&1", "make *> o.txt", "make | Out-File o.txt",
                 "make | Tee-Object -FilePath o.txt"):
         report = _PS.compute_redirect_read([_redirect(cmd, line=1), _reader("o.txt", line=2, detail="x")])
         assert _has(report, "redirect target: o.txt"), (cmd, report)
@@ -780,6 +780,8 @@ def test_redirect_read_flags_a_shell_inspector_downstream(tmp):
     [_redirect("make > out.txt 2>&1"),
      _tool_call("Bash", line=2, tool_input={"command": "rm out.txt"}, paired_result={"detail": "ok"})],
     [_redirect("make"), _reader("out.txt", detail="x")],  # no redirect at all
+    *([_redirect(cmd), _tool_call("Bash", line=2, tool_input={"command": f"grep x a.txt {cmd[5:]}"}, paired_result={"detail": "3"})]
+      for cmd in ("make > /dev/null 2>&1", "make *> $null")),  # no file is written
 ])
 def test_redirect_read_ignores_what_is_not_a_small_reread(tmp, events):
     report = _PS.compute_redirect_read(events)
