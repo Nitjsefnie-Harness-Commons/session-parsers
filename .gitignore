@@ -80,6 +80,7 @@
 # ─── session_parsers ───
 !/session_parsers/
 !/session_parsers/__init__.py
+!/session_parsers/_codex_items.py
 !/session_parsers/_codex_pricing.py
 !/session_parsers/_codex_requests.py
 !/session_parsers/_codex_turns.py
@@ -120,6 +121,7 @@
 !/tests/test_bad_records.py
 !/tests/test_parse_codex.py
 !/tests/test_parse_codex_filechange.py
+!/tests/test_parse_codex_items.py
 !/tests/test_parse_pi.py
 !/tests/test_parse_session_agent_tasks.py
 !/tests/test_parse_session_cli.py

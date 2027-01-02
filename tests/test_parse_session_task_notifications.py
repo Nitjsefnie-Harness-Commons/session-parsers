@@ -21,17 +21,13 @@ def _ts(n):
 
 
 def _sidechain_prompt():
-    return {"type": "user", "isSidechain": True, "timestamp": _ts(0),
-            "message": {"role": "user", "content": "run the tests"}}
+    return {"type": "user", "isSidechain": True, "timestamp": _ts(0), "message": {"role": "user", "content": "run the tests"}}
 
 
 def _bash_launch(tid, out, tuid="t2"):
     return [
-        _util.tool_use(_ts(1), tuid, "Bash", {
-            "command": "make test", "run_in_background": True}, isSidechain=True),
-        _util.tool_result(_ts(2), tuid, (
-            f"Command running in background with ID: {tid}. "
-            f"Output is being written to: {out}"), isSidechain=True),
+        _util.tool_use(_ts(1), tuid, "Bash", {"command": "make test", "run_in_background": True}, isSidechain=True),
+        _util.tool_result(_ts(2), tuid, (f"Command running in background with ID: {tid}. " f"Output is being written to: {out}"), isSidechain=True),
     ]
 
 
@@ -62,28 +58,22 @@ def _notification(tid, out, tuid="t2", summary="Background command \"make test\"
 
 def _notification_attachment(text, ts_n=9):
     return {"type": "attachment", "isSidechain": True, "timestamp": _ts(ts_n),
-            "attachment": {"type": "queued_command",
-                           "commandMode": "task-notification",
-                           "origin": {"kind": "task-notification"},
-                           "prompt": text}}
+            "attachment": {"type": "queued_command", "commandMode": "task-notification", "origin": {"kind": "task-notification"}, "prompt": text}}
 
 
 def _unrelated_attachment(ts_n=9):
-    return {"type": "attachment", "timestamp": _ts(ts_n),
-            "attachment": {"type": "hook_success", "content": ""}}
+    return {"type": "attachment", "timestamp": _ts(ts_n), "attachment": {"type": "hook_success", "content": ""}}
 
 
 def _queue_op(operation, ts_n, content=None):
-    rec = {"type": "queue-operation", "operation": operation,
-           "timestamp": _ts(ts_n)}
+    rec = {"type": "queue-operation", "operation": operation, "timestamp": _ts(ts_n)}
     if content is not None:
         rec["content"] = content
     return rec
 
 
 def _read(out, ts_n=10):
-    return [_util.tool_use(_ts(ts_n), "t-read", "Read", {"file_path": out}),
-            _util.tool_result(_ts(ts_n + 1), "t-read", "ok")]
+    return [_util.tool_use(_ts(ts_n), "t-read", "Read", {"file_path": out}), _util.tool_result(_ts(ts_n + 1), "t-read", "ok")]
 
 
 # ---------------------------------------------------------------- plumbing
@@ -91,8 +81,7 @@ def _read(out, ts_n=10):
 
 def _reports(tmp, records):
     events, meta = _util.linked_events(_PS, tmp, records)
-    return (_PS.compute_bg_tasks(events, meta),
-            _PS.compute_agent_tasks(events, meta))
+    return (_PS.compute_bg_tasks(events, meta), _PS.compute_agent_tasks(events, meta))
 
 
 # ------------------------------------------------- subagent: --bg-tasks
@@ -100,8 +89,7 @@ def _reports(tmp, records):
 
 def test_bg_task_notified_by_attachment_counts_as_notified_delivered_and_read(tmp):
     out = _util.output_file(tmp, "bxyz12345.output")
-    records = ([_sidechain_prompt()] + _bash_launch("bxyz12345", out)
-               + [_notification_attachment(_notification("bxyz12345", out))])
+    records = [_sidechain_prompt()] + _bash_launch("bxyz12345", out) + [_notification_attachment(_notification("bxyz12345", out))]
 
     report, _ = _reports(tmp, records)
 
@@ -120,8 +108,7 @@ def test_bg_task_notified_by_attachment_counts_as_notified_delivered_and_read(tm
 def test_bg_typed_prompt_quoting_a_notification_is_not_a_notification(tmp):
     """A human message queued mid-turn may paste a notification; it notifies nothing."""
     out = _util.output_file(tmp, "bxyz12345.output")
-    typed = _notification_attachment(
-        "look at this:\n" + _notification("bxyz12345", out))
+    typed = _notification_attachment("look at this:\n" + _notification("bxyz12345", out))
     typed["attachment"].update(commandMode="prompt", origin={"kind": "human"})
     records = [_sidechain_prompt()] + _bash_launch("bxyz12345", out) + [typed]
 
@@ -134,8 +121,7 @@ def test_bg_typed_prompt_quoting_a_notification_is_not_a_notification(tmp):
 def test_bg_monitor_event_attachment_is_not_a_notification(tmp):
     out = _util.output_file(tmp, "bxyz12345.output")
     text = _notification("bxyz12345", out, summary="Monitor event: line 3")
-    records = ([_sidechain_prompt()] + _bash_launch("bxyz12345", out)
-               + [_notification_attachment(text)])
+    records = [_sidechain_prompt()] + _bash_launch("bxyz12345", out) + [_notification_attachment(text)]
 
     report, _ = _reports(tmp, records)
 
@@ -201,8 +187,7 @@ def test_bg_stopped_without_output_precedes_never_read(tmp):
     silent = _util.output_file(tmp, "b1.output", b"\n[killed]\n")
     unread = _util.output_file(tmp, "b2.output")
     notified = _notification_attachment(_notification("b2", unread, tuid="t3"))
-    report, _ = _reports(tmp, _bash_launch("b1", silent)
-                         + _bash_launch("b2", unread, tuid="t3") + [_stop("b1"), notified])
+    report, _ = _reports(tmp, _bash_launch("b1", silent) + _bash_launch("b2", unread, tuid="t3") + [_stop("b1"), notified])
 
     before, _, after = report.partition("NOTIFIED BUT NEVER READ:")
     assert "STOPPED WITHOUT OUTPUT (nothing to read):\n  task=b1 " in before, report
@@ -215,10 +200,8 @@ def test_bg_stopped_without_output_precedes_never_read(tmp):
 def test_agent_notified_by_attachment_is_delivered_by_its_result(tmp):
     out = os.path.join(tmp, "a0f1e2d3.output")
     for extra in ("<result>\n final answer \n</result>\n", ""):
-        text = _notification("a0f1e2d3", out, summary="Agent \"survey\" completed",
-                             extra=extra)
-        records = ([_sidechain_prompt()] + _agent_launch("a0f1e2d3", out)
-                   + [_notification_attachment(text)])
+        text = _notification("a0f1e2d3", out, summary="Agent \"survey\" completed", extra=extra)
+        records = [_sidechain_prompt()] + _agent_launch("a0f1e2d3", out) + [_notification_attachment(text)]
 
         _, report = _reports(tmp, records)
 
@@ -263,11 +246,8 @@ def _lead_records(tmp, closing_op, attachment):
     out = _util.output_file(tmp, "bxyz12345.output")
     agent_out = os.path.join(tmp, "a0f1e2d3.output")
     bash_text = _notification("bxyz12345", out)
-    agent_text = _notification("a0f1e2d3", agent_out, tuid="t-agent",
-                               summary="Agent \"survey\" completed",
-                               extra="<result>final answer</result>\n")
-    records = _bash_launch("bxyz12345", out) + _agent_launch(
-        "a0f1e2d3", agent_out, tuid="t-agent")
+    agent_text = _notification("a0f1e2d3", agent_out, tuid="t-agent", summary="Agent \"survey\" completed", extra="<result>final answer</result>\n")
+    records = _bash_launch("bxyz12345", out) + _agent_launch("a0f1e2d3", agent_out, tuid="t-agent")
     for rec in records:
         rec.pop("isSidechain")
     for n, text in ((5, bash_text), (7, agent_text)):
@@ -302,8 +282,7 @@ def _ended(tid, out, code, start=10, tuid="t2"):
 
 
 def _shell(command, ts_n, tuid="t-look", **extra):
-    return [_util.tool_use(_ts(ts_n), tuid, "Bash", {"command": command, **extra}),
-            _util.tool_result(_ts(ts_n + 1), tuid, "compiling")]
+    return [_util.tool_use(_ts(ts_n), tuid, "Bash", {"command": command, **extra}), _util.tool_result(_ts(ts_n + 1), tuid, "compiling")]
 
 
 def test_a_removal_with_the_text_delivers_its_notification_and_takes_only_it_out(tmp):
@@ -368,8 +347,7 @@ def test_a_command_that_printed_nothing_is_read_in_the_log_it_wrote(tmp):
 
     out = _util.output_file(tmp, "b1.output", b"\n[exited with code 1]\n")
     launch[0]["message"]["content"][0]["input"]["command"] = log
-    for tool, given in (("Read", {"file_path": "/srv/work/logs/test.log"}),
-                        ("Grep", {"path": "/srv/work/logs/test.log", "output_mode": "content"})):
+    for tool, given in (("Read", {"file_path": "/srv/work/logs/test.log"}), ("Grep", {"path": "/srv/work/logs/test.log", "output_mode": "content"})):
         look = [_util.tool_use(_ts(30), "t-look", tool, given), _util.tool_result(_ts(31), "t-look", "2 failed")]
         report, _ = _reports(tmp, launch + _ended("b1", out, 1) + look)
         assert "1 full" in report, (tool, report)

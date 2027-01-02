@@ -46,7 +46,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-__version__ = "1.4.1"
+__version__ = "1.4.2"
 
 DEFAULT_ROOT = os.path.expanduser("~/.codex/sessions")
 
@@ -70,6 +70,7 @@ def _sibling(name: str):
 _requests = _sibling("_codex_requests")
 USAGE_KEYS, source_key, backfill_models, request_usage = (
     _requests.USAGE_KEYS, _requests.source_key, _requests.backfill_models, _requests.request_usage)
+_items = _sibling("_codex_items")
 _turns = _sibling("_codex_turns")
 _command = _sibling("_command")
 _wrong_types = _sibling("_wrong_types")
@@ -422,19 +423,7 @@ def classify(rtype, payload):
                 "paths": sorted(changes.keys()),
             }
         if ptype == "item_completed":
-            item = payload.get("item")
-            if isinstance(item, dict) and item.get("type") == "FileChange":
-                # Code mode records patches as items, not patch_apply_end.
-                changes = item.get("changes")
-                changes = changes if isinstance(changes, dict) else {}
-                return "patch", {
-                    "call_id": item.get("id"),
-                    "turn_id": payload.get("turn_id"),
-                    "ok": item.get("status") == "completed",
-                    "stderr": item.get("stderr") or "",
-                    "changes": changes,
-                    "paths": sorted(changes.keys()),
-                }
+            return _items.classify(payload, content_text)
         if ptype == "sub_agent_activity":
             return "subagent", {
                 "agent_path": payload.get("agent_path"),
@@ -444,8 +433,6 @@ def classify(rtype, payload):
             }
         if ptype == "mcp_tool_call_end":
             inv = payload.get("invocation") or {}
-            dur = payload.get("duration") or {}
-            secs = dur.get("secs", 0) + dur.get("nanos", 0) / 1e9 if dur else None
             result = payload.get("result")
             ok = True
             if isinstance(result, dict):
@@ -455,13 +442,12 @@ def classify(rtype, payload):
                 "server": inv.get("server"),
                 "mcp_tool": inv.get("tool"),
                 "args": inv.get("arguments"),
-                "duration_s": secs,
+                "duration_s": _items.seconds(payload.get("duration")),
                 "ok": ok,
             }
         if ptype == "web_search_end":
-            return "websearch", {"call_id": payload.get("call_id"),
-                                 "query": payload.get("query"),
-                                 "hits": len(payload.get("results") or [])}
+            return _items.web(payload.get("action"), {"call_id": payload.get("call_id"), "query": payload.get("query"),
+                                                      "hits": len(payload.get("results") or [])})
         if ptype == "context_compacted":
             return "compact_evt", {}
         if ptype == "thread_goal_updated":
@@ -514,8 +500,7 @@ def classify(rtype, payload):
                 "head": head,
             }
         if ptype == "web_search_call":
-            action = payload.get("action")
-            return "websearch", {"native": True, "query": action.get("query") if isinstance(action, dict) else None}
+            return _items.web(payload.get("action"), {"native": True})
         if ptype == "reasoning":
             summary = payload.get("summary") or []
             return "reasoning_raw", {"summary": len(summary)}
@@ -657,6 +642,8 @@ def format_event(ev, args):
             "ok" if ev.get("ok") else "ERR", fmt_dur(ev.get("duration_s")))
     if kind == "websearch":
         return "%s  WEBSEARCH (%s hits)  %s" % (head, ev.get("hits", "?"), ev.get("query"))
+    if kind == "webpage":
+        return "%s  WEBPAGE %s  %s" % (head, ev.get("action"), ev.get("url"))
     if kind == "subagent":
         return "%s  SUBAGENT %-9s %s" % (head, ev.get("event_kind"),
                                          ev.get("agent_path"))
@@ -760,7 +747,7 @@ def mode_stats(events, args, emit):
 
 def mode_timeline(events, args, emit):
     for ev in events:
-        if ev["kind"] in ("world", "other", "reasoning_raw", "inter_agent", "usage_record", "compaction"):
+        if ev["kind"] in ("world", "other", "reasoning_raw", "inter_agent", "usage_record", "compaction", "command"):
             continue
         text = format_event(ev, args)
         emit(text.replace("\n", " | ") if not args.full else text)
@@ -769,22 +756,17 @@ def mode_timeline(events, args, emit):
 
 def mode_commands(events, args, emit):
     n = 0
-    for ev in events:
-        if ev["kind"] != "tool_call":
-            continue
-        cmd = ev.get("cmd")
-        if not cmd:
-            continue
+    for ev in _items.commands(events, source_key):
         n += 1
         result = ev.get("result")
-        tag = ""
+        tag = "" if ev.get("ok", True) else "  [FAILED %s]" % ev["exit"]
         if result is not None:
             if result.get("bg"):
                 tag = "  [backgrounded]"
             elif not result.get("ok"):
                 tag = "  [FAILED]"
         emit("%s  wd=%s%s" % (label(ev, args), ev.get("workdir") or "-", tag))
-        emit(clip(cmd, args.full, 2000))
+        emit(clip(ev["cmd"], args.full, 2000))
         emit("")
     emit("%d commands" % n)
     return 0
@@ -1043,6 +1025,12 @@ def mode_shell_errors(events, args, emit, turns=False):
             if call:
                 emit("  cmd: %s" % clip(call.get("cmd") or call.get("input"), False, 400))
             emit("  out: %s" % clip(ev.get("text"), args.full, 600))
+            emit("")
+        elif ev["kind"] == "command" and not ev["ok"]:
+            n += 1
+            emit("%s  FAILED  %s" % (label(ev, args), ev["exit"]))
+            emit("  cmd: %s" % clip(ev["cmd"], False, 400))
+            emit("  out: %s" % clip(ev["text"], args.full, 600))
             emit("")
         elif ev["kind"] == "patch" and not ev.get("ok"):
             n += 1
@@ -1310,7 +1298,7 @@ def build_parser():
     m.add_argument("--stats", action="store_true", help="session statistics")
     m.add_argument("--timeline", action="store_true", help="chronological one-liners")
     m.add_argument("--commands", action="store_true",
-                   help="shell commands from tools.exec_command")
+                   help="every shell command that ran")
     m.add_argument("--files", action="store_true", help="files touched by patches")
     m.add_argument("--writes", action="store_true", help="file creations (patch add)")
     m.add_argument("--edits", action="store_true",
@@ -1326,7 +1314,7 @@ def build_parser():
     m.add_argument("--reply-latency", action="store_true",
                    help="gap from each turn's start to its first model output")
     m.add_argument("--shell-errors", action="store_true",
-                   help="failed exec calls and failed patches")
+                   help="failed commands, exec calls and patches")
     m.add_argument("--tool-orphans", action="store_true",
                    help="tool calls with no matching output")
     m.add_argument("--subagents", action="store_true",
@@ -1339,7 +1327,7 @@ def build_parser():
     m.add_argument("--websearch", action="store_true", help="web searches")
     m.add_argument("--compact", action="store_true", help="compaction events")
     m.add_argument("--pairs", action="store_true", help="tool calls with results")
-    m.add_argument("--errors", action="store_true", help="failed calls, patches and turns")
+    m.add_argument("--errors", action="store_true", help="failed commands, calls, patches and turns")
     m.add_argument("--last-assistant-message", action="store_true",
                    help="last assistant text, verbatim")
 
@@ -1443,7 +1431,7 @@ def run_segment(events, args, stream):
             kinds |= KIND_FILTERS[name]
         if not kinds:
             kinds = {"user", "assistant", "thinking", "tool_call", "tool_result",
-                     "patch", "mcp", "websearch", "subagent", "compact", "meta",
+                     "patch", "mcp", "websearch", "webpage", "subagent", "compact", "meta",
                      "model", "goal", "agent_msg", "turn_start", "turn_end",
                      "turn_abort"}
         for ev in view:

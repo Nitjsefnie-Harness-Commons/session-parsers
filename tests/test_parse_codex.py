@@ -23,17 +23,12 @@ def _usage(inp, cached, out, write=0, reasoning=0):
 def _token_line(ts, total, last):
     return {"timestamp": ts, "type": "event_msg",
             "payload": {"type": "token_count",
-                        "info": {"total_token_usage": total,
-                                 "last_token_usage": last,
-                                 "model_context_window": 258400},
-                        "rate_limits": {"plan_type": "pro",
-                                        "primary": {"used_percent": 4.0,
-                                                    "window_minutes": 10080}}}}
+                        "info": {"total_token_usage": total, "last_token_usage": last, "model_context_window": 258400},
+                        "rate_limits": {"plan_type": "pro", "primary": {"used_percent": 4.0, "window_minutes": 10080}}}}
 
 
 def _model_line(ts, model):
-    return {"timestamp": ts, "type": "turn_context",
-            "payload": {"turn_id": "t1", "model": model, "effort": "xhigh"}}
+    return {"timestamp": ts, "type": "turn_context", "payload": {"turn_id": "t1", "model": model, "effort": "xhigh"}}
 
 
 def _meta_line(ts, session_id, forked_from=None):
@@ -84,8 +79,7 @@ _SETTINGS = {tier: {"timestamp": "2026-12-01T10:00:00Z", "type": "event_msg", "p
 _COST_ROWS = [  # (requests, extra argv, expected costs, lines shown, estimate notes)
     (_SNIPPET, [], {"gpt-6.1-sol": 0.039, "gpt-6-astra": 0.24, "gpt-5.6-sol": 0.116, "TOTAL": 0.395}, [], 0),
     (_SNIPPET[:2] + [_LATE], [], {"gpt-5.6-sol": 0.155, "TOTAL": 0.434}, [], 0),
-    ([_SNIPPET[2], _LATE], [], {"gpt-5.6-sol": 0.271},
-     ["in=4.00 cached=0.40 write=5.00 out=20.00", "in=5.00 cached=0.50 write=6.25 out=30.00"], 0),
+    ([_SNIPPET[2], _LATE], [], {"gpt-5.6-sol": 0.271}, ["in=4.00 cached=0.40 write=5.00 out=20.00", "in=5.00 cached=0.50 write=6.25 out=30.00"], 0),
     ([("2026-10-01T00:00:00Z", "gpt-6.1-terra", 100_000, 90_000, 0, 1_000), ("2026-12-01T00:00:00Z", "gpt-9-zeta", 100_000, 90_000, 0, 1_000)],
      [], {"gpt-6.1-terra": 0.12, "gpt-9-zeta": 0.12}, ["in=5.00 cached=0.50 write=10.00 out=25.00"], 2),
     ([("2026-12-01T00:00:00Z", "gpt-6.1-sol", 100_000, 60_000, 20_000, 0)], [], {"gpt-6.1-sol": 0.096}, [], 0),
@@ -168,8 +162,7 @@ def test_forked_baseline_is_excluded_from_this_sessions_cost(tmp):
     (False, "gpt-5.6-luna", ["TOTAL   requests=7 ", "TOTAL COST (API list rates): $0.0350", "2 replies, mean 1.0s"]),
 ])
 def test_a_replayed_request_counts_once_across_files(tmp, capsys, meta, child_model, shown):
-    tokens = [_token_line("2026-09-01T10:00:00Z", _usage(n * 100_000, n * 90_000, n * 1_000), _usage(100_000, 90_000, 1_000))
-              for n in (1, 2, 3)]
+    tokens = [_token_line("2026-09-01T10:00:00Z", _usage(n * 100_000, n * 90_000, n * 1_000), _usage(100_000, 90_000, 1_000)) for n in (1, 2, 3)]
     start = {"timestamp": "2026-09-01T09:59:59Z", "type": "event_msg", "payload": {"type": "task_started"}}
     parent = [_meta_line("2026-09-01T09:00:00Z", "s-1"), _model_line("2026-09-01T09:00:00Z", "gpt-5.6-luna"), start, *_COMPACTION, *tokens[:2]]
     child = [_meta_line("2026-09-01T10:00:00Z", "s-1", forked_from="t-parent"), start, *_COMPACTION, *tokens[:2]]
@@ -313,8 +306,7 @@ def test_stats_tool_usage_counts_one_entry_per_call():
     _PC.mode_stats([{"kind": k, "ts": None, "src": "f", **d} for k, d in kinds], None, lines.append)
     text = "\n".join(lines)
     assert "Tool calls: 3" in text, text
-    assert text.split("TOOL USAGE:")[1].split() == [
-        "exec_command", "1", "apply_patch", "1", "shell", "1"], text
+    assert text.split("TOOL USAGE:")[1].split() == ["exec_command", "1", "apply_patch", "1", "shell", "1"], text
 
 
 def test_session_id_glob_characters_are_literal(tmp, monkeypatch):

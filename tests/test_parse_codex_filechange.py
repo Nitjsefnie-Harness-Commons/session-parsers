@@ -22,8 +22,7 @@ def _mode(name, evs):
 
 def _file_change_line(second, item_id, status, changes):
     return {"timestamp": f"2026-08-05T10:00:0{second}.000Z", "type": "event_msg",
-            "payload": {"type": "item_completed", "thread_id": "th1", "turn_id": "t1",
-                        "item": {"type": "FileChange", "id": item_id, "changes": changes, "status": status, "stdout": "", "stderr": ""}}}
+            "payload": {"type": "item_completed", "thread_id": "th1", "turn_id": "t1", "item": {"type": "FileChange", "id": item_id, "changes": changes, "status": status, "stdout": "", "stderr": ""}}}
 
 
 def test_file_change_items_report_as_patches(tmp):
@@ -31,18 +30,13 @@ def test_file_change_items_report_as_patches(tmp):
     evs = _events(tmp, [
         _file_change_line(1, "exec-1", "completed", {
             "/workspace/toy/new.txt": {"type": "add", "content": "hi\n"},
-            "/workspace/toy/old.txt": {
-                "type": "update", "move_path": None,
-                "unified_diff": "@@ -1 +1 @@\n-a\n+b\n"}}),
+            "/workspace/toy/old.txt": {"type": "update", "move_path": None, "unified_diff": "@@ -1 +1 @@\n-a\n+b\n"}}),
         _file_change_line(2, "exec-2", "failed", {
             "/workspace/toy/gone.txt": {"type": "delete", "content": "x\n"},
-            "/workspace/toy/bad.txt": {
-                "type": "update", "unified_diff": "@@ -1 +1 @@\n-c\n+d\n"}}),
+            "/workspace/toy/bad.txt": {"type": "update", "unified_diff": "@@ -1 +1 @@\n-c\n+d\n"}}),
         # A started item is not yet a patch.
         {"timestamp": "2026-08-05T10:00:00.000Z", "type": "event_msg",
-         "payload": {"type": "item_started", "item": {
-             "type": "FileChange", "id": "exec-1",
-             "changes": {"/workspace/toy/early.txt": {"type": "add"}}}}},
+         "payload": {"type": "item_started", "item": {"type": "FileChange", "id": "exec-1", "changes": {"/workspace/toy/early.txt": {"type": "add"}}}}},
     ])
     patches = [e for e in evs if e["kind"] == "patch"]
     assert [e["ok"] for e in patches] == [True, False]
@@ -63,12 +57,7 @@ def test_file_change_items_tolerate_missing_or_malformed_changes(tmp):
     """A FileChange item without a usable `changes` dict has no paths, no crash."""
     no_changes = _file_change_line(1, "exec-1", "completed", None)
     del no_changes["payload"]["item"]["changes"]
-    evs = _events(tmp, [
-        no_changes,
-        _file_change_line(2, "exec-2", "completed", ["not", "a", "dict"]),
-        _file_change_line(3, "exec-3", "completed",
-                          {"/workspace/toy/odd.txt": "not-a-dict"}),
-    ])
+    evs = _events(tmp, [no_changes, _file_change_line(2, "exec-2", "completed", ["not", "a", "dict"]), _file_change_line(3, "exec-3", "completed", {"/workspace/toy/odd.txt": "not-a-dict"})])
     patches = [e for e in evs if e["kind"] == "patch"]
     assert [e["call_id"] for e in patches] == ["exec-1", "exec-2", "exec-3"]
     assert [e["paths"] for e in patches] == [[], [], ["/workspace/toy/odd.txt"]]
@@ -81,9 +70,7 @@ def test_file_change_items_tolerate_missing_or_malformed_changes(tmp):
 def test_patch_rows_count_their_own_change_and_zero_a_failed_patch(tmp):
     diff = "@@ -1 +1 @@\n-a\n+b\n"
     evs = _events(tmp, [
-        {"timestamp": "2026-08-05T10:00:01.000Z", "type": "event_msg",
-         "payload": {"type": "patch_apply_end", "call_id": call_id,
-                     "turn_id": "t1", "success": ok, "changes": changes}}
+        {"timestamp": "2026-08-05T10:00:01.000Z", "type": "event_msg", "payload": {"type": "patch_apply_end", "call_id": call_id, "turn_id": "t1", "success": ok, "changes": changes}}
         for call_id, ok, changes in (
             ("p1", True, {"/w/new.txt": {"type": "add", "content": "1\n2\n3\n"},
                           "/w/old.txt": {"type": "delete", "content": "x\ny\n"},
@@ -92,7 +79,5 @@ def test_patch_rows_count_their_own_change_and_zero_a_failed_patch(tmp):
             ("p2", False, {"/w/bad.txt": {"type": "update", "unified_diff": diff}}))])
     assert "ADD  /w/new.txt  (+3/-0)" in "\n".join(_mode("writes", evs))
     text = "\n".join(_mode("edits", evs)) + "\n"
-    for row in ("UPDATE  /w/mod.txt  (+1/-1)\n", "DELETE  /w/old.txt  (+0/-2)\n",
-                "UPDATE  /w/ren.txt  (+0/-0)\n",
-                "UPDATE  /w/bad.txt  (+0/-0)  [PATCH FAILED]\n@@ -1 +1 @@"):
+    for row in ("UPDATE  /w/mod.txt  (+1/-1)\n", "DELETE  /w/old.txt  (+0/-2)\n", "UPDATE  /w/ren.txt  (+0/-0)\n", "UPDATE  /w/bad.txt  (+0/-0)  [PATCH FAILED]\n@@ -1 +1 @@"):
         assert row in text, (row, text)

@@ -59,13 +59,11 @@ def _report(tmp, read_event):
 
 
 def _read_tool(path):
-    return {"type": "tool_call", "tool_name": "Read",
-            "tool_input": {"file_path": path}, "paired_result": {}}
+    return {"type": "tool_call", "tool_name": "Read", "tool_input": {"file_path": path}, "paired_result": {}}
 
 
 def _shell(cmd):
-    return {"type": "tool_call", "tool_name": "Bash",
-            "tool_input": {"command": cmd}, "paired_result": {}}
+    return {"type": "tool_call", "tool_name": "Bash", "tool_input": {"command": cmd}, "paired_result": {}}
 
 
 def test_windows_spellings_count_as_read(tmp):
@@ -105,9 +103,8 @@ def test_request_snapshot_copy_of_a_launch_does_not_hide_the_task(tmp):
     # An api-request-blob replay of the launch must not replace the real one.
     out = os.path.join(tmp, "b1.output")
     launch = _util.tool_use(TS.format(1), "tu1", "Bash", {"command": "sleep 1", "run_in_background": True})
-    records = [launch, _util.tool_result(TS.format(2), "tu1", (
-        f"Command running in background with ID: b1. Output is being written to: {out}.")),
-        {"type": "api-request-blob", "sessionId": "s", "hash": "x", "message": launch["message"]}]
+    records = [launch, _util.tool_result(TS.format(2), "tu1", (f"Command running in background with ID: b1. Output is being written to: {out}.")),
+               {"type": "api-request-blob", "sessionId": "s", "hash": "x", "message": launch["message"]}]
     report = _PS.compute_bg_tasks(*_util.linked_events(_PS, tmp, records))
     assert "Totals: 1 tasks" in report, report
     assert "1 launched-never-notified" in report, report

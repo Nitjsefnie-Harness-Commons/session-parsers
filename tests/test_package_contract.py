@@ -34,9 +34,7 @@ def test_every_module_reports_its_own_version(tmp):
         found = re.search(r"(\d+\.\d+\.\d+)", out)
         assert found, f"{name} --version prints no version: {out!r}"
         seen[name] = found.group(1)
-    assert len(set(seen.values())) > 1, (
-        f"every parser reports the same version {seen}; the per-module "
-        "versions have been collapsed into the distribution's")
+    assert len(set(seen.values())) > 1, (f"every parser reports the same version {seen}; the per-module " "versions have been collapsed into the distribution's")
 
 
 def test_every_module_has_a_main_the_entry_point_can_call(tmp):
@@ -59,8 +57,7 @@ def test_declared_console_scripts_resolve(tmp):
         path = ROOT / (module.replace(".", os.sep) + ".py")
         assert path.is_file(), f"{command} points at missing module {module}"
         mod = _util.load(str(path), f"entry_{command.replace('-', '_')}")
-        assert callable(getattr(mod, func, None)), (
-            f"{command} points at {target}, which is not callable")
+        assert callable(getattr(mod, func, None)), (f"{command} points at {target}, which is not callable")
 
 
 def test_the_help_names_the_installed_command(tmp):

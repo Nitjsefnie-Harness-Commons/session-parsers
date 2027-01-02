@@ -53,8 +53,7 @@ def _report(tmp, rows):
             for k, each in enumerate(provider if isinstance(provider, list) else [provider]):
                 msg = {"id": f"msg_{n}_{k}", "role": "assistant", "model": model, "provider": each, "usage": usage,
                        "content": [{"type": "text", "text": "hi"}]}
-                fh.write(json.dumps({"type": "assistant", "uuid": f"a{n}_{k}", "requestId": f"req_{n}", "timestamp": ts,
-                                     "message": msg}) + "\n")
+                fh.write(json.dumps({"type": "assistant", "uuid": f"a{n}_{k}", "requestId": f"req_{n}", "timestamp": ts, "message": msg}) + "\n")
     return _PS.compute_cache(_PS.extract_events(path)[1])
 
 
@@ -107,8 +106,7 @@ def test_a_sessions_subagents_end_its_cost_report(tmp):
     def costs(*extra):
         code, out, err = _util.run_main(_PS, tmp, [path, "--cache", *extra])
         assert code is None and not err, (code, err)
-        return [line.split("$")[1].strip() for line in out.splitlines()
-                if line.startswith(("  TOTAL ", "  COST ", "  WITH THE SESSION "))]
+        return [line.split("$")[1].strip() for line in out.splitlines() if line.startswith(("  TOTAL ", "  COST ", "  WITH THE SESSION "))]
 
     assert costs() == ["20.00", "120.00", "140.00"]
     assert costs("--before", "2026-12-31T10:03:00") == ["20.00", "40.00", "60.00"]
