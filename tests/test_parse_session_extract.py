@@ -211,10 +211,10 @@ def test_build_agent_spawn_summarises_the_agent(tmp):
 
 
 def test_build_agent_spawn_fills_placeholders_for_missing_fields(tmp):
-    event = _PS._build_tool_call_event(
-        {"name": "Agent", "id": "tu1", "input": {}}, 1, TS.format(1))
+    event, titled = (_PS._build_tool_call_event({"name": "Agent", "id": "tu1", "input": given}, 1, TS.format(1))
+                     for given in ({}, {"description": "Read the logs"}))
 
-    assert event["agent_name"] == "?"
+    assert (event["agent_name"], titled["agent_name"]) == ("?", "Read the logs")
     assert event["agent_model"] == "(default)"
     assert event["agent_bg"] is False
     assert event["agent_team"] == "(none)"
