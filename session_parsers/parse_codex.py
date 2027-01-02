@@ -1,16 +1,13 @@
 #!/usr/bin/env python3
 """Codex rollout JSONL parser — investigation utility for Codex CLI sessions.
 
-Third sibling to the provider-owned transcript parsers (`parse_session.py` for
-Claude Code, `parse_wire.py` for Kimi Code). This parser lives in the neutral
-runtime so every selected harness can inspect Codex transcripts without a
-duplicate provider-owned copy.
+Third sibling to `parse_session.py` (Claude Code) and `parse_wire.py` (Kimi Code).
 
 Target format: `~/.codex/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl`, one JSON
 object per line, each `{timestamp, type, payload}`. Record `type` is one of
 `session_meta`, `turn_context`, `event_msg`, `response_item`, `world_state`,
-`compacted`, `inter_agent_communication_metadata`; `event_msg`/`response_item`
-carry a second discriminator in `payload.type`.
+`compacted`, `token_usage_record`, `inter_agent_communication_metadata`;
+`event_msg`/`response_item` carry a second discriminator in `payload.type`.
 
 WHY THE COST MODES LOOK PARANOID
 --------------------------------
@@ -49,7 +46,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-__version__ = "1.4.0"
+__version__ = "1.4.1"
 
 DEFAULT_ROOT = os.path.expanduser("~/.codex/sessions")
 
@@ -533,6 +530,8 @@ def classify(rtype, payload):
                                "text": content_text(payload.get("content"))}
         return "other", {}
 
+    if rtype == "token_usage_record":
+        return "usage_record", {"last": payload.get("usage") or {}, "response_id": payload.get("response_id")}
     return "other", {}
 
 
@@ -761,7 +760,7 @@ def mode_stats(events, args, emit):
 
 def mode_timeline(events, args, emit):
     for ev in events:
-        if ev["kind"] in ("world", "other", "reasoning_raw", "inter_agent"):
+        if ev["kind"] in ("world", "other", "reasoning_raw", "inter_agent", "usage_record", "compaction"):
             continue
         text = format_event(ev, args)
         emit(text.replace("\n", " | ") if not args.full else text)
@@ -1380,20 +1379,20 @@ COST
     differencing the cumulative token counter, never from summing snapshots:
     forks inherit their parent's running total and duplicate token_count
     events repeat the previous reading, so both a per-file sum and a
-    last_token_usage sum overstate the bill.
+    last_token_usage sum overstate the bill. No token_count reports the request
+    of a compaction: the token_usage_record before its `compacted` line does.
 
     Each request bills at claudit's dated list rate for its model at its own
     timestamp, times the model's factor for the service tier in force (Fast
     mode is "priority"). A model with no rate row, or a request dated before
     its row starts, takes claudit's default rate, a tier with no factor the
-    standard one, and the block says the cost is an estimate. A request over
-    its model's long-context threshold (272,000 input tokens unless
-    pricing.json's meter bands say otherwise) bills whole at the meter (2x input, 1.5x output by default).
-    --rates overrides any of the four rates. Each web_search_call adds its
-    model's per-search fee to the file's next token_count (to the request
-    before it when that snapshot does not advance the counter); a
-    web_search_end, counted only in a file with no web_search_call, bills
-    nothing.
+    standard one, and the block says the cost is an estimate. A request over its
+    model's long-context threshold (272,000 input tokens unless pricing.json's
+    meter bands say otherwise) bills whole at the meter (2x input, 1.5x output
+    by default). --rates overrides any of the four rates. Each web_search_call
+    adds its model's per-search fee to the file's next token_count (to the
+    request before it when that snapshot does not advance the counter); a
+    web_search_end, counted only in a file with no web_search_call, bills nothing.
 
     Model attribution comes from the most recent turn_context, because
     token_count records carry no model of their own; a fork's records before
