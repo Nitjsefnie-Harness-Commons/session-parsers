@@ -103,6 +103,8 @@
 !/session_parsers/_wire_edits.py
 !/session_parsers/_wire_pricing.py
 !/session_parsers/_wire_reply_latency.py
+!/session_parsers/_wire_shell.py
+!/session_parsers/_wire_subagents.py
 !/session_parsers/_wire_turns.py
 !/session_parsers/_wrong_types.py
 !/session_parsers/parse_codex.py
@@ -139,5 +141,6 @@
 !/tests/test_parse_wire.py
 !/tests/test_parse_wire_edits.py
 !/tests/test_parse_wire_latency.py
+!/tests/test_parse_wire_kimi_code_tools.py
 !/tests/test_parse_wire_pricing.py
 !/tests/test_parse_wire_turns.py

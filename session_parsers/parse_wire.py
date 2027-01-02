@@ -22,7 +22,7 @@ Tool-specific filters:
 Analysis modes:
     --stats             session statistics overview
     --timeline          chronological interleave of ALL events with compact one-line formatting
-    --commands          extract Shell command strings only
+    --commands          extract shell command strings only (Shell, Bash)
     --files             summary of all files touched (read, edited, written, grepped, globbed)
     --writes            summary of all Write calls (file, content size, preview)
     --edits             summary of all StrReplaceFile calls (file, old/new snippets)
@@ -30,10 +30,10 @@ Analysis modes:
     --context-growth    context size over time (turn number, timestamp, input tokens, output tokens)
     --latency           rank tool calls by wall-clock latency (result_ts - call_ts)
     --reply-latency     gap from a prompt or steer's delivery to the first reply output (legacy: TurnBegin to a billed turn's first output)
-    --shell-errors      Shell calls with stderr, interrupted, or non-zero exit
+    --shell-errors      shell calls that failed, with their exit code
     --tool-orphans      tool calls without a matching tool_result (crashed/dropped calls)
     --turns             per-turn overview; a turn that billed no request is listed as unbilled
-    --subagents         subagent events summary
+    --subagents         sub-agent calls and how they ended, kimi-cli's sub-agent events
 
 Path filter:
     --path PATTERN      filter events by file path (substring match on tool inputs)
@@ -61,7 +61,7 @@ Examples:
     parse-wire <wire.jsonl> --path web/browse.py           # all events touching file
 """
 
-__version__ = "1.6.0"
+__version__ = "1.6.1"
 
 import functools
 import importlib
@@ -105,7 +105,13 @@ def _wire_reply_latency():
     return _sibling("_wire_reply_latency")
 
 
+@functools.cache
+def _wire_subagents():
+    return _sibling("_wire_subagents")
+
+
 _turns = _sibling("_wire_turns")
+_shell = _sibling("_wire_shell")
 _command = _sibling("_command")
 _wrong_types = _sibling("_wrong_types")
 _BAD_RECORD, _repairs = _wrong_types.BAD_RECORD, _wrong_types.Repairs(_wrong_types.WIRE)
@@ -892,8 +898,8 @@ def _tool_call_detail(event: dict) -> str:
         return cached
     name = event.get("tool_name", "")
     inp = event.get("tool_input", {})
-    if name == "Shell":
-        rendered = f"Shell({inp.get('command', '')[:200]})"
+    if name in _shell.TOOLS:
+        rendered = f"{name}({inp.get('command', '')[:200]})"
     elif name in ("ReadFile", "Read"):
         rendered = f"Read({inp.get('path', '')})"
     elif name in ("WriteFile", "Write"):
@@ -1096,7 +1102,7 @@ def compute_stats(events: list[dict],
     kinds = Counter(map(itemgetter("type"), meta_events))
     lines.append(f"Turns:      {sum(map(_turns.billed, _turns.delimit(meta_events)))}")
     lines.append(f"Steps:      {kinds['step_begin']}")
-    lines.append(f"Compactions:{kinds['compaction_begin']}")
+    lines.append(f"Compactions:{kinds['compaction_begin'] + kinds['context.apply_compaction']}")
 
     return "\n".join(lines)
 
@@ -1145,10 +1151,10 @@ def compute_files(events: list[dict]) -> str:
 
 
 def compute_commands(events: list[dict]) -> str:
-    """Extract all Shell commands."""
+    """Extract all shell commands."""
     lines = ["SHELL COMMANDS", "=" * 40]
     for e in events:
-        if e["type"] == "tool_call" and e.get("tool_name") == "Shell":
+        if e["type"] == "tool_call" and e.get("tool_name") in _shell.TOOLS:
             cmd = e["tool_input"].get("command", "")
             desc = e["tool_input"].get("description", "")
             bg = " [bg]" if e["tool_input"].get("run_in_background") else ""
@@ -1354,7 +1360,7 @@ def _tool_call_excerpt(call: dict, limit: int = 80) -> str:
     """One-line excerpt for a tool call."""
     inp = call.get("tool_input", {}) or {}
     name = call.get("tool_name", "")
-    if name == "Shell":
+    if name in _shell.TOOLS:
         text = inp.get("command", "")
     elif name in ("ReadFile", "Read", "WriteFile", "Write", "StrReplaceFile", "Edit"):
         text = inp.get("path", "")
@@ -1540,46 +1546,8 @@ def compute_reply_latency(events: list[dict], meta_events: list[dict], top_n: in
 
 
 def compute_shell_errors(events: list[dict]) -> str:
-    """Shell calls with stderr, interrupted, or non-zero exit."""
-    lines = ["SHELL ERRORS", "=" * 40]
-    found = 0
-    for e in events:
-        if e["type"] != "tool_call" or e.get("tool_name") != "Shell":
-            continue
-        result = e.get("paired_result") or {}
-        detail = result.get("detail", "") or ""
-        is_error = bool(result.get("is_error"))
-        # Kimi Shell results: check for error indicators in detail
-        exit_match = re.match(r"Exit code (\d+)", detail)
-        exit_code = int(exit_match.group(1)) if exit_match else None
-        nonzero_exit = exit_code is not None and exit_code != 0
-        has_error_text = bool(
-            re.search(
-                r"error|Error|ERROR|Traceback|FAILED|exception|Exception",
-                detail))
-
-        if not (nonzero_exit or is_error or has_error_text):
-            continue
-        found += 1
-        inp = e.get("tool_input") or {}
-        cmd_excerpt = (inp.get("command") or "").replace("\n", " ")[:120]
-        status_parts = []
-        if exit_code is not None:
-            status_parts.append(f"exit={exit_code}")
-        if is_error and exit_code is None:
-            status_parts.append("is_error")
-        status = " ".join(status_parts) or "error"
-        lines.append(f"L{e['line']:<4} [{short_time(e['ts'])}]  {status}")
-        lines.append(f"    $ {cmd_excerpt}")
-        if detail:
-            detail_preview = detail.replace("\n", " ")[:200]
-            lines.append(f"    out: {detail_preview}")
-    if not found:
-        lines.append("(no shell errors found)")
-    else:
-        lines.append("")
-        lines.append(f"Total: {found} shell errors")
-    return "\n".join(lines)
+    """Shell calls that failed."""
+    return _shell.compute_errors(events, short_time)
 
 
 def compute_tool_orphans(events: list[dict]) -> str:
@@ -1691,31 +1659,8 @@ def compute_turns(events: list[dict], meta_events: list[dict]) -> str:
 
 
 def compute_subagents(events: list[dict], meta_events: list[dict]) -> str:
-    """Subagent events summary."""
-    lines = ["SUBAGENTS", "=" * 40]
-    subagent_events = [e for e in events if e["type"] == "subagent_event"]
-    if not subagent_events:
-        lines.append("(no subagent events found)")
-        return "\n".join(lines)
-
-    by_parent: dict[str, list[dict]] = defaultdict(list)
-    for e in subagent_events:
-        by_parent[e.get("parent_tool_call_id", "?")].append(e)
-
-    lines.append(f"Total subagent events: {len(subagent_events)}")
-    lines.append("")
-    for parent_id, evs in sorted(by_parent.items()):
-        lines.append(f"Parent tool_call_id: {parent_id}  ({len(evs)} events)")
-        for e in evs:
-            sub_evt = e.get("event", {})
-            sub_type = sub_evt.get("type", "?")
-            lines.append(
-                f"  L{e['line']:<4} [{short_time(e['ts'])}] "
-                f"agent={e.get('agent_id', '?')}  type={e.get('subagent_type', '?')}  "
-                f"event={sub_type}"
-            )
-        lines.append("")
-    return "\n".join(lines)
+    """Sub-agent calls and events."""
+    return _wire_subagents().compute(events, short_time)
 
 
 def filter_by_path(events: list[dict], pattern: str) -> list[dict]:
@@ -1899,7 +1844,7 @@ def main():
     analysis_group.add_argument(
         "--commands",
         action="store_true",
-        help="All Shell commands")
+        help="All shell commands")
     analysis_group.add_argument(
         "--files",
         action="store_true",
@@ -1936,7 +1881,7 @@ def main():
     analysis_group.add_argument(
         "--shell-errors",
         action="store_true",
-        help="Shell calls with errors")
+        help="Shell calls that failed")
     analysis_group.add_argument(
         "--tool-orphans",
         action="store_true",
@@ -1948,7 +1893,7 @@ def main():
     analysis_group.add_argument(
         "--subagents",
         action="store_true",
-        help="Subagent events summary")
+        help="Sub-agent calls and events")
 
     parser.add_argument(
         "--path",
