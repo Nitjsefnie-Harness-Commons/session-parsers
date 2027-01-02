@@ -3341,12 +3341,20 @@ def filter_time(events: list[dict], after: str | None, before: str | None) -> li
         if "-" in t:
             try:
                 dt = datetime.fromisoformat(t)
-                if dt.tzinfo is None:
-                    dt = dt.replace(tzinfo=timezone.utc)
-                return ("absolute", dt)
             except ValueError:
-                pass
+                raise ValueError(
+                    f"invalid time {t!r}: expected HH:MM[:SS], YYYY-MM-DD, "
+                    "YYYY-MM-DDTHH:MM[:SS], or Nd/Nh/Nw (e.g. 30d)"
+                ) from None
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return ("absolute", dt)
         parts = t.split(":")
+        if not (1 <= len(parts) <= 3) or not all(p.isdecimal() for p in parts):
+            raise ValueError(
+                f"invalid time {t!r}: expected HH:MM[:SS], YYYY-MM-DD, "
+                "YYYY-MM-DDTHH:MM[:SS], or Nd/Nh/Nw (e.g. 30d)"
+            )
         s = int(parts[0]) * 3600
         if len(parts) > 1:
             s += int(parts[1]) * 60
@@ -3376,8 +3384,12 @@ def filter_time(events: list[dict], after: str | None, before: str | None) -> li
 
 def filter_line_range(events: list[dict], range_str: str) -> list[dict]:
     """Filter events by JSONL line range."""
-    start, end = range_str.split("-")
-    start, end = int(start), int(end)
+    match = re.fullmatch(r"(\d+)-(\d+)", range_str)
+    if not match:
+        raise ValueError(f"invalid --range {range_str!r}: expected N-M (e.g. 4850-4870)")
+    start, end = int(match.group(1)), int(match.group(2))
+    if end < start:
+        raise ValueError(f"invalid --range {range_str!r}: end is before start")
     return [e for e in events if start <= e["line"] <= end]
 
 
@@ -4355,6 +4367,8 @@ def _run_segment(
     )
 
     # Apply range / time / path / tool filters (each returns a new list).
+    # A malformed --range/--after raises ValueError; the segment runner
+    # reports it and exits 1 without a traceback.
     if args.range:
         events = filter_line_range(events, args.range)
         meta_events = filter_line_range(meta_events, args.range)
