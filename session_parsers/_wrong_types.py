@@ -60,6 +60,7 @@ WIRE = {
     "tool_input": _ByTool({
         _EACH: _ANY_TOOL, "Edit": _EDIT, "StrReplaceFile": _EDIT, "Write": _WRITE, "WriteFile": _WRITE, "FetchURL": _FETCH,
         "Agent": _ANY_TOOL | {"description": _TEXT_OR_NULL, "prompt": _TEXT},
+        "AgentSwarm": _ANY_TOOL | dict.fromkeys(("description", "prompt", "prompt_template"), _TEXT_OR_NULL),
     }),
     "token_usage": dict.fromkeys(("input_other", "output", "input_cache_read", "input_cache_creation"), _COUNT_OR_NULL),
 }
