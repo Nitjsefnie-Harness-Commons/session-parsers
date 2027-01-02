@@ -31,6 +31,7 @@
 !/.gitignore
 !/.gitleaks.toml
 !/.pylintrc
+!/CONTRIBUTING.md
 !/LICENSE
 !/LICENSES/
 !/LICENSES/MIT.txt
