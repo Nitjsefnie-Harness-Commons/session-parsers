@@ -348,7 +348,7 @@ def _build_tool_call_event(c: dict, line_num: int, ts: str) -> dict:
     }
     if tool_name == "Agent":
         event["type"] = "agent_spawn"
-        event["agent_name"] = tool_input.get("name", "?")
+        event["agent_name"] = tool_input.get("name") or tool_input.get("description") or "?"
         event["agent_model"] = tool_input.get("model", "(default)")
         event["agent_bg"] = tool_input.get("run_in_background", False)
         event["agent_team"] = tool_input.get("team_name", "(none)")
