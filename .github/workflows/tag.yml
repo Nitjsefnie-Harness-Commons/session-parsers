@@ -33,7 +33,7 @@ on:
   workflow_dispatch:
     inputs:
       sha:
-        description: 'Commit to tag (default: the branch tip)'
+        description: 'Commit to tag (default: the newest one ci gate ran on)'
         required: false
         type: string
 
@@ -65,9 +65,25 @@ jobs:
       actions: write
 
     steps:
+      - name: Pick the commit
+        id: commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SESSION_PARSERS_SHA: ${{ inputs.sha || (github.event_name == 'push' && github.sha) || '' }}
+          SESSION_PARSERS_REPO: ${{ github.repository }}
+        # ci gate skips a push of ratchet records, so the tip can lack an
+        # `aggregate`. Only push runs: a fork's branch can be named main too.
+        run: |
+          sha="$SESSION_PARSERS_SHA"
+          if [ -z "$sha" ]; then
+            sha="$(gh api -H "Cache-Control: no-cache" -X GET -f "branch=$GITHUB_REF_NAME" -f event=push -F per_page=1 \
+              "repos/$SESSION_PARSERS_REPO/actions/workflows/ci-gate.yml/runs" --jq '.workflow_runs[0].head_sha // ""')"
+          fi
+          echo "sha=${sha:-$GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.sha || github.sha }}
+          ref: ${{ steps.commit.outputs.sha }}
           # This job DOES push (the tag), so it keeps the token.
           persist-credentials: true
 
@@ -123,7 +139,7 @@ jobs:
         if: steps.free.outputs.free == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          SESSION_PARSERS_SHA: ${{ inputs.sha || github.sha }}
+          SESSION_PARSERS_SHA: ${{ steps.commit.outputs.sha }}
           SESSION_PARSERS_REPO: ${{ github.repository }}
         # Three details:
         #   - it excludes ITSELF, or it would wait on a job waiting on it;
@@ -206,7 +222,7 @@ jobs:
         if: steps.free.outputs.free == 'true'
         env:
           SESSION_PARSERS_TAG: ${{ steps.version.outputs.tag }}
-          SESSION_PARSERS_SHA: ${{ inputs.sha || github.sha }}
+          SESSION_PARSERS_SHA: ${{ steps.commit.outputs.sha }}
         # An annotated tag, not lightweight: it records who created it and
         # when, which a lightweight tag does not.
         run: |
