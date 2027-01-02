@@ -1,10 +1,10 @@
 {
   "trees": {
-    "tests/": 8486
+    "tests/": 8484
   },
   "schema_version": 1,
   "baseline": {
-    "session_parsers/parse_codex.py": 1532,
+    "session_parsers/parse_codex.py": 1531,
     "session_parsers/parse_pi.py": 698,
     "session_parsers/parse_session.py": 5138,
     "session_parsers/parse_wire.py": 2250,
