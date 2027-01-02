@@ -463,11 +463,13 @@ def test_hooks_routes_each_attachment_to_its_renderer(tmp):
               content=["seg"]),
         _hook("unknown_hook_shape", "Stop", line=3),
         _hook("hook_success", line=4, durationMs=1, toolUseID="tu42"),
+        _hook("hook_non_blocking_error", "Stop", line=5, exitCode=1, command="stop.py", stderr="boom"),
     ]
 
     report = _PS.compute_hooks(meta)
 
     assert _has(report, "exit=2"), report
+    assert _has(report, "exit=1") and _has(report, "cmd: stop.py") and _has(report, "stderr: boom"), report
     assert _has(report, "segments=1"), report
     # An unrecognised attachment type still gets its header row, no renderer.
     assert _has(report, "unknown_hook_shape"), report

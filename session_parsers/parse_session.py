@@ -2880,6 +2880,7 @@ def _render_hook_additional_context(att: dict, verbose: bool) -> list[str]:
 
 _HOOK_RENDERERS = {
     "hook_success": _render_hook_success,
+    "hook_non_blocking_error": _render_hook_success,
     "hook_blocking_error": _render_hook_blocking_error,
     "hook_permission_decision": _render_hook_permission_decision,
     "hook_additional_context": _render_hook_additional_context,
@@ -2891,8 +2892,8 @@ def compute_hooks(meta_events: list[dict], event_filter: str | None = None,
     """All hook invocations (SessionStart, PreToolUse, PostToolUse, Stop,
     PermissionRequest, ...). Covers every attachment whose payload carries a
     ``hookEvent`` field — that is, attachment types
-    ``hook_success``, ``hook_blocking_error``, ``hook_permission_decision``,
-    and ``hook_additional_context``.
+    ``hook_success``, ``hook_non_blocking_error``, ``hook_blocking_error``,
+    ``hook_permission_decision``, and ``hook_additional_context``.
 
     ``event_filter``: if set, only rows whose hookEvent matches (case-insensitive).
     ``verbose``: include full stdout/stderr bodies and full additionalContext
