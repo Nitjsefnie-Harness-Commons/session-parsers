@@ -16,14 +16,8 @@ _PC = _util.load(os.path.join(_util.SCRIPTS, "parse_codex.py"))
 
 
 def _usage(inp, cached, out, write=0, reasoning=0):
-    return {
-        "input_tokens": inp,
-        "cached_input_tokens": cached,
-        "cache_write_input_tokens": write,
-        "output_tokens": out,
-        "reasoning_output_tokens": reasoning,
-        "total_tokens": inp + out,
-    }
+    return {"input_tokens": inp, "cached_input_tokens": cached, "cache_write_input_tokens": write,
+            "output_tokens": out, "reasoning_output_tokens": reasoning, "total_tokens": inp + out}
 
 
 def _token_line(ts, total, last):
@@ -83,6 +77,8 @@ _FORK = [("2026-09-01T10:00:00Z", None, *_ONE)] * 2 + [("2026-09-01T10:00:05Z", 
 _SEARCH = {"timestamp": "2026-12-01T10:00:03Z", "type": "response_item", "payload": {"type": "web_search_call", "action": {"query": "q"}}}
 _SEARCH_END = {"timestamp": "2026-12-01T10:00:03Z", "type": "event_msg", "payload": {"type": "web_search_end", "query": "q"}}
 _LUNA, _IDLE = ("2026-12-01T10:00:05Z", "gpt-5.6-luna", *_ONE), ("2026-12-01T10:00:09Z", "gpt-5.6-luna", 0, 0, 0, 0)
+_RECORD = {"timestamp": "2026-09-01T09:59:59.5Z", "type": "token_usage_record", "payload": {"response_id": "r", "usage": _usage(100_000, 90_000, 1_000)}}
+_COMPACTION = [_RECORD, {"timestamp": "2026-09-01T09:59:59.5Z", "type": "compacted", "payload": {}}]
 _SETTINGS = {tier: {"timestamp": "2026-12-01T10:00:00Z", "type": "event_msg", "payload": {"type": "thread_settings_applied", "thread_settings": {"service_tier": tier}}}
              for tier in (None, "default", "priority", "flex")}
 _COST_ROWS = [  # (requests, extra argv, expected costs, lines shown, estimate notes)
@@ -105,6 +101,8 @@ _COST_ROWS = [  # (requests, extra argv, expected costs, lines shown, estimate n
     ([_SEARCH, _LUNA], [], {"gpt-5.6-luna": 0.015, "TOTAL": 0.015}, ["TOTAL   requests=1 "], 0),
     ([_LUNA, _IDLE, _SEARCH, _IDLE, _SEARCH], [], {"gpt-5.6-luna": 0.015}, ["TOTAL   requests=1 "], 0),
     ([_SEARCH_END, _LUNA], [], {"gpt-5.6-luna": 0.005}, [], 0),
+    # A usage record bills only right before `compacted`, at the model and tier of its own line.
+    ([_SETTINGS["priority"], _LUNA, *_COMPACTION, _SETTINGS[None], _RECORD, _LUNA], [], {"gpt-5.6-luna": 0.025}, ["TOTAL   requests=3  input=300,000 "], 0),
     # The tier of the last settings record multiplies the token rates, not the search fee; one without a factor is noted.
     ([_SETTINGS["default"], _LUNA, _SETTINGS["priority"], _SEARCH, _LUNA, _SETTINGS[None], _LUNA], [], {"gpt-5.6-luna": 0.03}, [], 0),
     ([_SETTINGS["flex"], _LUNA, _SETTINGS["priority"], ("2026-12-01T00:00:00Z", "gpt-9-zeta", *_ONE)], [], {"gpt-5.6-luna": 0.005, "gpt-9-zeta": 0.12},
@@ -163,18 +161,18 @@ def test_forked_baseline_is_excluded_from_this_sessions_cost(tmp):
 
 # ------------------------------------------------------ requests across files
 @pytest.mark.parametrize("meta,child_model,shown", [
-    (True, "gpt-5.6-luna", ["TOTAL   requests=3  input=300,000 (fresh 30,000)  output=3,000", "TOTAL COST (API list rates): $0.0150",
+    (True, "gpt-5.6-luna", ["TOTAL   requests=4  input=400,000 (fresh 40,000)  output=4,000", "TOTAL COST (API list rates): $0.0200",
                             "1 replies, mean 1.0s"]),
-    (True, "gpt-5.6-terra", ["MODEL gpt-5.6-luna   (2 requests)", "MODEL gpt-5.6-terra   (1 requests)"]),
-    (True, None, ["MODEL gpt-5.6-luna   (2 requests)", "MODEL (unattributed)   (1 requests)"]),
-    (False, "gpt-5.6-luna", ["TOTAL   requests=5 ", "TOTAL COST (API list rates): $0.0250", "2 replies, mean 1.0s"]),
+    (True, "gpt-5.6-terra", ["MODEL gpt-5.6-luna   (3 requests)", "MODEL gpt-5.6-terra   (1 requests)"]),
+    (True, None, ["MODEL gpt-5.6-luna   (3 requests)", "MODEL (unattributed)   (1 requests)"]),
+    (False, "gpt-5.6-luna", ["TOTAL   requests=7 ", "TOTAL COST (API list rates): $0.0350", "2 replies, mean 1.0s"]),
 ])
 def test_a_replayed_request_counts_once_across_files(tmp, capsys, meta, child_model, shown):
     tokens = [_token_line("2026-09-01T10:00:00Z", _usage(n * 100_000, n * 90_000, n * 1_000), _usage(100_000, 90_000, 1_000))
               for n in (1, 2, 3)]
     start = {"timestamp": "2026-09-01T09:59:59Z", "type": "event_msg", "payload": {"type": "task_started"}}
-    parent = [_meta_line("2026-09-01T09:00:00Z", "s-1"), _model_line("2026-09-01T09:00:00Z", "gpt-5.6-luna"), start, *tokens[:2]]
-    child = [_meta_line("2026-09-01T10:00:00Z", "s-1", forked_from="t-parent"), start, *tokens[:2]]
+    parent = [_meta_line("2026-09-01T09:00:00Z", "s-1"), _model_line("2026-09-01T09:00:00Z", "gpt-5.6-luna"), start, *_COMPACTION, *tokens[:2]]
+    child = [_meta_line("2026-09-01T10:00:00Z", "s-1", forked_from="t-parent"), start, *_COMPACTION, *tokens[:2]]
     child += ([_model_line("2026-09-01T10:00:01Z", child_model)] if child_model else []) + tokens[2:]
     _write(tmp, "parent.jsonl", parent[not meta:])
     _write(tmp, "child.jsonl", child[not meta:])

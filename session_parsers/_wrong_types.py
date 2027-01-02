@@ -69,7 +69,7 @@ PI = {
 }
 CODEX = {
     **dict.fromkeys(("session_id", "forked_from", "call_id", "model_name", "service_tier", "tool", "mcp_tool", "agent_path",
-                     "event_kind"), _TEXT_OR_NULL),
+                     "event_kind", "response_id"), _TEXT_OR_NULL),
     **dict.fromkeys(("text", "input", "stderr"), _TEXT),
     **dict.fromkeys(("duration_ms", "ttft_ms"), _COUNT_OR_NULL),
     "total": _Whole({_EACH: _COUNT}),  # cumulative: a zero would bill the file's whole count again

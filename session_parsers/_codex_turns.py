@@ -118,12 +118,12 @@ def _prompt(ev: dict) -> str | None:
 
 def reply_latencies(events: list[dict], rows: list[dict], requests: list[dict],
                     counted: set[int]) -> list[tuple[float, dict]]:
-    """claudit's one gap per turn, booked on its first billed request (every file's copy in `requests`, the
+    """claudit's one gap per turn, booked on its first billed request but a compaction's (every file's copy in `requests`, the
     `counted` ids once): its task_started to its first model output before that request, else to the request."""
     turn_of = locator(rows)
     for rec in requests:
         turn = turn_of(rec)
-        if turn is not None and ("request" not in turn or rec["line"] < turn["request"]["line"]):
+        if turn is not None and not rec.get("compaction") and ("request" not in turn or rec["line"] < turn["request"]["line"]):
             turn["request"] = rec
     for ev in events:
         turn = turn_of(ev)
