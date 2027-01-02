@@ -173,11 +173,12 @@ def test_filter_line_range_is_inclusive_and_rejects_a_malformed_range(tmp):
     events = [_at(TS.format(1), line=n) for n in (1, 2, 3, 4, 5)]
     assert _lines(_PS.filter_line_range(events, "2-4")) == [2, 3, 4]
     assert _lines(_PS.filter_line_range(events, "2-2")) == [2]
-    try:
-        _PS.filter_line_range(events, "notarange")
-    except ValueError:
-        return
-    raise AssertionError("a malformed --range was accepted")
+    for bad in ("notarange", "4850,4870", "5-2"):
+        try:
+            _PS.filter_line_range(events, bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"a malformed --range was accepted: {bad}")
 
 
 def test_filter_time_applies_each_bound_form(tmp):
@@ -221,7 +222,7 @@ def test_filter_time_relative_lookback_drops_older_events(tmp):
 
 def test_filter_time_rejects_an_unparseable_argument(tmp):
     """`30m` (units are d/h/w) and `2026-99-99` raise, never a silent no-op."""
-    for bad in ("30m", "2026-99-99"):
+    for bad in ("30m", "2026-99-99", "nonsense"):
         try:
             _PS.filter_time([_at(TS.format(1))], bad, None)
         except ValueError:

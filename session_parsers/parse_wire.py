@@ -1755,15 +1755,23 @@ def filter_time(events: list[dict], after: str |
             mul = {"d": 86400, "h": 3600, "w": 86400 * 7}[unit]
             return ("absolute", datetime.now(
                 timezone.utc) - timedelta(seconds=n * mul))
-        if "-" in t and ":" not in t.split("-")[-1]:
+        if "-" in t:
             try:
                 dt = datetime.fromisoformat(t)
-                if dt.tzinfo is None:
-                    dt = dt.replace(tzinfo=timezone.utc)
-                return ("absolute", dt)
             except ValueError:
-                pass
+                raise ValueError(
+                    f"invalid time {t!r}: expected HH:MM[:SS], YYYY-MM-DD, "
+                    "YYYY-MM-DDTHH:MM[:SS], or Nd/Nh/Nw (e.g. 30d)"
+                ) from None
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return ("absolute", dt)
         parts = t.split(":")
+        if not (1 <= len(parts) <= 3) or not all(p.isdecimal() for p in parts):
+            raise ValueError(
+                f"invalid time {t!r}: expected HH:MM[:SS], YYYY-MM-DD, "
+                "YYYY-MM-DDTHH:MM[:SS], or Nd/Nh/Nw (e.g. 30d)"
+            )
         s = int(parts[0]) * 3600
         if len(parts) > 1:
             s += int(parts[1]) * 60
@@ -1805,8 +1813,12 @@ def filter_time(events: list[dict], after: str |
 
 def filter_line_range(events: list[dict], range_str: str) -> list[dict]:
     """Filter events by JSONL line range."""
-    start, end = range_str.split("-")
-    start, end = int(start), int(end)
+    match = re.fullmatch(r"(\d+)-(\d+)", range_str)
+    if not match:
+        raise ValueError(f"invalid --range {range_str!r}: expected N-M (e.g. 4850-4870)")
+    start, end = int(match.group(1)), int(match.group(2))
+    if end < start:
+        raise ValueError(f"invalid --range {range_str!r}: end is before start")
     return [e for e in events if start <= e["line"] <= end]
 
 
@@ -2106,10 +2118,13 @@ def _report(args: argparse.Namespace, events: list[dict], meta_events: list[dict
             parser: argparse.ArgumentParser) -> str:
     """The filtered events as the selected mode prints them."""
     # Apply filters
-    if args.range:
-        events = filter_line_range(events, args.range)
-        meta_events = filter_line_range(meta_events, args.range)
-    events = filter_time(events, args.after, args.before)
+    try:
+        if args.range:
+            events = filter_line_range(events, args.range)
+            meta_events = filter_line_range(meta_events, args.range)
+        events = filter_time(events, args.after, args.before)
+    except ValueError as e:
+        raise SystemExit(f"error: {e}") from e
     meta_events = filter_time(meta_events, args.after, args.before)
     if args.path:
         events = filter_by_path(events, args.path)
