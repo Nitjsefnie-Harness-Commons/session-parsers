@@ -120,7 +120,7 @@ Examples:
                                                           # 3 modes, single load
 """
 
-__version__ = "1.43.0"
+__version__ = "1.43.1"
 # Cross-platform: must work on Linux AND Windows. No POSIX-only calls.
 # Bump __version__ (SemVer) on every change to this module's behaviour, and in the
 # same release that changes it: `--version` is how a consumer tells builds apart.
@@ -159,6 +159,7 @@ _is_prompt_text, _is_prompt_record, _prompt_lines, _ctx_turn_records, _MESSAGE_T
 _api_errors = _sibling("_session_api_errors")
 _api_error_marker = _api_errors.marker
 _reply = _sibling("_session_reply_latency")
+_turn_time = _sibling("_session_turn_time")
 _command = _sibling("_command")
 _open_text = _command.open_text
 _wrong_types = _sibling("_wrong_types")
@@ -1071,8 +1072,7 @@ def compute_stats(events: list[dict], meta_events: list[dict] | None = None) -> 
             parallel_calls += e["batch_size"]
 
     # Total turn compute time from system/turn_duration records
-    turn_duration_ms_total = 0
-    turn_duration_count = 0
+    turn_records: list[dict] = []
     # The request span, as claudit's duration_s: each merged request's first line, but no
     # <synthetic> stub and no rate-limit error record (its marker precedes its usage).
     # shortcut: claudit drops these lines before merging, here one can open or join a merge key; no real transcript does (stubs carry unique message ids, no requestId), so revisit if one ever does
@@ -1081,9 +1081,7 @@ def compute_stats(events: list[dict], meta_events: list[dict] | None = None) -> 
     for m in meta_events:
         kind = m["type"]
         if kind == "system" and m.get("subtype") == "turn_duration":
-            dur = m["raw"].get("durationMs", 0) or 0
-            turn_duration_ms_total += dur
-            turn_duration_count += 1
+            turn_records.append(m)
         elif kind == "prompt":
             prompts += 1
         elif kind == "assistant_usage":
@@ -1129,19 +1127,20 @@ def compute_stats(events: list[dict], meta_events: list[dict] | None = None) -> 
         lines.append(f"Req start:  {req_first.strftime('%Y-%m-%d %H:%M:%S UTC')}")
         lines.append(f"Req end:    {req_last.strftime('%Y-%m-%d %H:%M:%S UTC')}")
         lines.append(f"Req span:   {req_secs // 60}m {req_secs % 60}s  (wall, request span)")
-    if turn_duration_count:
-        td_secs = turn_duration_ms_total / 1000.0
+    if turn_records:
+        _turn_time.settle(events, meta_events, parse_timestamp)
+        td_secs = sum(m.get("turn_ms", m["raw"].get("durationMs", 0)) or 0 for m in turn_records) / 1000.0
         td_m = int(td_secs // 60)
         td_s = int(td_secs % 60)
         td_str = f"{td_m}m {td_s}s"
         if wall_duration and wall_duration > 0:
             ratio = (td_secs / wall_duration) * 100.0
             lines.append(
-                f"Compute:    {td_str}  ({turn_duration_count} turns, "
+                f"Compute:    {td_str}  ({len(turn_records)} turns, "
                 f"{ratio:.1f}% of wall)"
             )
         else:
-            lines.append(f"Compute:    {td_str}  ({turn_duration_count} turns)")
+            lines.append(f"Compute:    {td_str}  ({len(turn_records)} turns)")
     lines.append(f"Events:     {len(events)}")
     lines.append(f"User msgs:  {user_messages}")
     lines.append(f"Prompts:    {prompts}")
@@ -2598,7 +2597,7 @@ def compute_turns(events: list[dict], meta_events: list[dict]) -> str:
         entry = {
             "ts": m["ts"],
             "line": m["line"],
-            "durationMs": raw.get("durationMs", 0) or 0,
+            "durationMs": m.get("turn_ms", raw.get("durationMs", 0)) or 0,
             "messageCount": raw.get("messageCount"),
             "requestId": (parent_usage or {}).get("requestId", ""),
             "fresh": 0,
@@ -4354,6 +4353,8 @@ def _run_segment(
         | {str(x.get("src")) for x in meta_events if x.get("src")}
     )
 
+    if args.turns or args.stats and (args.range or args.after or args.before):  # the filters can drop the turn before
+        _turn_time.settle(events, meta_events, parse_timestamp)
     # Apply range / time / path / tool filters (each returns a new list).
     if args.range:
         events = filter_line_range(events, args.range)

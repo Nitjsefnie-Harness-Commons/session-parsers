@@ -16,6 +16,7 @@ import pytest
 import _util
 
 _PS = _util.load(_util.script("parse_session.py"))
+_line, _section_rows = _util.report_row, _util.report_section
 
 _BASE = dt.datetime(2026, 7, 30, 12, 0, 0, tzinfo=dt.timezone.utc)
 
@@ -23,28 +24,6 @@ _BASE = dt.datetime(2026, 7, 30, 12, 0, 0, tzinfo=dt.timezone.utc)
 def _ts(offset):
     """ISO timestamp `offset` seconds after a fixed base — never the clock."""
     return (_BASE + dt.timedelta(seconds=offset)).isoformat().replace("+00:00", "Z")
-
-
-def _line(report, prefix):
-    """The first report line starting with `prefix`, stripped."""
-    for ln in report.splitlines():
-        if ln.strip().startswith(prefix):
-            return ln.strip()
-    raise AssertionError(f"no {prefix!r} line in report:\n{report}")
-
-
-def _section_rows(report, header_prefix):
-    """Non-blank lines following `header_prefix`, up to the next blank line."""
-    out = []
-    started = False
-    for ln in report.splitlines():
-        if not started:
-            started = ln.strip().startswith(header_prefix)
-            continue
-        if not ln.strip():
-            break
-        out.append(ln)
-    return out
 
 
 _SPEC = [("low", 0.0, 1.0), ("high", 1.0, 2.0)]
