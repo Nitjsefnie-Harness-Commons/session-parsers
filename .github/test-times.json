@@ -21,6 +21,9 @@
       "tests/test_parse_codex_filechange.py": [
         0.0
       ],
+      "tests/test_parse_codex_items.py": [
+        0.12
+      ],
       "tests/test_parse_pi.py": [
         0.12
       ],
@@ -75,6 +78,9 @@
       "tests/test_parse_wire_edits.py": [
         0.12
       ],
+      "tests/test_parse_wire_kimi_code_tools.py": [
+        0.02
+      ],
       "tests/test_parse_wire_latency.py": [
         0.06
       ],
@@ -112,6 +118,9 @@
       ],
       "tests/test_parse_codex_filechange.py": [
         0.0
+      ],
+      "tests/test_parse_codex_items.py": [
+        0.12
       ],
       "tests/test_parse_pi.py": [
         0.12
@@ -167,6 +176,9 @@
       "tests/test_parse_wire_edits.py": [
         0.06
       ],
+      "tests/test_parse_wire_kimi_code_tools.py": [
+        0.04
+      ],
       "tests/test_parse_wire_latency.py": [
         0.03
       ],
@@ -195,6 +207,9 @@
       ],
       "tests/test_parse_codex_filechange.py": [
         0.0
+      ],
+      "tests/test_parse_codex_items.py": [
+        0.13
       ],
       "tests/test_parse_pi.py": [
         0.11
@@ -250,6 +265,9 @@
       "tests/test_parse_wire_edits.py": [
         0.04
       ],
+      "tests/test_parse_wire_kimi_code_tools.py": [
+        0.04
+      ],
       "tests/test_parse_wire_latency.py": [
         0.03
       ],
@@ -276,6 +294,9 @@
       ],
       "tests/test_parse_codex_filechange.py": [
         0.0
+      ],
+      "tests/test_parse_codex_items.py": [
+        0.12
       ],
       "tests/test_parse_pi.py": [
         0.09
@@ -332,6 +353,9 @@
       "tests/test_parse_wire_edits.py": [
         0.06
       ],
+      "tests/test_parse_wire_kimi_code_tools.py": [
+        0.02
+      ],
       "tests/test_parse_wire_latency.py": [
         0.05
       ],
@@ -354,7 +378,8 @@
         4.39,
         2.58,
         6.13,
-        2.83
+        2.83,
+        4.46
       ],
       "tests/test_package_contract.py": [
         3.4,
@@ -373,6 +398,9 @@
       "tests/test_parse_codex_filechange.py": [
         0.01,
         1.41
+      ],
+      "tests/test_parse_codex_items.py": [
+        0.23
       ],
       "tests/test_parse_pi.py": [
         0.34,
@@ -442,6 +470,9 @@
         4.14,
         0.44
       ],
+      "tests/test_parse_wire_kimi_code_tools.py": [
+        0.06
+      ],
       "tests/test_parse_wire_latency.py": [
         0.11
       ],
@@ -476,6 +507,9 @@
       ],
       "tests/test_parse_codex_filechange.py": [
         0.01
+      ],
+      "tests/test_parse_codex_items.py": [
+        0.22
       ],
       "tests/test_parse_pi.py": [
         0.4,
@@ -550,6 +584,9 @@
         0.09
       ],
       "tests/test_parse_wire_edits.py": [
+        0.09
+      ],
+      "tests/test_parse_wire_kimi_code_tools.py": [
         0.09
       ],
       "tests/test_parse_wire_latency.py": [
