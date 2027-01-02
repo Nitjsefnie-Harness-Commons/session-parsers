@@ -14,26 +14,21 @@ TS = "2026-11-05T02:00:{:02d}.000Z"
 
 
 def _user_rec(uuid, text, second):
-    return {"type": "user", "uuid": uuid, "timestamp": TS.format(second),
-            "message": {"role": "user", "content": text}}
+    return {"type": "user", "uuid": uuid, "timestamp": TS.format(second), "message": {"role": "user", "content": text}}
 
 
 def _asst_rec(uuid, text, second):
     return {"type": "assistant", "uuid": uuid, "timestamp": TS.format(second),
             "requestId": f"req-{uuid}",
-            "message": {"role": "assistant", "id": f"m-{uuid}",
-                        "model": "claude-x",
-                        "content": [{"type": "text", "text": text}]}}
+            "message": {"role": "assistant", "id": f"m-{uuid}", "model": "claude-x", "content": [{"type": "text", "text": text}]}}
 
 
 def _queued(uuid, second, prompt, origin, mode="prompt", **extra):
-    att = {"type": "queued_command", "prompt": prompt, "commandMode": mode,
-           "timestamp": TS.format(second)}
+    att = {"type": "queued_command", "prompt": prompt, "commandMode": mode, "timestamp": TS.format(second)}
     if origin is not None:
         att["origin"] = {"kind": origin}
     att.update(extra)
-    return {"type": "attachment", "uuid": uuid, "timestamp": TS.format(second),
-            "attachment": att}
+    return {"type": "attachment", "uuid": uuid, "timestamp": TS.format(second), "attachment": att}
 
 
 def _human(uuid, second, prompt):
@@ -52,10 +47,7 @@ def _run(tmp, argv):
 
 
 def _issue_fixture(tmp):
-    return _write(tmp, [
-        _user_rec("u1", "start the task", 0),
-        _human("a1", 5, "actually stop after the current step"),
-    ])
+    return _write(tmp, [_user_rec("u1", "start the task", 0), _human("a1", 5, "actually stop after the current step")])
 
 
 def _mixed_fixture(tmp):
@@ -64,13 +56,10 @@ def _mixed_fixture(tmp):
         _asst_rec("s1", "working", 2),
         _human("a1", 5, "actually stop after the current step"),
         _queued("a2", 6, "peer says hello", "peer", isMeta=True),
-        _queued("a3", 7, "<task-notification>done</task-notification>",
-                "task-notification", mode="task-notification"),
-        _queued("a4", 8, "<task-notification>done too</task-notification>",
-                None, mode="task-notification"),
+        _queued("a3", 7, "<task-notification>done</task-notification>", "task-notification", mode="task-notification"),
+        _queued("a4", 8, "<task-notification>done too</task-notification>", None, mode="task-notification"),
         _asst_rec("s2", "stopping", 9),
-        _queued("a5", 10, "typed as a shell command", "human", mode="bash",
-                humanTurn=True),
+        _queued("a5", 10, "typed as a shell command", "human", mode="bash", humanTurn=True),
     ])
 
 
@@ -107,8 +96,7 @@ def test_timeline_shows_a_human_queued_message(tmp):
 
 def test_timeline_keeps_the_usual_preview_length(tmp):
     long_prompt = "x" * 120
-    path = _write(tmp, [_user_rec("u1", "y" * 120, 0),
-                        _human("a1", 5, long_prompt)])
+    path = _write(tmp, [_user_rec("u1", "y" * 120, 0), _human("a1", 5, long_prompt)])
     out = _run(tmp, [path, "--timeline"])
     assert f"USER                 {'x' * 80}..." in out, out
     assert f"USER                 {'y' * 80}..." in out, out
@@ -128,8 +116,7 @@ def test_peer_task_notification_and_originless_queued_stay_out(tmp):
 def test_a_non_dict_origin_is_skipped(tmp):
     bad_origin = _queued("a1", 3, "origin is a string", None)
     bad_origin["attachment"]["origin"] = "human"
-    path = _write(tmp, [_user_rec("u1", "start the task", 0), bad_origin,
-                        _human("a3", 5, "still shown")])
+    path = _write(tmp, [_user_rec("u1", "start the task", 0), bad_origin, _human("a3", 5, "still shown")])
     for mode in ("--user", "--conversation", "--timeline"):
         out = _run(tmp, [path, mode])
         assert "origin is a string" not in out, (mode, out)
@@ -142,9 +129,7 @@ def test_range_and_grep_apply_to_the_queued_rows(tmp):
     assert "actually stop" not in out and "start the task" in out, out
     for flags in (["--range", "3-3"], ["--grep", "stop after"]):
         out = _run(tmp, [path, "--user"] + flags)
-        assert out.splitlines() == [
-            "L3    [2026-11-05 02:00:05] USER: actually stop after the current step",
-        ], out
+        assert out.splitlines() == ["L3    [2026-11-05 02:00:05] USER: actually stop after the current step"], out
 
 
 def test_stats_user_msgs_ignores_the_queued_message(tmp):
@@ -152,21 +137,17 @@ def test_stats_user_msgs_ignores_the_queued_message(tmp):
     plain = _write(tmp, [_user_rec("u1", "start the task", 0)], "plain.jsonl")
     without = _run(tmp, [plain, "--stats"])
     row = [ln for ln in with_queued.splitlines() if "User msgs" in ln]
-    assert row and row == [ln for ln in without.splitlines()
-                           if "User msgs" in ln], with_queued
+    assert row and row == [ln for ln in without.splitlines() if "User msgs" in ln], with_queued
 
 
 def test_folder_mode_orders_the_queued_row_by_timestamp(tmp):
     folder = os.path.join(tmp, "corpus")
     os.makedirs(folder)
-    _write(folder, [_user_rec("u1", "first", 0), _user_rec("u2", "third", 9)],
-           "a.jsonl")
+    _write(folder, [_user_rec("u1", "first", 0), _user_rec("u2", "third", 9)], "a.jsonl")
     # b's queued row is L3 at :05, a's "third" L2 at :09: order is by time.
-    _write(folder, [_asst_rec("s1", "one", 1), _asst_rec("s2", "two", 2),
-                    _human("a1", 5, "second")], "b.jsonl")
+    _write(folder, [_asst_rec("s1", "one", 1), _asst_rec("s2", "two", 2), _human("a1", 5, "second")], "b.jsonl")
     out = _run(tmp, [folder, "--user", "--with-source"])
-    assert [ln.split("USER: ")[1] for ln in out.splitlines()] == [
-        "first", "second", "third"], out
+    assert [ln.split("USER: ")[1] for ln in out.splitlines()] == ["first", "second", "third"], out
     assert "<b> [2026-11-05 02:00:05] USER: second" in out, out
 
 
@@ -174,8 +155,6 @@ def test_one_file_folder_keeps_the_timestamp_order_of_its_rows(tmp):
     folder = os.path.join(tmp, "corpus")
     os.makedirs(folder)
     # The folder loader time-sorts these lines; a queued row keeps that order.
-    _write(folder, [_user_rec("u1", "later", 9), _user_rec("u2", "earlier", 1),
-                    _human("a1", 5, "second")], "only.jsonl")
+    _write(folder, [_user_rec("u1", "later", 9), _user_rec("u2", "earlier", 1), _human("a1", 5, "second")], "only.jsonl")
     out = _run(tmp, [folder, "--user"])
-    assert [ln.split("USER: ")[1] for ln in out.splitlines()] == [
-        "earlier", "second", "later"], out
+    assert [ln.split("USER: ")[1] for ln in out.splitlines()] == ["earlier", "second", "later"], out
