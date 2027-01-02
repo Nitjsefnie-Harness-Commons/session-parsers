@@ -8,9 +8,7 @@ import textwrap
 from pathlib import Path
 
 import _util
-import pytest
 
-pytestmark = pytest.mark.skipif(os.name != "posix" or not shutil.which("bash") or not shutil.which("jq"), reason="the Ubuntu steps need POSIX bash and jq")
 TAG = Path(_util.SCRIPTS).parent / ".github" / "workflows" / "tag.yml"
 
 # GitHub as the wait step sees it: line N of `polls` answers poll N, and each sleep is an hour on bash's own clock.
@@ -26,6 +24,8 @@ def check(name, conclusion, job):
 
 
 def script_of(step):
+    if os.name != "posix" or not shutil.which("bash") or not shutil.which("jq"):
+        _util.skip("the Ubuntu steps need POSIX bash and jq")
     return textwrap.dedent(re.search(r"run: \|\n((?: {10}.*\n|\n)+)", TAG.read_text(encoding="utf-8").split(f"- name: {step}", 1)[1])[1])
 
 
