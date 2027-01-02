@@ -19,18 +19,15 @@ T2 = "2026-08-29T10:00:12.000Z"
 T3 = "2026-08-29T10:02:00.000Z"
 
 # 132 + 88 + 2048 = 2268: totalTokens drops the 69 reasoning tokens.
-USAGE = {"input": 132, "output": 88, "cacheRead": 2048, "cacheWrite": 0,
-         "reasoning": 69, "totalTokens": 2268, "cost": {"total": 0.0123}}
+USAGE = {"input": 132, "output": 88, "cacheRead": 2048, "cacheWrite": 0, "reasoning": 69, "totalTokens": 2268, "cost": {"total": 0.0123}}
 
 
 def _session(ts=T0, sid="sess-1"):
-    return {"type": "session", "timestamp": ts, "id": sid, "cwd": "/work",
-            "version": "0.9.0"}
+    return {"type": "session", "timestamp": ts, "id": sid, "cwd": "/work", "version": "0.9.0"}
 
 
 def _user(ts, text):
-    return {"type": "message", "timestamp": ts,
-            "message": {"role": "user", "content": text}}
+    return {"type": "message", "timestamp": ts, "message": {"role": "user", "content": text}}
 
 
 _LIVE = object()  # "the docstring's usage"; None means a usage-less message
@@ -40,22 +37,18 @@ def _assistant(ts, parts, usage=_LIVE, stop="stop", error=None,
                model="anthropic/claude-x", response_id="resp-1"):
     if usage is _LIVE:
         usage = USAGE
-    msg = {"role": "assistant", "content": parts, "model": model,
-           "provider": "anthropic", "stopReason": stop, "usage": usage,
-           "responseId": response_id}
+    msg = {"role": "assistant", "content": parts, "model": model, "provider": "anthropic", "stopReason": stop, "usage": usage, "responseId": response_id}
     if error is not None:
         msg["errorMessage"] = error
     return {"type": "message", "timestamp": ts, "message": msg}
 
 
 def _call(call_id, name, arguments):
-    return {"type": "toolCall", "id": call_id, "name": name,
-            "arguments": arguments}
+    return {"type": "toolCall", "id": call_id, "name": name, "arguments": arguments}
 
 
 def _result(ts, call_id, text, is_error=False, error=None, tool="bash"):
-    msg = {"role": "toolResult", "toolCallId": call_id, "toolName": tool,
-           "content": [{"type": "text", "text": text}], "isError": is_error}
+    msg = {"role": "toolResult", "toolCallId": call_id, "toolName": tool, "content": [{"type": "text", "text": text}], "isError": is_error}
     if error is not None:
         msg["errorMessage"] = error
     return {"type": "message", "timestamp": ts, "message": msg}
@@ -69,10 +62,8 @@ def _corpus():
     """One session exercising every entry type and both orphan directions."""
     return [
         _session(),
-        {"type": "model_change", "timestamp": T0, "modelId": "claude-x",
-         "provider": "anthropic"},
-        {"type": "thinking_level_change", "timestamp": T0,
-         "thinkingLevel": "high"},
+        {"type": "model_change", "timestamp": T0, "modelId": "claude-x", "provider": "anthropic"},
+        {"type": "thinking_level_change", "timestamp": T0, "thinkingLevel": "high"},
         _user(T0, "list the files"),
         _assistant(T1, [
             {"type": "thinking", "thinking": "plan it", "thinkingSignature": "sig"},
@@ -82,13 +73,9 @@ def _corpus():
         ], stop="toolUse"),
         _result(T2, "c1", "a.py b.py"),
         _result(T2, "ghost", "no such call", is_error=True, error="lost"),
-        {"type": "custom_message", "timestamp": T2, "customType": "monitor",
-         "content": [{"type": "text", "text": "deliver"}], "display": True},
-        {"type": "compaction", "timestamp": T2, "tokensBefore": 5000,
-         "summary": "squashed"},
-        _assistant(T3, [{"type": "text", "text": "Done."}],
-                   usage=dict(USAGE, input=200, reasoning=0, cost={}),
-                   model="openai/gpt-y"),
+        {"type": "custom_message", "timestamp": T2, "customType": "monitor", "content": [{"type": "text", "text": "deliver"}], "display": True},
+        {"type": "compaction", "timestamp": T2, "tokensBefore": 5000, "summary": "squashed"},
+        _assistant(T3, [{"type": "text", "text": "Done."}], usage=dict(USAGE, input=200, reasoning=0, cost={}), model="openai/gpt-y"),
         _assistant(T3, [], usage=None, stop="error", error="boom"),
         _assistant(T3, [], usage=None, stop="aborted", error="ctrl-c"),
         '{"n": %s}' % _util.LONG_INT,
@@ -173,9 +160,7 @@ def test_missing_usage_keys_count_as_zero(tmp):
 # ---------------------------------------------------------------- extraction
 def test_parts_text_accepts_string_and_part_lists(tmp):
     assert _PP._parts_text("plain") == "plain"
-    parts = [{"type": "text", "text": "a"}, "junk",
-             {"type": "thinking", "thinking": "b"}, {"type": "image"},
-             {"type": "text", "text": ""}]
+    parts = [{"type": "text", "text": "a"}, "junk", {"type": "thinking", "thinking": "b"}, {"type": "image"}, {"type": "text", "text": ""}]
     assert _PP._parts_text(parts) == "a\nb"
     assert _PP._parts_text(None) == ""
 
@@ -295,8 +280,7 @@ def test_link_pairs_separates_the_two_orphan_directions(tmp):
 
 
 def test_link_pairs_ignores_calls_without_ids(tmp):
-    evs = [{"kind": "tool_call", "call_id": None},
-           {"kind": "tool_result", "call_id": None}]
+    evs = [{"kind": "tool_call", "call_id": None}, {"kind": "tool_result", "call_id": None}]
     paired, unmatched, orphans = _PP.link_pairs(evs)
     assert paired == 0 and unmatched == {} and len(orphans) == 1
 
@@ -308,8 +292,7 @@ def test_apply_filters_is_a_union_and_defaults_to_everything(tmp):
     assert _PP.apply_filters(evs, args) is evs
     args = _PP.build_parser().parse_args(["--user", "--custom"])
     assert {e["kind"] for e in _PP.apply_filters(evs, args)} == {"user", "custom"}
-    for flag, kind in (("--tools", "tool_call"), ("--results", "tool_result"),
-                       ("--assistant", "assistant"), ("--thinking", "thinking")):
+    for flag, kind in (("--tools", "tool_call"), ("--results", "tool_result"), ("--assistant", "assistant"), ("--thinking", "thinking")):
         args = _PP.build_parser().parse_args([flag])
         assert {e["kind"] for e in _PP.apply_filters(evs, args)} == {kind}, flag
 

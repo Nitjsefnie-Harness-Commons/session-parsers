@@ -1,4 +1,4 @@
-"""parse_codex turns: per file in line order, each task_started opens one, closed by the next end, start or the file's end."""
+"""parse_codex turns: per file in line order, task_started to the next end, start or the file's end."""
 import json
 from bisect import bisect_right
 from collections import Counter
@@ -74,7 +74,7 @@ def tally(rows: list[dict]) -> str:
 
 
 def locator(rows: list[dict]) -> Callable[[dict], dict | None]:
-    """The turn holding an event or request record, by its file and line, else None."""
+    """The turn holding a record, by its file and line, else None."""
     turns: dict[str, list[dict]] = {}
     for row in rows:
         if row["start"] is not None:
@@ -94,26 +94,10 @@ def locator(rows: list[dict]) -> Callable[[dict], dict | None]:
     return turn_of
 
 
-def _item(ev: dict) -> dict:
-    item = ev["payload"].get("item") if ev.get("ptype") == "item_completed" else None
-    return item if isinstance(item, dict) else {}
-
-
 def _model_output(ev: dict) -> bool:
-    kind = ev["kind"]
-    if kind in _OUTPUT or kind == "websearch" and ev.get("native"):
+    if ev["kind"] in _OUTPUT or ev.get("native"):
         return True
-    return ev.get("ptype") == "local_shell_call" and ev.get("rtype") == "response_item" or \
-        _item(ev).get("type") in ("Reasoning", "AgentMessage")
-
-
-def _prompt(ev: dict) -> str | None:
-    if ev["kind"] == "user":
-        return ev.get("text")
-    item = _item(ev)
-    if item.get("type") != "UserMessage" or not isinstance(item.get("content"), list):
-        return None
-    return "\n".join(str(part.get("text") or "") for part in item["content"] if isinstance(part, dict))
+    return ev.get("ptype") == "local_shell_call" and ev.get("rtype") == "response_item"
 
 
 def reply_latencies(events: list[dict], rows: list[dict], requests: list[dict],
@@ -129,8 +113,8 @@ def reply_latencies(events: list[dict], rows: list[dict], requests: list[dict],
         turn = turn_of(ev)
         if turn is None:
             continue
-        if (text := _prompt(ev)) is not None:
-            turn.setdefault("prompt", text)
+        if ev["kind"] == "user":
+            turn.setdefault("prompt", ev["text"])
         elif ev["ts"] and "request" in turn and ev["line"] < turn["request"]["line"] and _model_output(ev):
             if "output" not in turn or ev["line"] < turn["output"]["line"]:
                 turn["output"] = ev

@@ -20,8 +20,7 @@ def _part(time, text, turn_id="0"):
 
 
 def _turn(begin, user_input, *marks):  # marks: (offset, a ContentPart type or "billed"); TurnEnd 1 s after the last
-    parts = [_legacy(begin + dt, "StatusUpdate", token_usage=TOKENS) if kind == "billed" else _legacy(begin + dt, "ContentPart", type=kind, think="t", text="t")
-             for dt, kind in marks]
+    parts = [_legacy(begin + dt, "StatusUpdate", token_usage=TOKENS) if kind == "billed" else _legacy(begin + dt, "ContentPart", type=kind, think="t", text="t") for dt, kind in marks]
     return [_legacy(begin, "TurnBegin", user_input=user_input), *parts, _legacy(begin + marks[-1][0] + 1, "TurnEnd")]
 
 
