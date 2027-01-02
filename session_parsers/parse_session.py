@@ -137,6 +137,7 @@ import time
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from collections import Counter, defaultdict
+from itertools import pairwise
 
 
 def _sibling(name: str):
@@ -1044,9 +1045,9 @@ def compute_stats(events: list[dict], meta_events: list[dict] | None = None) -> 
     thinking_blocks = 0
     parallel_batches = 0
     parallel_calls = 0
-    # The first and the last event with a timestamp, scanned for from each end.
-    first_ts = next(filter(None, map(parse_timestamp, (e["ts"] for e in events))), None)
-    last_ts = next(filter(None, map(parse_timestamp, (e["ts"] for e in reversed(events)))), None)
+    times = [parse_timestamp(e["ts"]) for e in events]
+    first_ts = next(filter(None, times), None)
+    last_ts = next(filter(None, reversed(times)), None)
 
     for e in events:
         if e["type"] == "tool_call":
@@ -1182,13 +1183,11 @@ def compute_stats(events: list[dict], meta_events: list[dict] | None = None) -> 
 
     # Time gaps > 10s — annotated with prev/next event labels
     gaps = []
-    for i in range(1, len(events)):
-        t1 = parse_timestamp(events[i - 1]["ts"])
-        t2 = parse_timestamp(events[i]["ts"])
+    for (prev, t1), (curr, t2) in pairwise(zip(events, times)):
         if t1 and t2:
             gap = (t2 - t1).total_seconds()
             if gap > 10:
-                gaps.append((events[i - 1], events[i], gap))
+                gaps.append((prev, curr, gap))
 
     if gaps:
         lines.append("NOTABLE GAPS (>10s):")
