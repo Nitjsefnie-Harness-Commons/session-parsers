@@ -26,18 +26,15 @@ def _tool_call(name, line=1, second=0, **over):
 
 
 def _user(text, line=1, second=0):
-    return {"type": "user_message", "ts": TS.format(second), "line": line,
-            "detail": text}
+    return {"type": "user_message", "ts": TS.format(second), "line": line, "detail": text}
 
 
 def _assistant(text, line=1, second=0):
-    return {"type": "assistant_text", "ts": TS.format(second), "line": line,
-            "detail": text}
+    return {"type": "assistant_text", "ts": TS.format(second), "line": line, "detail": text}
 
 
 def _result(line=1, second=0, is_error=False):
-    return {"type": "tool_result", "ts": TS.format(second), "line": line,
-            "detail": "ok", "is_error": is_error}
+    return {"type": "tool_result", "ts": TS.format(second), "line": line, "detail": "ok", "is_error": is_error}
 
 
 def _has(report, needle):
@@ -60,8 +57,7 @@ def test_stats_counts_each_event_class(tmp):
 
     report = _PS.compute_stats(events)
 
-    for line in ("Events:     8", "User msgs:  1", "Asst msgs:  1", "Thinking:   1",
-                 "Tool calls: 3", "Results:    2 (1 errors)"):
+    for line in ("Events:     8", "User msgs:  1", "Asst msgs:  1", "Thinking:   1", "Tool calls: 3", "Results:    2 (1 errors)"):
         assert f"\n{line}\n" in report, (line, report)
     assert [_row(report, tool).split() for tool in ("Read", "Bash")] == [["Read", "2"], ["Bash", "1"]], report
 
@@ -107,10 +103,7 @@ def _edit(path, added, removed, line=1, user_modified=False, **inp):
     return _tool_call(
         "Edit", line=line, second=line,
         tool_input=tool_input,
-        paired_result={"toolUseResult": {
-            "userModified": user_modified,
-            "structuredPatch": [{"lines": patch_lines}],
-        }},
+        paired_result={"toolUseResult": {"userModified": user_modified, "structuredPatch": [{"lines": patch_lines}]}},
     )
 
 
@@ -151,9 +144,7 @@ def test_edits_truncates_long_strings_unless_verbose(tmp):
 
 def test_edits_ignores_non_edit_tools_and_survives_a_non_dict_tool_result(tmp):
     """toolUseResult is not always a dict; a string must not crash the pass."""
-    event = _tool_call("Edit", line=1,
-                       tool_input={"file_path": "a.py"},
-                       paired_result={"toolUseResult": "just a string"})
+    event = _tool_call("Edit", line=1, tool_input={"file_path": "a.py"}, paired_result={"toolUseResult": "just a string"})
 
     report = _PS.compute_edits([_tool_call("Read", line=2, tool_input={"file_path": "r.py"}), event])
 
@@ -178,11 +169,7 @@ def _shell(command, line=1, stderr="", interrupted=False, is_error=False):
     return _tool_call(
         "Bash", line=line, second=line,
         tool_input={"command": command},
-        paired_result={
-            "is_error": is_error,
-            "detail": "",
-            "toolUseResult": {"stderr": stderr, "interrupted": interrupted},
-        },
+        paired_result={"is_error": is_error, "detail": "", "toolUseResult": {"stderr": stderr, "interrupted": interrupted}},
     )
 
 
@@ -229,9 +216,7 @@ def test_latency_survives_calls_with_no_timing(tmp):
 # --- format_event -----------------------------------------------------------
 
 def test_format_event_renders_a_tool_call(tmp):
-    line = _PS.format_event(
-        _tool_call("Read", line=7, second=5,
-                   tool_input={"file_path": "/tmp/x"}))
+    line = _PS.format_event(_tool_call("Read", line=7, second=5, tool_input={"file_path": "/tmp/x"}))
 
     assert "Read" in line, line
     assert "7" in line, line
@@ -245,15 +230,13 @@ def test_format_event_renders_a_user_message(tmp):
 
 def test_format_event_marks_a_parallel_batch(tmp):
     plain = _PS.format_event(_tool_call("Read", line=1))
-    batched = _PS.format_event(
-        _tool_call("Read", line=1, batch_size=3, batch_index=1))
+    batched = _PS.format_event(_tool_call("Read", line=1, batch_size=3, batch_index=1))
 
     assert batched != plain, "a batched call rendered identically to a lone one"
 
 
 def test_format_event_verbose_is_not_shorter(tmp):
-    event = _tool_call("Bash", line=1,
-                       tool_input={"command": "echo " + "x" * 300})
+    event = _tool_call("Bash", line=1, tool_input={"command": "echo " + "x" * 300})
 
     terse = _PS.format_event(event)
     verbose = _PS.format_event(event, verbose=True)
@@ -267,8 +250,7 @@ def _hook(hook_event, line=1, att_type="hook_success", **att):
     """A hook attachment in the shape compute_hooks reads: at raw.attachment."""
     attachment = {"hookEvent": hook_event, "type": att_type}
     attachment.update(att)
-    return {"type": "attachment", "ts": TS.format(line), "line": line,
-            "raw": {"attachment": attachment}}
+    return {"type": "attachment", "ts": TS.format(line), "line": line, "raw": {"attachment": attachment}}
 
 
 def _hook_rows(report):
@@ -307,8 +289,7 @@ def test_hooks_filter_is_case_insensitive(tmp):
 
 
 def test_hooks_ignores_an_attachment_with_no_hook_event(tmp):
-    meta = [{"type": "attachment", "ts": TS.format(1), "line": 1,
-             "raw": {"attachment": {"type": "something_else"}}}]
+    meta = [{"type": "attachment", "ts": TS.format(1), "line": 1, "raw": {"attachment": {"type": "something_else"}}}]
 
     assert not _hook_rows(_PS.compute_hooks(meta))
 
