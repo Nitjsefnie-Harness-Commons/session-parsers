@@ -25,8 +25,7 @@ def _ts(n):
 def _launch_pair(tid, out, tuid="tu-launch"):
     """Assistant Bash tool_use + its 'running in background' tool_result."""
     return [
-        _util.tool_use(_ts(0), tuid, "Bash",
-                       {"command": "echo bg-output", "run_in_background": True}),
+        _util.tool_use(_ts(0), tuid, "Bash", {"command": "echo bg-output", "run_in_background": True}),
         _util.tool_result(_ts(1), tuid, (
             f"Command running in background with ID: {tid}\nOutput is being "
             f"written to: {out}. You will be notified when it finishes.")),
@@ -43,8 +42,7 @@ def _enqueue(tid, out):
 
 
 def _dequeue(ts_n=5):
-    return {"type": "queue-operation", "operation": "dequeue", "timestamp": _ts(ts_n),
-            "content": "<task-notification>"}
+    return {"type": "queue-operation", "operation": "dequeue", "timestamp": _ts(ts_n), "content": "<task-notification>"}
 
 
 def _task_delivery(tid, status="completed", text="success deadbeef",
@@ -53,18 +51,15 @@ def _task_delivery(tid, status="completed", text="success deadbeef",
           "createdAt": T0, "lastUpdatedAt": T0,
           "statusMessage": "Exited with code 1." if is_error else "Exited with code 0."}
     if include_result:
-        td["result"] = {"isError": is_error,
-                        "content": [{"type": "text", "text": text}]}
+        td["result"] = {"isError": is_error, "content": [{"type": "text", "text": text}]}
     return td
 
 
 def _gettask_call_pair(tid, status="completed", text="success deadbeef",
                        is_error=False, include_result=True, tuid="tu-gettask"):
     """GetTask tool_use + its result: ``toolUseResult`` and its JSON as content."""
-    tur = _task_delivery(tid, status=status, text=text, is_error=is_error,
-                         include_result=include_result)
-    return [_util.tool_use(_ts(3), tuid, "GetTask", {"taskId": tid}),
-            _util.tool_result(_ts(4), tuid, json.dumps(tur), toolUseResult=tur)]
+    tur = _task_delivery(tid, status=status, text=text, is_error=is_error, include_result=include_result)
+    return [_util.tool_use(_ts(3), tuid, "GetTask", {"taskId": tid}), _util.tool_result(_ts(4), tuid, json.dumps(tur), toolUseResult=tur)]
 
 
 def _taskdelivery_user_record(td, tid, out):
@@ -82,8 +77,7 @@ def _taskdelivery_user_record(td, tid, out):
 
 
 def _taskdelivery_attachment_record(td):
-    return {"type": "attachment", "timestamp": _ts(3),
-            "attachment": {"type": "queued_command", "taskDelivery": td}}
+    return {"type": "attachment", "timestamp": _ts(3), "attachment": {"type": "queued_command", "taskDelivery": td}}
 
 
 def _report(tmp, records):
@@ -127,9 +121,7 @@ def test_a_completion_that_carries_its_output_counts_as_read(tmp, shape):
 
 def test_gettask_working_status_is_not_a_read(tmp):
     # status=working results carry no `result` at all: nothing read yet.
-    report = _scenario(
-        tmp, lambda tid, out: _gettask_call_pair(tid, status="working",
-                                                 include_result=False))
+    report = _scenario(tmp, lambda tid, out: _gettask_call_pair(tid, status="working", include_result=False))
     assert "1 notified-never-read" in report, report
     assert "NOTIFIED BUT NEVER READ:" in report, report
 

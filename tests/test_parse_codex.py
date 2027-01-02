@@ -184,6 +184,32 @@ def test_websearch_lists_a_search_end_without_calls_and_a_replayed_call_once(tmp
     assert capsys.readouterr().out.rstrip().endswith("\n4 web searches")
 
 
+def _used(second, response_id, *usage):
+    return {"timestamp": _ts(second), "type": "token_usage_record", "payload": {"response_id": response_id, "usage": _usage(*usage)}}
+
+
+_CUT = [_model_line(_ts(0), "gpt-5.6-luna"), _used(1, "r1", 1000, 0, 10), _tok(2, (1000, 0, 10)), _used(3, "r2", 5000, 0, 400)]
+
+
+@pytest.mark.parametrize("records, requests, tokens", [
+    (_CUT, 2, "6,000"),  # killed at the file's end, before the next turn, and before the next request
+    ([*_CUT, _at(20, "task_started"), _used(21, "r3", 200, 0, 5), _tok(22, (1200, 0, 15), (200, 0, 5))], 3, "6,200"),
+    ([*_CUT, _used(21, "r3", 200, 0, 5), _tok(22, (1200, 0, 15), (200, 0, 5))], 3, "6,200"),
+    ([*_CUT, _used(21, "r3", 200, 0, 5), _tok(22, (6200, 0, 415), (200, 0, 5))], 3, "6,200"),  # a later total that holds the cut request too
+    ([*_CUT, _tok(4, (1000, 0, 10)), _tok(5, (6000, 0, 410), (5000, 0, 400)), _at(6, "task_complete")], 2, "6,000"),  # reported after a repeat
+    ([*_CUT, _SEARCH, _at(20, "task_started")], 2, "6,000"),
+])
+def test_a_request_without_a_token_count_is_billed_once(tmp, records, requests, tokens):
+    out = _util.run_main(_PC, tmp, [_write(tmp, "rollout.jsonl", records), "--cache"])[1]
+    assert f"TOTAL   requests={requests}  input={tokens} " in out, out
+
+
+@pytest.mark.parametrize("argv", [["--range", "5-2"], ["--range", "1,2"], ["--after", "99:99:99"], ["--before", "999999999999d"], ["--after", "99999999d"], ["--after", "x"]])
+def test_an_impossible_bound_is_an_error_naming_it(tmp, argv):
+    code, _out, err = _util.run_main(_PC, tmp, [_write(tmp, "rollout.jsonl", _CUT), *argv])
+    assert code and "error: " in f"{code}{err}" and repr(argv[1]) in f"{code}{err}" and "want" in f"{code}{err}"
+
+
 # ------------------------------------------------------------------ turns
 _ST, _DONE = "task_started", "task_complete"
 _TURNS = [_meta_line(_ts(0), "s-1"), _at(0.05, _DONE, turn_id="u0", duration_ms=4000), _model_line(_ts(0.1), "gpt-5.6-luna"),

@@ -46,7 +46,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-__version__ = "1.4.2"
+__version__ = "1.4.3"
 
 DEFAULT_ROOT = os.path.expanduser("~/.codex/sessions")
 
@@ -156,21 +156,16 @@ def parse_when(spec, reference=None):
     """HH:MM:SS | YYYY-MM-DD | YYYY-MM-DDTHH:MM:SS | Nd/Nh/Nw -> datetime."""
     spec = (spec or "").strip()
     now = reference or datetime.now(timezone.utc)
-    rel = re.fullmatch(r"(\d+)([dhw])", spec)
-    if rel:
-        n = int(rel.group(1))
-        unit = rel.group(2)
-        delta = {"d": timedelta(days=n), "h": timedelta(hours=n),
-                 "w": timedelta(weeks=n)}[unit]
-        return now - delta
-    if re.fullmatch(r"\d{2}:\d{2}:\d{2}", spec):
-        base = now.date()
-        hh, mm, ss = (int(x) for x in spec.split(":"))
-        return datetime(base.year, base.month, base.day, hh, mm, ss,
-                        tzinfo=timezone.utc)
-    got = parse_ts(spec)
+    try:
+        if rel := re.fullmatch(r"(\d+)([dhw])", spec):
+            return now - timedelta(**{{"d": "days", "h": "hours", "w": "weeks"}[rel[2]]: int(rel[1])})
+        if re.fullmatch(r"\d{2}:\d{2}:\d{2}", spec):
+            return datetime.combine(now.date(), datetime.strptime(spec, "%H:%M:%S").time(), timezone.utc)
+        got = parse_ts(spec)
+    except (ValueError, OverflowError):
+        got = None
     if got is None:
-        raise SystemExit("error: cannot parse time %r" % spec)
+        raise SystemExit("error: cannot parse time %r: want HH:MM:SS, YYYY-MM-DD, YYYY-MM-DDTHH:MM:SS, or Nd/Nh/Nw" % spec)
     return got
 
 
@@ -573,9 +568,9 @@ def apply_filters(events, args):
     out = events
     if args.range:
         match = re.fullmatch(r"(\d+)-(\d+)", args.range)
-        if not match:
-            raise SystemExit("error: --range wants N-M")
-        lo, hi = int(match.group(1)), int(match.group(2))
+        lo, hi = map(int, match.groups()) if match else (1, 0)
+        if lo > hi:
+            raise SystemExit("error: --range %r: want N-M, with N no more than M" % args.range)
         out = [e for e in out if lo <= e["line"] <= hi]
     if args.after:
         when = parse_when(args.after)
@@ -747,7 +742,7 @@ def mode_stats(events, args, emit):
 
 def mode_timeline(events, args, emit):
     for ev in events:
-        if ev["kind"] in ("world", "other", "reasoning_raw", "inter_agent", "usage_record", "compaction", "command"):
+        if ev["kind"] in ("world", "other", "reasoning_raw", "inter_agent", "usage_record", "aside", "command"):
             continue
         text = format_event(ev, args)
         emit(text.replace("\n", " | ") if not args.full else text)
@@ -1368,7 +1363,8 @@ COST
     forks inherit their parent's running total and duplicate token_count
     events repeat the previous reading, so both a per-file sum and a
     last_token_usage sum overstate the bill. No token_count reports the request
-    of a compaction: the token_usage_record before its `compacted` line does.
+    of a compaction, or one that Codex was killed after: its
+    token_usage_record does.
 
     Each request bills at claudit's dated list rate for its model at its own
     timestamp, times the model's factor for the service tier in force (Fast
