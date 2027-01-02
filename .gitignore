@@ -89,6 +89,7 @@
 !/session_parsers/_session_prompts.py
 !/session_parsers/_session_reply_latency.py
 !/session_parsers/_session_tally.py
+!/session_parsers/_session_turn_time.py
 !/session_parsers/_session_written.py
 !/session_parsers/_shell_compound.py
 !/session_parsers/_shell_paths.py

@@ -9,6 +9,7 @@ reported as a test failure.
 import contextlib
 import importlib.util
 import io
+import itertools
 import json
 import os
 import sys
@@ -85,6 +86,13 @@ def report_row(report, prefix):
         if line.strip().startswith(prefix):
             return line.strip()
     raise AssertionError(f"no {prefix!r} row in report:\n{report}")
+
+
+def report_section(report, prefix):
+    """The lines after the `prefix` one, up to a blank one."""
+    lines = iter(report.splitlines())
+    assert any(line.strip().startswith(prefix) for line in lines), f"no {prefix!r} section in report:\n{report}"
+    return list(itertools.takewhile(str.strip, lines))
 
 
 def report_cost(report, label):

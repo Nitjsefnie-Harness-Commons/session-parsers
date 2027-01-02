@@ -107,18 +107,7 @@ def _has(report, needle):
     return needle in report
 
 
-def _section(report, header_prefix):
-    """Lines after the line starting with `header_prefix`, up to a blank one."""
-    lines = report.splitlines()
-    for i, line in enumerate(lines):
-        if line.startswith(header_prefix):
-            out = []
-            for tail in lines[i + 1:]:
-                if not tail.strip():
-                    break
-                out.append(tail)
-            return out
-    raise AssertionError(f"no {header_prefix!r} section in:\n{report}")
+_section = _util.report_section
 
 
 # --- compute_files ----------------------------------------------------------
